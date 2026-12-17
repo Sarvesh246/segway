@@ -70,7 +70,7 @@ final class DestinationDiscoveryService {
 
         // Stage 2: Exclude visited TripRecord venues + local parking & EnergyPredictor feasibility filter
         let visitedIDs = Set(((try? modelContext?.fetch(FetchDescriptor<TripRecord>())) ?? []).flatMap(\.visitedPlaceIDs))
-        let repo = modelContext.map { ParkingRepository(context: $0) }
+        let repo = modelContext.map { ParkingRepository(container: $0.container) }
         let availableWh = chargePercent.value.map { max(0, ($0 - reservePercent) / 100.0 * usableCapacityWh) } ?? 0
 
         var survivors: [(place: ProPlaceItem, rackID: String?, roundTripWh: P3<Double>, distanceMeters: Double)] = []

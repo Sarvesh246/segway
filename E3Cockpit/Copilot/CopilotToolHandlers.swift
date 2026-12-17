@@ -85,7 +85,7 @@ final class CopilotToolHandlers {
         let visited = Set(((try? modelContext?.fetch(FetchDescriptor<TripRecord>())) ?? []).flatMap(\.visitedPlaceIDs))
         let excludeVisited = args.exclude_visited ?? true
         var excludedCount = 0
-        let repo = modelContext.map { ParkingRepository(context: $0) }
+        let repo = modelContext.map { ParkingRepository(container: $0.container) }
         let rangeMiles = getPersonalizedRange(PersonalizedRangeArgs(mode: nil, reserve_pct: nil)).realisticMiles.value ?? 12.0
 
         var candidates: [DestinationCandidateDTO] = []
@@ -114,7 +114,7 @@ final class CopilotToolHandlers {
     func findScooterParking(_ args: FindScooterParkingArgs) throws -> FindScooterParkingResult {
         guard let modelContext else { return FindScooterParkingResult(options: []) }
         let coord = GeoCoordinate(latitude: args.coordinate.latitude, longitude: args.coordinate.longitude)
-        let recs = try ParkingRepository(context: modelContext).recommendRacks(near: coord, preferFavorites: args.prefer_favorites ?? true)
+        let recs = try ParkingRepository(container: modelContext.container).recommendRacks(near: coord, preferFavorites: args.prefer_favorites ?? true)
         return FindScooterParkingResult(options: recs.prefix(5).map { rec in
             ParkingOptionDTO(
                 spotID: rec.spot.id, name: rec.spot.name ?? rec.spot.id,
