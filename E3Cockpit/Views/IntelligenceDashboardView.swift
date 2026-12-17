@@ -10,40 +10,41 @@ struct IntelligenceDashboardView: View {
     @Query(sort: \TripRecord.rideStartedAt, order: .reverse) private var records: [TripRecord]
     @Query(sort: \TripTemplate.name) private var routes: [TripTemplate]
     @Query(filter: #Predicate<ParkingSpot> { $0.buildingFavoriteKey != nil }) private var racks: [ParkingSpot]
+    @Query(sort: \SegmentStat.segmentHash) private var segments: [SegmentStat]
     @State private var editing: LearnedRoutine?
-    @State private var reset: Reset?
+    @State private var reset: IntelligenceResetOption?
     @State private var failed = false
 
-    private enum Reset: String, CaseIterable {
-        case eco = "Eco", drive = "Drive", sport = "Sport", prep = "Prep time", exit = "Exit time"
-        case capacity = "Battery capacity", reserve = "Adaptive reserve", seasonal = "Seasonal energy"
-        case tradeoffs = "Route weights"
-
-        func apply(to profile: IntelligenceProfile) {
-            switch self {
-            case .eco: profile.resetBaseline(for: .eco)
-            case .drive: profile.resetBaseline(for: .drive)
-            case .sport: profile.resetBaseline(for: .sport)
-            case .prep: profile.resetPrepOverhead()
-            case .exit: profile.resetExitOverhead()
-            case .capacity:
-                profile.resetUsableCapacity()
-                profile.capacityHistory = []
-            case .reserve: profile.adaptiveReserve = AdaptiveReserveParameters()
-            case .seasonal: profile.seasonalEnergyBins = []
-            case .tradeoffs: profile.tradeOffWeights = TripTradeOffWeights()
-            }
-        }
-    }
+    private let routineEngine = RoutineAndContextEngine()
+    private let prepModel = DeparturePrepModel()
+    private let parkingModel = ParkingIntelligenceModel()
 
     var body: some View {
         let comparisons = records.map(RideComparison.init)
         DrawerLayout(title: "Personal Intelligence", moving: ride.data.moving) {
             Label("Stored on this iPhone", systemImage: "iphone").drawerNote().drawerRows()
+            IntelligenceAccuracySummarySection(records: records)
             AccuracyChartsSection(rides: comparisons)
             if let profile = profiles.first {
                 rider(profile)
                 routines(profile)
+                IntelligenceSegmentsAndBinsSection(
+                    segments: segments, bins: profile.seasonalEnergyBins, moving: ride.data.moving,
+                    onPreferenceChange: { seg, pref in save { seg.preferenceFlags.preference = pref } },
+                    onDeleteSegment: { seg in save { context.delete(seg) } },
+                    onDeleteBin: { bin in save { profile.remove(id: bin.id, from: \.seasonalEnergyBins) } }
+                )
+                IntelligenceChargingAndCapacitySection(
+                    profile: profile, moving: ride.data.moving,
+                    onToggleWindow: { win, enabled in
+                        save {
+                            var updated = win
+                            updated.isEnabled = enabled
+                            profile.upsert(updated, in: \.chargingWindows)
+                        }
+                    },
+                    onDeleteWindow: { win in save { profile.remove(id: win.id, from: \.chargingWindows) } }
+                )
             } else {
                 Section("Learned rider profile") {
                     Text("No local profile yet.").drawerNote()
@@ -52,24 +53,7 @@ struct IntelligenceDashboardView: View {
                 Section("Recognized routines") { Text("No routines yet.").drawerNote() }.drawerRows()
             }
             preferences
-            if let profile = profiles.first {
-                Section("Learning controls") {
-                    DisclosureGroup("Reset individual models") {
-                        ForEach(Reset.allCases, id: \.self) { model in
-                            Button("Reset \(model.rawValue)") { reset = model }
-                                .foregroundStyle(P.critical)
-                        }
-                    }
-                    .confirmationDialog("Reset \(reset?.rawValue ?? "")?",
-                        isPresented: Binding(get: { reset != nil }, set: { if !$0 { reset = nil } }),
-                        titleVisibility: .visible, presenting: reset) { model in
-                        Button("Reset", role: .destructive) { save { model.apply(to: profile) } }
-                    } message: { model in
-                        Text(model == .capacity ? "Clears capacity estimates and history. Rides are kept."
-                                                : "Restores this model’s defaults. Rides are kept.")
-                    }
-                }.drawerRows()
-            }
+            if let profile = profiles.first { resetControls(profile) }
             Section("Ride history") {
                 if comparisons.isEmpty { Text("No recorded rides.").drawerNote() }
                 ForEach(comparisons) { RideHistoryRow(ride: $0) }
@@ -81,9 +65,7 @@ struct IntelligenceDashboardView: View {
                 save { profile.upsert(updated, in: \.routines) }
             }
         }
-        .alert("Couldn’t save the change", isPresented: $failed) {
-            Button("Retry") { save {} }
-        }
+        .alert("Couldn’t save the change", isPresented: $failed) { Button("Retry") { save {} } }
     }
 
     @ViewBuilder private func rider(_ profile: IntelligenceProfile) -> some View {
@@ -93,15 +75,29 @@ struct IntelligenceDashboardView: View {
             }
             reading("Prep time", profile.prepOverhead, "s")
             reading("Exit time", profile.exitOverhead, "s")
+            let sampleAlert = prepModel.departureAlert(
+                latestDeparture: Date().addingTimeInterval(1_800),
+                prepOverhead: profile.prepOverhead, exitOverhead: profile.exitOverhead
+            )
+            if let total = sampleAlert.totalOverheadSeconds.value {
+                Text("Total departure buffer: \(Int(total.rounded())) s").drawerNote()
+            }
             Text("Zero samples indicate a starting estimate.").drawerNote()
         }.drawerRows()
-        Section("Adaptive reserve") {
+        Section("Adaptive reserve & weights") {
             let reserve = profile.adaptiveReserve
             reading("Planner reserve", ride.data.reserve, "%")
-            LabeledContent("Adaptation", value: reserve.isEnabled.map { $0 ? "On" : "Off" } ?? "Default")
+            Toggle("Adaptive reserve", isOn: Binding(
+                get: { reserve.isEnabled ?? true },
+                set: { val in save { profile.adaptiveReserve.isEnabled = val } }
+            )).disabled(ride.data.moving)
             LabeledContent("Minimum", value: reserve.minimumSoCPercent.map { $0.formatted() + "%" } ?? "Default")
             LabeledContent("Maximum", value: reserve.maximumSoCPercent.map { $0.formatted() + "%" } ?? "Default")
             LabeledContent("Uncertainty weight", value: reserve.uncertaintyWeight?.formatted() ?? "Default")
+            let w = profile.tradeOffWeights
+            Text(String(format: "Weights · Time %.0f%% · Energy %.0f%% · Walk %.0f%%",
+                        (w.travelTime ?? 0.25) * 100, (w.energy ?? 0.25) * 100, (w.walking ?? 0.25) * 100))
+                .drawerNote()
         }.drawerRows()
     }
 
@@ -109,9 +105,7 @@ struct IntelligenceDashboardView: View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
             Text(name).drawerNote()
             TelemetryReadout(reading: value, font: F.detail) { Text("\($0, specifier: "%.1f") \(unit)") }
-            if case .estimated(_, let samples) = value.provenance {
-                Text("\(samples) samples").drawerNote()
-            }
+            if case .estimated(_, let samples) = value.provenance { Text("\(samples) samples").drawerNote() }
         }
     }
 
@@ -123,14 +117,14 @@ struct IntelligenceDashboardView: View {
                     VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
                         Label(routine.name, systemImage: "pencil")
                         TelemetryReadout(reading: routine.typicalDepartureMinuteOfDay, font: F.pill) {
-                            Text(String(format: "%02d:%02d", $0 / 60, $0 % 60) + " · " + routine.timeZoneID)
+                            Text(String(format: "%02d:%02d", $0 / 60, $0 % 60)
+                                 + " · \(routineEngine.dayPattern(for: routine).rawValue) · \(routine.timeZoneID)")
                         }
                     }
                 }
+                .disabled(ride.data.moving)
                 .swipeActions {
-                    Button("Delete", role: .destructive) {
-                        save { profile.remove(id: routine.id, from: \.routines) }
-                    }
+                    Button("Delete", role: .destructive) { save { profile.remove(id: routine.id, from: \.routines) } }
                 }
             }
         }.drawerRows()
@@ -142,18 +136,47 @@ struct IntelligenceDashboardView: View {
             ForEach(routes) { route in
                 Toggle(route.name, isOn: Binding(get: { route.isPreferred }, set: { value in
                     save { route.isPreferred = value }
-                }))
+                })).disabled(ride.data.moving)
             }
         }.drawerRows()
         Section("Favorite racks") {
             if racks.isEmpty { Text("No building favorites.").drawerNote() }
             ForEach(racks) { rack in
-                LabeledContent(rack.name ?? rack.id, value: rack.buildingFavoriteKey ?? "")
-                    .swipeActions {
-                        Button("Unfavorite") {
-                            save { ParkingRepository.assignFavorite(nil, to: rack) }
-                        }.tint(P.caution)
+                VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
+                    LabeledContent(rack.name ?? rack.id, value: rack.buildingFavoriteKey ?? "")
+                    TelemetryReadout(reading: rack.estimatedWalkDuration, font: F.pill) {
+                        Text("\(Int($0.rounded())) s walk")
                     }
+                    if let alert = parkingModel.fasterRackAlert(currentSpot: rack, candidates: racks, destinationKey: rack.buildingFavoriteKey) {
+                        Text(alert.reason).font(F.pill).foregroundStyle(P.caution)
+                    }
+                }
+                .swipeActions {
+                    Button("Unfavorite") { save { ParkingRepository.assignFavorite(nil, to: rack) } }.tint(P.caution)
+                }
+            }
+        }.drawerRows()
+    }
+
+    private func resetControls(_ profile: IntelligenceProfile) -> some View {
+        Section("Learning controls") {
+            DisclosureGroup("Reset individual models") {
+                ForEach(IntelligenceResetOption.allCases, id: \.self) { model in
+                    Button("Reset \(model.rawValue)") { reset = model }.foregroundStyle(P.critical)
+                }
+            }
+            .disabled(ride.data.moving)
+            .confirmationDialog(
+                "Reset \(reset?.rawValue ?? "")?",
+                isPresented: Binding(get: { reset != nil }, set: { if !$0 { reset = nil } }),
+                titleVisibility: .visible, presenting: reset
+            ) { model in
+                Button("Reset", role: .destructive) {
+                    save { model.apply(to: profile, segments: segments, racks: racks, context: context) }
+                }
+            } message: { model in
+                Text(model == .capacity ? "Clears capacity estimates and history. Rides are kept."
+                                        : "Restores this model’s defaults. Rides are kept.")
             }
         }.drawerRows()
     }
@@ -185,12 +208,9 @@ private struct RoutineEditor: View {
                     ))
                 }
             }.drawerRows()
-            Button("Save changes") {
-                commit(routine)
-                dismiss()
-            }
-            .disabled(routine.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || routine.weekdays.isEmpty)
-            .drawerRows()
+            Button("Save changes") { commit(routine); dismiss() }
+                .disabled(routine.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || routine.weekdays.isEmpty)
+                .drawerRows()
         }
     }
 }

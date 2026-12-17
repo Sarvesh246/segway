@@ -19,6 +19,7 @@ final class CopilotSession {
     ]
     var entries: [CopilotEntry] = []
     var respond: ((String) async throws -> CopilotEntry)?
+    var onAccept: ((ProposedItineraryCard) -> Void)?
     var onDecline: ((ProposedItineraryCard) -> Void)?
     private(set) var waiting = false
     var actionError: String?
@@ -77,6 +78,7 @@ final class CopilotSession {
             ride.planning.result = PlannerResult(plan: card.plan, feasibility: card.feasibility,
                                                 maximumDwell: [:], returnGains: [:])
             ride.data.departure = card
+            onAccept?(card)
         case .start:
             guard card.feasibility.status != .infeasible, let first = card.plan.visits.first,
                   let start = ride.planning.start else { return false }
@@ -98,6 +100,7 @@ struct CopilotSheetView: View {
     private typealias F = DesignSystem.Typography
     private typealias M = DesignSystem.Metrics
     let ride: CockpitRide
+    var mobilityService: MobilityCopilotService? = nil
     var onStart: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @FocusState private var typing: Bool
@@ -131,6 +134,9 @@ struct CopilotSheetView: View {
         .background(P.canvas.ignoresSafeArea()).preferredColorScheme(.dark)
         .onChange(of: ride.data.moving, initial: true) { _, moving in
             if moving { typing = false; dismiss() }
+        }
+        .onAppear {
+            mobilityService?.attach(to: session, ride: ride)
         }
     }
 

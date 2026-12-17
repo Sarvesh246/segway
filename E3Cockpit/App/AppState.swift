@@ -34,7 +34,7 @@ final class AppState {
     }
 
     var isWriteLocked: Bool {
-        ride.data.moving || !isBLEConnected
+        !ride.data.stopped || !isBLEConnected
     }
 
     init(
@@ -84,10 +84,24 @@ final class AppState {
             guard !isWriteLocked else { return }
             lastBLEError = "Verified BLE write paths are pending Phase 0 hardware confirmation."
         case .chargeGuard(let enabled):
+            guard !isWriteLocked else { return }
             ride.data.charging?.guardEnabled = enabled
-        case .tonight, .walkBack, .reviewErrand:
+        case .tonight:
+            guard !ride.data.moving else { return }
+            activeDrawer = .battery
+        case .reviewErrand:
+            guard !ride.data.moving else { return }
+            if let plan = ride.data.errandPairing?.updatedPlan {
+                ride.planning.plan = plan
+            }
+            isPlannerPresented = true
+        case .walkBack:
             break
         }
+    }
+
+    func applyDatebookIntelligence(itinerary: DailyItineraryResult?, errand: CrossDayErrandPairing?) {
+        ride.data.applyDatebookIntelligence(itinerary: itinerary, errand: errand)
     }
 
     func applyLiveTelemetry(_ telemetry: ScooterTelemetry, tx: UInt16? = nil, rx: UInt16? = nil, rttMs: Double? = nil) {
@@ -105,6 +119,7 @@ final class AppState {
     }
 
     func handleBLEDisconnected(at date: Date = .now, reason: String? = nil) {
+        let wasConnected = isBLEConnected
         isBLEConnected = false
         lastBLEError = reason
         txCounter = txCounter.displayed(connected: false)
@@ -112,6 +127,12 @@ final class AppState {
         lastRTTMilliseconds = lastRTTMilliseconds.displayed(connected: false)
         ride.data.connected = false
         ride.data.telemetry = Self.markStale(ride.data.telemetry, fallbackDate: date)
+        ride.proximity.recordDisconnectAutoPark(
+            wasConnected: wasConnected,
+            lastCoordinate: ride.camera.value?.target,
+            at: date,
+            ride: ride
+        )
         if var charging = ride.data.charging {
             charging.pluggedIn = charging.pluggedIn.displayed(connected: false)
             charging.watts = charging.watts.displayed(connected: false)

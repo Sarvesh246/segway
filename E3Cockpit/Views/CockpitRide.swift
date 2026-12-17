@@ -59,6 +59,10 @@ final class CockpitRide {
     }
     let planning = TripPlanning()
     let copilot = CopilotSession()
+    let proximity = ProximityManager()
+    let chargingGuard = ChargingGuardService()
+    let automation = VehicleAutomationService()
+    var liveTracker: LiveTripTracker?
     var camera: ProvenancedValue<GoogleMapBridgeView.Camera> = .unavailable(reason: "No location")
     var stop: CockpitStop?
     var guidanceID: UUID?

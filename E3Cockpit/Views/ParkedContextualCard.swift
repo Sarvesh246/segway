@@ -19,10 +19,12 @@ struct ParkedSnapshot {
     var range: ProvenancedValue<Band> = .unavailable(reason: "No prediction")
     var reserve: ProvenancedValue<Double> = .unavailable(reason: "No reserve")
     var departure: ProposedItineraryCard?
+    var departureAlert: DepartureAlert? = nil
     var charging: Charging?
     var parking: ParkedCardItem?
     var photo: UIImage?
     var errand: ProvenancedValue<String>?
+    var errandPairing: CrossDayErrandPairing? = nil
 
     var stopped: Bool {
         connected && telemetry.speedMPH.live == 0
@@ -43,6 +45,17 @@ struct ParkedSnapshot {
         if !connected { result.append(.parking) }
         if errand?.value != nil { result.append(.errand) }
         return Array(result.prefix(2))
+    }
+
+    mutating func applyDatebookIntelligence(itinerary: DailyItineraryResult?, errand: CrossDayErrandPairing?) {
+        departure = itinerary?.itineraryCard
+        departureAlert = itinerary?.departureAlert
+        if var active = charging {
+            active.tonight = itinerary?.tonightChargingPrompt
+            charging = active
+        }
+        errandPairing = errand
+        self.errand = errand.map { .estimated($0.summaryText, confidence: 0.8, sampleCount: 1) }
     }
 }
 
@@ -101,6 +114,14 @@ struct ParkedContextualCard: View {
                 if let trip = data.departure {
                     Label("Next departure", systemImage: "clock").foregroundStyle(P.textSecondary)
                     time(trip.title, trip.plan.departure)
+                    if let ready = data.departureAlert?.startGettingReadyAt, ready.value != nil {
+                        time("Start getting ready", ready)
+                    }
+                    if let wh = trip.plan.totalEnergyWh.value {
+                        TelemetryReadout(reading: trip.plan.totalEnergyWh, font: F.pill) {
+                            Text("Daily drain · \(Int($0.rounded())) Wh")
+                        }.accessibilityValue("\(Int(wh.rounded())) Wh")
+                    }
                     if let openDrawer {
                         Button { openDrawer(.planner) } label: {
                             Text("Review trip").gloveTapTarget().foregroundStyle(P.powerDrawAccent)
@@ -118,6 +139,11 @@ struct ParkedContextualCard: View {
                 if let errand = data.errand {
                     Label("Plan across days", systemImage: "calendar")
                     TelemetryReadout(reading: errand, font: F.detail) { Text($0) }
+                    if let extra = data.errandPairing?.extraWh, extra.value != nil {
+                        TelemetryReadout(reading: extra, font: F.pill) {
+                            Text("Added energy · +\(Int($0.rounded())) Wh")
+                        }
+                    }
                     action("Review errand", .reviewErrand)
                 }
             }

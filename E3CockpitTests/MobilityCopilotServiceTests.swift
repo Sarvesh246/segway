@@ -1,0 +1,66 @@
+import SwiftData
+import XCTest
+@testable import E3Cockpit
+
+private final class GeminiMockKeychain: KeychainBackend, @unchecked Sendable {
+    func read(service: String, account: String) throws -> Data? { Data("gemini-key".utf8) }
+    func write(_ data: Data, service: String, account: String) throws {}
+    func delete(service: String, account: String) throws {}
+}
+
+private final class GeminiMockTransport: GeminiHTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    var turn = 0
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let current = lock.withLock { defer { turn += 1 }; return turn }
+        let res = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        if current == 0 {
+            let call = """
+            {"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"get_scooter_status","args":{}}}]}}]}
+            """
+            return (Data(call.utf8), res)
+        }
+        let reply = """
+        {"candidates":[{"content":{"role":"model","parts":[{"text":"Your scooter is at 82% SoC (Live)."}]}}]}
+        """
+        return (Data(reply.utf8), res)
+    }
+}
+
+final class MobilityCopilotServiceTests: XCTestCase {
+    @MainActor
+    func testMultiTurnToolLoopFeedbackAndExplanationBuilder() async throws {
+        let container = try ModelContainer(
+            for: IntelligenceProfile.self, TripTemplate.self, TripRecord.self, ParkingSpot.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let profile = IntelligenceProfile()
+        container.mainContext.insert(profile)
+        try container.mainContext.save()
+
+        let ride = CockpitRide()
+        ride.data.connected = true
+        ride.data.telemetry.stateOfChargePercent = .measured(82, at: Date())
+        let handlers = CopilotToolHandlers(ride: ride, modelContext: container.mainContext)
+        let service = MobilityCopilotService(
+            credentials: KeychainCredentialStore(backend: GeminiMockKeychain()),
+            transport: GeminiMockTransport(),
+            handlers: handlers,
+            modelContext: container.mainContext
+        )
+
+        let entry = try await service.ask("What is my battery?", ride: ride)
+        XCTAssertTrue(entry.message.text.contains("82%"))
+        XCTAssertEqual(entry.scooterSource, ride.data.telemetry.stateOfChargePercent.provenance)
+
+        let explainer = ExplanationBuilder()
+        explainer.record(RecommendationTrace(
+            recommendationID: "rec-1", category: .rack, summary: "Closest favorite rack.",
+            segmentHistoryFactor: nil, whDeltaFactor: nil, elevationGainFactor: nil,
+            rushBucketFactor: nil, adaptiveReserveFactor: nil, rackWalkFactor: "45s walk + 30s lock",
+            confidenceBandFactor: "0.80"
+        ))
+        let exp = try XCTUnwrap(explainer.explain(recommendationID: "rec-1", question: "Why this rack?"))
+        XCTAssertTrue(exp.rationale.contains("45s walk"))
+    }
+}

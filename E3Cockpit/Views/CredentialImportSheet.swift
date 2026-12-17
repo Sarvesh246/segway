@@ -135,7 +135,7 @@ struct CredentialImportSheet: View {
 }
 
 private struct QRScannerRepresentable: UIViewControllerRepresentable {
-    let onDetect: (String) -> Void
+    let onDetect: @MainActor @Sendable (String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onDetect: onDetect) }
 
@@ -148,10 +148,10 @@ private struct QRScannerRepresentable: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: ScannerViewController, context: Context) {}
 
     final class Coordinator: NSObject, AVCaptureMetadataOutputObjectsDelegate {
-        let onDetect: (String) -> Void
+        let onDetect: @MainActor @Sendable (String) -> Void
         private var delivered = false
 
-        init(onDetect: @escaping (String) -> Void) { self.onDetect = onDetect }
+        init(onDetect: @escaping @MainActor @Sendable (String) -> Void) { self.onDetect = onDetect }
 
         func metadataOutput(
             _ output: AVCaptureMetadataOutput,
@@ -162,7 +162,8 @@ private struct QRScannerRepresentable: UIViewControllerRepresentable {
                   let obj = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
                   let value = obj.stringValue else { return }
             delivered = true
-            DispatchQueue.main.async { self.onDetect(value) }
+            let callback = onDetect
+            Task { @MainActor in callback(value) }
         }
     }
 }

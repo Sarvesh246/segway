@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-enum ReachMode: String, CaseIterable {
+enum ReachMode: String, CaseIterable, Sendable {
     case oneWay = "One-Way", roundTrip = "Round-Trip", reserve = "Min-Reserve"
 }
 
@@ -51,9 +51,7 @@ final class TripPlanning {
         guard let visits = result?.plan.visits, visits.count == stops.count,
               Set(visits.map(\.id)) == Set(stops.map(\.id)),
               stops.allSatisfy({ stop in visits.contains { $0.stop == stop } }) else { return }
-        for (visit, stop) in zip(visits, stops) {
-            if case .fixedDeadline = visit.stop.timing, visit.id != stop.id { return }
-        }
+        guard FlexibleOrders(visits.map(\.stop)).allows(stops) else { return }
         recalculate?(.reorder(stops))
     }
 }

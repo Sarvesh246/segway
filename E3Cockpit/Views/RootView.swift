@@ -46,7 +46,13 @@ struct RootView: View {
                     send: ride.send,
                     openPlanner: { appState.isPlannerPresented = true },
                     openDrawer: { appState.activeDrawer = $0 },
-                    openCopilot: { appState.isCopilotPresented = !ride.data.moving }
+                    openCopilot: { appState.isCopilotPresented = !ride.data.moving },
+                    proximity: ride.proximity,
+                    onAttachRackPhoto: { photoData in
+                        guard let rackID = ride.data.parking?.id else { return }
+                        let repo = ParkingRepository(container: context.container)
+                        try? ride.proximity.attachRackPhoto(photoData, to: rackID, repository: repo, ride: ride)
+                    }
                 )
                 .sheet(isPresented: $appState.isCopilotPresented) {
                     CopilotSheetView(ride: ride)

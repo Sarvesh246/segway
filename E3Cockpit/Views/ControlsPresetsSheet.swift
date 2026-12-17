@@ -24,11 +24,15 @@ struct ControlsPresetsSheet: View {
         DrawerLayout(title: "Controls & Presets", moving: ride.data.moving) {
             Section {
                 HStack(spacing: DesignSystem.Spacing.md) {
-                    preset("Campus", symbol: "graduationcap", speed: 2, level: "Medium")
-                    preset("Valet", symbol: "key", speed: 3, level: "Low")
+                    preset(.campus, symbol: "graduationcap")
+                    preset(.valet, symbol: "key")
                 }.buttonStyle(.plain)
-                Text("Saved on this iPhone only. Scooter settings and unlock are inactive until device support is verified.")
-                    .drawerNote()
+                if let presetStatus {
+                    Text(presetStatus).drawerNote()
+                } else {
+                    Text("Presets save locally and verify BLE readback before updating scooter state.")
+                        .drawerNote()
+                }
             } header: {
                 Text("Local presets")
             }.drawerRows()
@@ -65,6 +69,13 @@ struct ControlsPresetsSheet: View {
                         }
                     }
                 }
+                Button("Apply Underglow") {
+                    Task { await ride.automation.syncDynamicUnderglow(targetUnderglow, ride: ride) }
+                }
+                .disabled(ride.data.moving || !ride.data.connected || !ride.automation.canWriteRGB(targetUnderglow))
+                if let underglowStatus {
+                    Text(underglowStatus).drawerNote()
+                }
                 Text("To protect flash memory, color changes require at least 30 seconds between writes. Repeated colors are skipped.")
                     .drawerNote()
             }.drawerRows()
@@ -75,7 +86,19 @@ struct ControlsPresetsSheet: View {
                     LabeledContent("Target distance", value: distanceLabel)
                     Slider(value: $radius, in: 0.5...5, step: 0.5) { Text("Target distance") }
                         .accessibilityValue(distanceLabel)
+                        .onChange(of: radius, initial: true) { _, newValue in
+                            ride.proximity.targetDistanceMeters = newValue
+                        }
                 }.disabled(!proximity)
+                LabeledContent("Filtered RSSI") {
+                    TelemetryReadout(reading: ride.proximity.filteredRSSI) {
+                        Text("\($0, format: .number.precision(.fractionLength(0))) dBm")
+                    }
+                }
+                LabeledContent("Unlock threshold") {
+                    Text("\(ride.proximity.unlockThresholdDBm, format: .number.precision(.fractionLength(0))) dBm")
+                        .telemetryFont()
+                }
                 Text("Bluetooth signal strength varies with obstacles and phone position. Distance is approximate.")
                     .drawerNote()
             }.drawerRows()
@@ -101,6 +124,38 @@ struct ControlsPresetsSheet: View {
         RGBUnderglow(red: UInt8(red), green: UInt8(green), blue: UInt8(blue))
     }
 
+    private var targetUnderglow: RGBUnderglow {
+        let mode: VehicleAutomationService.UnderglowMode = switch glow {
+        case .gauge: .batteryGauge
+        case .night: .highVisibility
+        case .custom: .customStatic
+        }
+        return VehicleAutomationService.targetRGB(for: mode, telemetry: ride.data.telemetry, custom: rgb)
+    }
+
+    private var presetStatus: String? {
+        switch ride.automation.lastPresetOutcome {
+        case .verified(let preset, _): "\(preset.rawValue) preset verified via BLE readback."
+        case .pendingHardwareVerification(let preset): "\(preset.rawValue) saved locally; BLE write pending Phase 0."
+        case .blockedWhileMoving: "Preset writes are locked while moving."
+        case .blockedDisconnected: "Saved locally. Connect scooter to write preset."
+        case .readbackMismatch(let message): message
+        case nil: nil
+        }
+    }
+
+    private var underglowStatus: String? {
+        switch ride.automation.lastUnderglowOutcome {
+        case .written: "Underglow updated via BLE."
+        case .skippedUnchanged: "Skipped: color matches last written value."
+        case .skippedCooldown(let remaining): "Cooldown active: \(Int(ceil(remaining)))s remaining."
+        case .blockedWhileMoving: "Underglow writes are locked while moving."
+        case .blockedDisconnected: "Connect scooter to write underglow."
+        case .pendingHardwareVerification: "Underglow BLE write pending Phase 0 verification."
+        case nil: nil
+        }
+    }
+
     private func channel(_ name: String, _ value: Binding<Double>) -> some View {
         HStack {
             Text(name)
@@ -109,20 +164,21 @@ struct ControlsPresetsSheet: View {
         }
     }
 
-    private func preset(_ name: String, symbol: String, speed: Double, level: String) -> some View {
-        let active = traction && start == speed && recovery == level && !proximity
+    private func preset(_ item: VehicleAutomationService.Preset, symbol: String) -> some View {
+        let active = traction && start == item.startMPH && recovery == item.recoveryLevel && !proximity
         return Button {
             guard !ride.data.moving else { return }
-            start = speed
-            traction = true
-            recovery = level
-            proximity = false
-            lastPreset = name
+            start = item.startMPH
+            traction = item.tractionControl
+            recovery = item.recoveryLevel
+            proximity = item.proximityUnlock
+            lastPreset = item.rawValue
+            Task { await ride.automation.applyPreset(item, ride: ride) }
         } label: {
             VStack(spacing: DesignSystem.Spacing.xs) {
-                Label(name, systemImage: active ? "checkmark.circle.fill" : symbol)
+                Label(item.rawValue, systemImage: active ? "checkmark.circle.fill" : symbol)
                     .foregroundStyle(active ? DesignSystem.Palette.regen : DesignSystem.Palette.powerDraw)
-                Text("\(speedText(speed)) · \(level)").drawerNote()
+                Text("\(speedText(item.startMPH)) · \(item.recoveryLevel)").drawerNote()
                 Text("TCS on · RSSI off").drawerNote()
             }
             .frame(maxWidth: .infinity).gloveTapTarget()

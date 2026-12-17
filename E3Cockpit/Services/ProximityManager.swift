@@ -1,0 +1,153 @@
+import Foundation
+import Observation
+import UIKit
+
+@MainActor
+@Observable
+final class ProximityManager {
+    private static let autoParkMatchRadiusMeters: Double = 25
+    private static let unlockCooldownSeconds: TimeInterval = 10
+
+    let windowSize: Int
+    var targetDistanceMeters: Double {
+        didSet { targetDistanceMeters = min(5.0, max(0.5, targetDistanceMeters)) }
+    }
+    var txPowerAt1mDBm: Double
+    var pathLossExponent: Double
+
+    private var rssiWindow: [Int] = []
+    private var lastUnlockTriggeredAt: Date?
+
+    private(set) var filteredRSSI: ProvenancedValue<Double> = .unavailable(reason: "No RSSI samples")
+    private(set) var lastAutoParkedSpot: ParkedCardItem?
+    private(set) var lastPhotoError: String?
+
+    var unlockThresholdDBm: Double {
+        txPowerAt1mDBm - 10.0 * pathLossExponent * log10(max(0.5, targetDistanceMeters))
+    }
+
+    var isWithinUnlockRange: Bool {
+        guard let avg = filteredRSSI.live else { return false }
+        return avg >= unlockThresholdDBm
+    }
+
+    init(
+        windowSize: Int = 5,
+        targetDistanceMeters: Double = 1.0,
+        txPowerAt1mDBm: Double = -59.0,
+        pathLossExponent: Double = 2.2
+    ) {
+        self.windowSize = max(1, min(20, windowSize))
+        self.targetDistanceMeters = min(5.0, max(0.5, targetDistanceMeters))
+        self.txPowerAt1mDBm = txPowerAt1mDBm
+        self.pathLossExponent = max(1.0, pathLossExponent)
+    }
+
+    func ingestRSSI(_ rssi: Int, at date: Date = .now) {
+        // CoreBluetooth reports 127 when RSSI is unavailable.
+        guard rssi != 127, (-120...0).contains(rssi) else { return }
+        rssiWindow.append(rssi)
+        if rssiWindow.count > windowSize {
+            rssiWindow.removeFirst(rssiWindow.count - windowSize)
+        }
+        let average = Double(rssiWindow.reduce(0, +)) / Double(rssiWindow.count)
+        filteredRSSI = .measured(average, at: date)
+    }
+
+    func shouldTriggerUnlock(
+        enabled: Bool,
+        isLocked: Bool?,
+        isMoving: Bool,
+        now: Date = .now
+    ) -> Bool {
+        guard enabled, isLocked == true, !isMoving, isWithinUnlockRange else { return false }
+        if let lastUnlockTriggeredAt,
+           now.timeIntervalSince(lastUnlockTriggeredAt) < Self.unlockCooldownSeconds {
+            return false
+        }
+        return true
+    }
+
+    func markUnlockDispatched(at date: Date = .now) {
+        lastUnlockTriggeredAt = date
+    }
+
+    func resetRSSI(reason: String = "BLE offline") {
+        rssiWindow.removeAll()
+        if case .measured(let measuredAt) = filteredRSSI.provenance, let value = filteredRSSI.value {
+            filteredRSSI = .stale(value, lastMeasured: measuredAt)
+        } else {
+            filteredRSSI = .unavailable(reason: reason)
+        }
+    }
+
+    @discardableResult
+    func recordDisconnectAutoPark(
+        wasConnected: Bool,
+        lastCoordinate: GeoCoordinate?,
+        at date: Date = .now,
+        ride: CockpitRide?,
+        repository: ParkingRepository? = nil
+    ) -> ParkedCardItem? {
+        resetRSSI()
+        guard wasConnected, let coordinate = lastCoordinate, coordinate.isValid else { return nil }
+
+        let lockReading = ride?.data.telemetry.isLocked.displayed(connected: false)
+            ?? .unavailable(reason: "Lock state unavailable")
+        var spotID = "autopark-\(Int(date.timeIntervalSince1970))"
+        var title = "Parked E3 Pro"
+        var source: ParkingSource = .user
+        var zoneRule: ParkingZoneRule = .unknown
+
+        if let repository {
+            if let nearest = try? repository.recommendRacks(near: coordinate).first(where: {
+                $0.spot.coordinate.distance(to: coordinate) <= Self.autoParkMatchRadiusMeters
+            }) {
+                spotID = nearest.spot.id
+                title = nearest.spot.name ?? nearest.spot.nearbyBuildingKey ?? "Bike Rack"
+                source = nearest.spot.source
+                zoneRule = nearest.spot.zoneRule
+            } else if let created = try? repository.addRack(at: coordinate, name: title) {
+                spotID = created.id
+                source = created.source
+            }
+        }
+
+        let item = ParkedCardItem(
+            id: spotID,
+            title: title,
+            coordinate: coordinate,
+            source: source,
+            parkedAt: .measured(date, at: date),
+            isLocked: lockReading,
+            walkDuration: .unavailable(reason: "Walk estimate pending"),
+            localPhotoFilename: nil,
+            zoneRule: zoneRule
+        )
+        lastAutoParkedSpot = item
+        ride?.data.parking = item
+        return item
+    }
+
+    func attachRackPhoto(
+        _ data: Data,
+        filename: String = "rack-photo.jpg",
+        to rackID: String,
+        repository: ParkingRepository,
+        ride: CockpitRide? = nil
+    ) throws {
+        lastPhotoError = nil
+        do {
+            try repository.attachPhoto(data, filename: filename, to: rackID)
+            if ride?.data.parking?.id == rackID {
+                ride?.data.parking?.localPhotoFilename = (filename as NSString).lastPathComponent
+            }
+            if let image = UIImage(data: data) {
+                ride?.data.photo = image
+            }
+        } catch {
+            lastPhotoError = "Couldn't save rack photo."
+            throw error
+        }
+    }
+}

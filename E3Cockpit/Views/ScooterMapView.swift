@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 struct ScooterMapView: View {
@@ -7,6 +8,11 @@ struct ScooterMapView: View {
     private typealias M = DesignSystem.Metrics
     let ride: CockpitRide
     @Environment(\.dismiss) private var dismiss
+    @Query(sort: \TripTemplate.name) private var templates: [TripTemplate]
+    @Query private var profiles: [IntelligenceProfile]
+    @State private var host = Stage6PlanningHost()
+    @State private var detourCategory: DetourCategory?
+    @State private var searchingDetours = false
     @State private var mode = ReachMode.roundTrip
     @State private var range = true
     @State private var corridor = false
@@ -45,6 +51,18 @@ struct ScooterMapView: View {
                 if !ride.data.moving {
                     VStack(spacing: S.sm) {
                         toolbar
+                        if corridor {
+                            DetourCategoryBar(selected: $detourCategory, isLoading: searchingDetours,
+                                              error: host.lastDetourError) { category in
+                                Task {
+                                    searchingDetours = true
+                                    await host.searchDetours(category: category, ride: ride,
+                                                             profile: profiles.first,
+                                                             apiKey: AppState().resolveGoogleMapsAPIKey())
+                                    searchingDetours = false
+                                }
+                            }
+                        }
                         MapSources(camera: ride.camera.provenance, segments: layers.segments)
                         Spacer(minLength: S.xs)
                         VStack(spacing: S.sm) {
@@ -71,6 +89,13 @@ struct ScooterMapView: View {
         .sheet(isPresented: $copilot) { CopilotSheetView(ride: ride, onStart: { dismiss() }) }
         .onChange(of: ride.data.moving) { _, moving in
             if moving { planner = false; selection = nil; copilot = false }
+        }
+        .task {
+            await host.launchIfNeeded(ride: ride, templates: templates, profile: profiles.first,
+                                      apiKey: AppState().resolveGoogleMapsAPIKey())
+        }
+        .onChange(of: templates) { _, updated in
+            ride.planning.templates = updated
         }
     }
 
@@ -179,42 +204,23 @@ struct ScooterMapView: View {
 
     private func card(_ option: TripMapSnapshot.Option) -> some View {
         let trip = option.candidate
-        return VStack(alignment: .leading, spacing: S.sm) {
-            HStack {
-                Text(trip.stop.title).font(F.reading)
-                Spacer()
-                Button { selection = nil } label: {
-                    Image(systemName: "xmark").gloveTapTarget()
-                }.accessibilityLabel("Dismiss destination")
-            }
-            TelemetryReadout(reading: trip.addedDuration, font: F.detail) {
-                Text("\(signed($0 / 60)) min")
-            }
-            TelemetryReadout(reading: trip.addedEnergyWh, font: F.detail) {
-                Text("\(signed($0)) Wh")
-            }
-            TelemetryReadout(reading: option.batterySavingsPercent, font: F.detail) {
-                Text("\($0 >= 0 ? "Saves" : "Uses") \(abs($0).formatted())% battery")
-            }
-            TelemetryReadout(reading: option.durationBandMinutes, font: F.detail) { band in
-                Text("Trip · \(band.lowerBound.formatted())–\(band.upperBound.formatted()) min")
-            }
-            if case .estimated(let confidence, _) = option.durationBandMinutes.provenance {
-                Text("\(confidence.formatted(.percent)) confidence").font(F.pill).foregroundStyle(P.textSecondary)
-            }
-            Button {
+        return ScooterMapOptionCard(
+            option: option,
+            moving: ride.data.moving,
+            canStart: session.start != nil,
+            onDismiss: { selection = nil },
+            onAdd: {
+                Task {
+                    await host.insertDetour(trip, ride: ride, profile: profiles.first)
+                    selection = nil
+                    planner = true
+                }
+            },
+            onStart: {
                 guard !ride.data.moving, let start = session.start else { return }
                 if start(trip, mode) { dismiss() }
-            } label: {
-                Label("Start route", systemImage: "location.fill")
-                    .frame(maxWidth: .infinity).gloveTapTarget()
-                    .foregroundStyle(P.canvas).background(P.powerDraw, in: M.capsule)
-            }.disabled(session.start == nil || trip.feasibility.status != .feasible)
-        }.cockpitCard()
-    }
-
-    private func signed(_ value: Double) -> String {
-        value.formatted(.number.precision(.fractionLength(0...1)).sign(strategy: .always()))
+            }
+        )
     }
 }
 

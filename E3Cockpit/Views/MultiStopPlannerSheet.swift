@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 struct MultiStopPlannerSheet: View {
@@ -7,6 +8,9 @@ struct MultiStopPlannerSheet: View {
     private typealias M = DesignSystem.Metrics
     let ride: CockpitRide
     @Environment(\.dismiss) private var dismiss
+    @Query(sort: \TripTemplate.name) private var templatesData: [TripTemplate]
+    @Query private var profiles: [IntelligenceProfile]
+    @State private var host = Stage6PlanningHost()
     @State private var selectedTemplate: UUID?
     private var session: TripPlanning { ride.planning }
     private var locked: Bool { ride.data.moving || session.recalculate == nil }
@@ -70,6 +74,13 @@ struct MultiStopPlannerSheet: View {
         .disabled(ride.data.moving)
         .onChange(of: ride.data.moving, initial: true) { _, moving in
             if moving { dismiss() }
+        }
+        .task {
+            await host.launchIfNeeded(ride: ride, templates: templatesData, profile: profiles.first,
+                                      apiKey: AppState().resolveGoogleMapsAPIKey())
+        }
+        .onChange(of: templatesData) { _, updated in
+            ride.planning.templates = updated
         }
     }
 

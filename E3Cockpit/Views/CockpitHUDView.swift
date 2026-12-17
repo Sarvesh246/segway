@@ -9,6 +9,7 @@ struct CockpitHUDView: View {
     let ride: CockpitRide
     var exit: () -> Void
     @State private var recenter = 0
+    @State private var tracker: LiveTripTracker?
 
     var body: some View {
         GeometryReader { bounds in
@@ -29,6 +30,19 @@ struct CockpitHUDView: View {
         }
         .foregroundStyle(P.textPrimary).font(F.detail).monospacedDigit()
         .background(P.canvas.ignoresSafeArea()).buttonStyle(.plain)
+        .onAppear { syncTracker() }
+        .onChange(of: ride.stop != nil) { _, _ in syncTracker() }
+    }
+
+    private func syncTracker() {
+        let active = tracker ?? ride.liveTracker ?? LiveTripTracker(ride: ride)
+        tracker = active
+        ride.liveTracker = active
+        if ride.stop != nil, !active.isTracking {
+            active.startTracking()
+        } else if ride.stop == nil, active.isTracking {
+            _ = active.stopTracking()
+        }
     }
 
     private var banner: some View {
@@ -144,6 +158,11 @@ private struct CockpitMap: View {
                 .foregroundStyle(buffer.provenance.isStale || buffer.value == nil
                                  ? P.staleText : ((buffer.value ?? 0) < 0 ? P.critical : P.regen))
                 Text(buffer.provenance.hudLabel).font(F.pill).foregroundStyle(buffer.provenance.tint)
+                if let tracker = ride.liveTracker, tracker.recalibration.completedSegments > 0,
+                   let wh = tracker.recalibration.measuredWhUsed.live {
+                    Text("· \(wh, format: .number.precision(.fractionLength(1))) Wh (\(tracker.recalibration.completedSegments * 200)m)")
+                        .font(F.pill).foregroundStyle(P.powerDrawAccent)
+                }
             }
         }
         .lineLimit(1).minimumScaleFactor(DesignSystem.HUD.fit)

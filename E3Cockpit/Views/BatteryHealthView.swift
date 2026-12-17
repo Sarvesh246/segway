@@ -33,6 +33,26 @@ struct BatteryHealthView: View {
                     Text("Keep the app connected through unplugging to record a session peak.").drawerNote()
                 }
             }.drawerRows()
+            Section("Live Charging Guard") {
+                LabeledContent("80% Daily ETA") {
+                    TelemetryReadout(reading: ride.chargingGuard.eta80Daily) {
+                        Text($0.formatted(date: .omitted, time: .shortened))
+                    }
+                }
+                LabeledContent("100% Trip ETA") {
+                    TelemetryReadout(reading: ride.chargingGuard.eta100Trip) {
+                        Text($0.formatted(date: .omitted, time: .shortened))
+                    }
+                }
+                LabeledContent("Always-On Screen") {
+                    Text(ride.chargingGuard.isAlwaysOnActive ? "Active" : "Standby")
+                        .foregroundStyle(ride.chargingGuard.isAlwaysOnActive ? P.regen : P.textSecondary)
+                }
+                LabeledContent("80–85% Notification") {
+                    Text(ride.chargingGuard.notificationSentThisSession ? "Sent this session" : "Armed")
+                        .foregroundStyle(P.textSecondary)
+                }
+            }.drawerRows()
             ChargingSettings(ride: ride)
         }
     }

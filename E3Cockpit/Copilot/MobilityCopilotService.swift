@@ -1,0 +1,152 @@
+import Foundation
+import SwiftData
+
+protocol GeminiHTTPTransport: Sendable {
+    func data(for request: URLRequest) async throws -> (Data, URLResponse)
+}
+
+struct URLSessionGeminiTransport: GeminiHTTPTransport {
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        try await URLSession.shared.data(for: request)
+    }
+}
+
+enum MobilityCopilotError: Error, Equatable, Sendable {
+    case missingAPIKey
+    case invalidEndpoint
+    case httpStatus(Int)
+    case maxIterationsExceeded
+}
+
+@MainActor
+final class MobilityCopilotService {
+    static let maxToolIterations = 6
+    static let defaultModelID = "gemini-2.5-flash"
+    static let modelIDDefaultsKey = "copilot.geminiModelID"
+
+    static let systemInstruction = """
+    You are E3Cockpit Mobility Copilot for a Segway Ninebot E3 Pro rider.
+    NEVER invent travel times, distances, energy (Wh), battery percentages (SoC), range miles, or feasibility. \
+    Every numeric figure and feasibility claim MUST come verbatim from a tool response. \
+    ALWAYS surface .stale ("Last known") or .estimated or .unavailable provenance explicitly. \
+    Use propose_itinerary to present an itinerary card for user confirmation.
+    """
+
+    private let credentials: KeychainCredentialStore
+    private let transport: any GeminiHTTPTransport
+    private let registry: CopilotToolRegistry
+    private let handlers: CopilotToolHandlers
+    private let modelContext: ModelContext?
+    private let decisionModel = DecisionAndReserveModel()
+    var modelID: String
+
+    init(
+        credentials: KeychainCredentialStore = .shared,
+        transport: any GeminiHTTPTransport = URLSessionGeminiTransport(),
+        handlers: CopilotToolHandlers,
+        modelContext: ModelContext? = nil,
+        modelID: String? = nil
+    ) {
+        self.credentials = credentials
+        self.transport = transport
+        self.handlers = handlers
+        self.registry = CopilotToolRegistry(handlers: handlers)
+        self.modelContext = modelContext
+        self.modelID = modelID ?? UserDefaults.standard.string(forKey: Self.modelIDDefaultsKey) ?? Self.defaultModelID
+    }
+
+    func attach(to session: CopilotSession, ride: CockpitRide) {
+        session.respond = { [weak self, weak ride] query in
+            guard let self, let ride else { throw MobilityCopilotError.invalidEndpoint }
+            return try await self.ask(query, ride: ride)
+        }
+        session.onAccept = { [weak self] card in
+            self?.recordFeedback(accepted: true, card: card)
+        }
+        session.onDecline = { [weak self] card in
+            self?.recordFeedback(accepted: false, card: card)
+        }
+    }
+
+    func ask(_ query: String, ride: CockpitRide) async throws -> CopilotEntry {
+        guard let apiKey = try credentials.string(for: .geminiAPIKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !apiKey.isEmpty else {
+            throw MobilityCopilotError.missingAPIKey
+        }
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(modelID):generateContent") else {
+            throw MobilityCopilotError.invalidEndpoint
+        }
+
+        let declarationsObj = try JSONSerialization.jsonObject(with: try registry.declarationsJSONData())
+        var contents: [[String: Any]] = [["role": "user", "parts": [["text": query]]]]
+        var finalText: String?
+
+        for _ in 0..<Self.maxToolIterations {
+            let body: [String: Any] = [
+                "systemInstruction": ["parts": [["text": Self.systemInstruction]]],
+                "contents": contents,
+                "tools": [["functionDeclarations": declarationsObj]]
+            ]
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+            let (data, res) = try await transport.data(for: req)
+            guard let http = res as? HTTPURLResponse else { throw MobilityCopilotError.httpStatus(0) }
+            guard (200..<300).contains(http.statusCode) else { throw MobilityCopilotError.httpStatus(http.statusCode) }
+
+            let json = (try JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            let candidates = json?["candidates"] as? [[String: Any]] ?? []
+            let content = candidates.first?["content"] as? [String: Any]
+            let parts = content?["parts"] as? [[String: Any]] ?? []
+            if let content { contents.append(content) }
+
+            let calls = parts.compactMap { $0["functionCall"] as? [String: Any] }
+            if calls.isEmpty {
+                finalText = parts.compactMap { $0["text"] as? String }.joined(separator: "\n")
+                break
+            }
+
+            var responseParts: [[String: Any]] = []
+            for call in calls {
+                let name = call["name"] as? String ?? ""
+                let argsDict = call["args"] as? [String: Any] ?? [:]
+                let argsData = try JSONSerialization.data(withJSONObject: argsDict)
+                let resultData = await registry.execute(toolName: name, argumentsJSON: argsData)
+                let resultObj = (try? JSONSerialization.jsonObject(with: resultData)) ?? [:]
+                responseParts.append(["functionResponse": ["name": name, "response": resultObj]])
+            }
+            contents.append(["role": "user", "parts": responseParts])
+        }
+
+        guard let text = finalText, !text.isEmpty else {
+            throw MobilityCopilotError.maxIterationsExceeded
+        }
+
+        let scooterSource = ride.data.telemetry.stateOfChargePercent.displayed(connected: ride.data.connected).provenance
+        return CopilotEntry(
+            message: CopilotMessage(
+                role: .assistant,
+                text: text,
+                createdAt: .now,
+                itinerary: handlers.lastProposedItinerary
+            ),
+            scooterSource: scooterSource,
+            contextSource: handlers.lastProposedItinerary?.plan.departure.provenance
+        )
+    }
+
+    func recordFeedback(accepted: Bool, card: ProposedItineraryCard) {
+        guard let modelContext,
+              let profile = (try? modelContext.fetch(FetchDescriptor<IntelligenceProfile>()))?.first else { return }
+        let chosen = accepted
+            ? TripTradeOffWeights(travelTime: 0.40, energy: 0.30, walking: 0.15, preferredSegments: 0.15)
+            : TripTradeOffWeights(travelTime: 0.20, energy: 0.40, walking: 0.25, preferredSegments: 0.15)
+        var weights = profile.tradeOffWeights
+        decisionModel.updateTradeOffWeights(chosen: chosen, alternatives: [], current: &weights)
+        profile.tradeOffWeights = weights
+        try? modelContext.save()
+    }
+}

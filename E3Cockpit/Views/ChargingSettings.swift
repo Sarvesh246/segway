@@ -75,52 +75,22 @@ struct ChargingSettings: View {
     }
 }
 
-private final class NoRedirect: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask,
-                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-}
-
 struct ChargingMonitor: ViewModifier {
     let ride: CockpitRide
     @Environment(\.scenePhase) private var phase
     @AppStorage("charge.guard") private var enabled = false
-    @State private var sent = false
-
-    private var ready: Bool {
-        enabled && phase == .active && ride.data.stopped && ride.data.activeCharge != nil
-            && (ride.data.telemetry.stateOfChargePercent.live ?? -1) >= 80
-    }
+    @AppStorage("charge.awake") private var awake = false
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: ride.data.connected ? ride.data.charging?.pluggedIn.live : nil) { _, plugged in
-                if plugged == false { sent = false }
-            }
-            .onChange(of: ready, initial: true) { _, ready in
-                guard ready, !sent else { return }
-                guard let string = ShortcutEndpoint.read(), ShortcutEndpoint.valid(string),
-                      let url = URL(string: string) else {
-                    ride.webhookStatus = "Webhook unavailable. Check the saved URL."
-                    return
-                }
-                sent = true
-                ride.webhookStatus = "Sending charge request…"
-                var request = URLRequest(url: url, timeoutInterval: 10)
-                request.httpMethod = "POST"
-                let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
-                session.dataTask(with: request) { [ride] _, response, error in
-                    let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-                    let success = error == nil && (200..<300).contains(code)
-                    Task { @MainActor in
-                        ride.webhookStatus = success
-                            ? "Last webhook accepted. Check the plug to confirm charging stopped."
-                            : "Last webhook failed. Check the plug manually."
-                    }
-                }.resume()
-                session.finishTasksAndInvalidate()
+            .task(id: "\(ride.data.connected)-\(ride.data.activeCharge != nil)-\(Int(ride.data.telemetry.stateOfChargePercent.live ?? -1))-\(enabled)-\(awake)-\(phase == .active)") {
+                await ride.chargingGuard.evaluate(
+                    ride: ride,
+                    guardEnabled: enabled,
+                    alwaysOnEnabled: awake,
+                    isSceneActive: phase == .active,
+                    webhookURLString: ShortcutEndpoint.read()
+                )
             }
     }
 }

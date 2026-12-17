@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 struct ParkedDashboardView: View {
@@ -12,8 +13,11 @@ struct ParkedDashboardView: View {
     var openPlanner: (() -> Void)?
     var openDrawer: ((ParkedAction.Drawer) -> Void)?
     var openCopilot: (() -> Void)?
+    var proximity: ProximityManager? = nil
+    var onAttachRackPhoto: ((Data) -> Void)? = nil
     @State private var expanded = false
     @State private var taps = 0
+    @State private var selectedPhoto: PhotosPickerItem?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var size
     private var t: ScooterTelemetry { data.telemetry }
@@ -117,10 +121,30 @@ struct ParkedDashboardView: View {
             HStack(spacing: S.sm) {
                 Circle().fill(data.connected ? P.regen : P.stale).frame(width: S.sm, height: S.sm)
                 Text(data.connected ? "BLE linked" : "BLE offline").font(F.pill)
+                if let rssi = proximity?.filteredRSSI, rssi.value != nil {
+                    TelemetryReadout(reading: rssi, font: F.pill) {
+                        Text("\($0, format: .number.precision(.fractionLength(0))) dBm")
+                    }
+                }
                 Spacer()
                 Button { send?(.release) } label: {
                     Text("Release to Segway App").foregroundStyle(P.powerDrawAccent).gloveTapTarget()
                 }.disabled(!data.stopped || send == nil)
+            }
+            if !data.connected, data.parking != nil, onAttachRackPhoto != nil {
+                PhotosPicker(selection: $selectedPhoto, matching: .images) {
+                    Label("Attach rack photo", systemImage: "camera")
+                        .foregroundStyle(P.powerDrawAccent).gloveTapTarget()
+                }
+                .onChange(of: selectedPhoto) { _, item in
+                    guard let item else { return }
+                    Task {
+                        if let data = try? await item.loadTransferable(type: Data.self) {
+                            onAttachRackPhoto?(data)
+                        }
+                        selectedPhoto = nil
+                    }
+                }
             }
         }.cockpitCard()
     }
