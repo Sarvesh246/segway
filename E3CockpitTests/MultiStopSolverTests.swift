@@ -130,7 +130,7 @@ final class MultiStopSolverTests: XCTestCase {
         var near = F.stop("Near")
         near.coordinate.longitude += 0.002
         let nearCoord = near.coordinate
-        let r5 = F(path: { _, s, _ in F.access(s, ride: 60, wh: s.coordinate == nearCoord ? 15 : 34) })
+        let r5 = F(path: { _, s, _ in F.access(s, ride: 60, wh: s.coordinate == nearCoord ? 15 : 34, meters: s.coordinate == nearCoord ? 50 : 100) })
         let fix5 = try await solveFix(F.frame([far], rules: [far.id: F.rule(far, substitutes: [near])], costs: r5, charge: 50, reserve: 25, mode: .eco))
         guard case .venue(let id5, let rep) = fix5.edits.first, id5 == far.id else { return XCTFail("Expected tier 5 venue") }
         XCTAssertEqual(rep.coordinate, nearCoord)
@@ -193,8 +193,8 @@ final class MultiStopSolverTests: XCTestCase {
             F.arc(7, 2, 4, [p2, p4], wh: 8, sigma: 2, reverse: 8),
             F.arc(8, 4, 2, [p4, p2], wh: 8, sigma: 2, reverse: 7)
         ]
-        // Budget = 30 Wh: Conservative (13/10), Realistic (10/8), Optimistic (8/6)
-        let frame = F.frame(costs: F(graph: graph), charge: 40, reserve: 10)
+        // Budget = 25 Wh: Conservative (13/13), Realistic (10/10/8), Optimistic (8/8/6)
+        let frame = F.frame(costs: F(graph: graph), charge: 35, reserve: 10)
         let engine = ReachabilityEngine()
         let oneWay = try await engine.bands(frame, mode: .oneWay)
         let roundTrip = try await engine.bands(frame, mode: .roundTrip)

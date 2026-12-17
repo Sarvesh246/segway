@@ -23,21 +23,24 @@ final class CopilotToolRegistryTests: XCTestCase {
         let declJSON = try registry.declarationsJSONData()
         XCTAssertFalse(declJSON.isEmpty)
 
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+
         // 1. Stale provenance + warning preserved in get_scooter_status
         let statusData = await registry.execute(toolName: "get_scooter_status", argumentsJSON: Data())
-        let status = try JSONDecoder().decode(ScooterStatusResult.self, from: statusData)
+        let status = try dec.decode(ScooterStatusResult.self, from: statusData)
         XCTAssertEqual(status.socPercent.provenance, "stale")
         XCTAssertNotNil(status.socPercent.staleWarning)
 
         // 2. Invalid/missing args return structured JSON error rather than throwing
         let badData = await registry.execute(toolName: "find_scooter_parking", argumentsJSON: Data("{\"bad\":1}".utf8))
-        let err = try JSONDecoder().decode(CopilotToolErrorPayload.self, from: badData)
+        let err = try dec.decode(CopilotToolErrorPayload.self, from: badData)
         XCTAssertEqual(err.error, "invalid_arguments")
         XCTAssertEqual(err.tool, "find_scooter_parking")
 
         // 3. Unknown tool returns structured JSON error
         let unknownData = await registry.execute(toolName: "nonexistent_tool", argumentsJSON: Data())
-        let unknownErr = try JSONDecoder().decode(CopilotToolErrorPayload.self, from: unknownData)
+        let unknownErr = try dec.decode(CopilotToolErrorPayload.self, from: unknownData)
         XCTAssertEqual(unknownErr.error, "unknown_tool")
 
         // 4. propose_itinerary + explain_recommendation round-trip
@@ -45,7 +48,6 @@ final class CopilotToolRegistryTests: XCTestCase {
         {"stops":[{"title":"Zachry","coordinate":{"latitude":30.6213,"longitude":-96.3404}}],"template_name":"Morning Lab"}
         """
         let propData = await registry.execute(toolName: "propose_itinerary", argumentsJSON: Data(proposeArgs.utf8))
-        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
         let proposed = try dec.decode(ProposeItineraryResult.self, from: propData)
         XCTAssertEqual(proposed.title, "Morning Lab")
         XCTAssertNotNil(handlers.lastProposedItinerary)

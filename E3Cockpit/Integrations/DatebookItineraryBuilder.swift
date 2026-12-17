@@ -110,7 +110,7 @@ final class DatebookItineraryBuilder {
         let cumulativeWh = evaluation?.plan.totalEnergyWh ?? .estimated(0, confidence: 0, sampleCount: 0)
 
         var alert: DepartureAlert? = nil
-        if let departureDate = evaluation?.plan.departure.value {
+        if let departureDate = evaluation?.latestDeparture?.value ?? evaluation?.plan.departure.value {
             let computed = prepModel.departureAlert(
                 latestDeparture: departureDate,
                 prepOverhead: learning.prepOverhead,

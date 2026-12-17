@@ -11,7 +11,7 @@ final class Stage6PlanningHost {
 
     private var activeStops: [StopNode] = []
     private var activeMode: RideMode?
-    private var activeStart: Date = .now
+    private var activeStart: Date?
     private var prechargeWh: P3<Double>?
     private var hasLaunched = false
     private(set) var isRecalculating = false
@@ -99,7 +99,7 @@ final class Stage6PlanningHost {
         case .load(let template):
             activeStops = template.stops
             activeMode = template.preferredRideMode
-            activeStart = .now
+            activeStart = nil
             prechargeWh = nil
             originOverride = template.origin
         case .reorder(let stops):
@@ -237,7 +237,7 @@ final class Stage6PlanningHost {
                 optionalPriority: nil, substitutes: []
             ))
         })
-        let start = P3<Date>.estimated(activeStart, confidence: 1, sampleCount: 0)
+        let start = P3<Date>.estimated(max(now, activeStart ?? now), confidence: 1, sampleCount: 0)
         let intent = TripIntent(
             id: UUID(), origin: originProv, earliestStart: start, requestedStart: start,
             stops: stops, rules: rules, energy: energy, supply: nil

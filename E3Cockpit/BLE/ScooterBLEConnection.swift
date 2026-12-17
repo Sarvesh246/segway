@@ -76,11 +76,15 @@ extension ScooterBLEActor {
         try checkRelease()
         try Task.checkCancellation()
         guard transition == nil else { throw BLEError.busy }
+        let isRepair = replacement != nil
+        if isRepair {
+            guard isRiding == false else { throw BLEError.invalidApproval }
+        }
         let attempt = UUID()
         transition = attempt
         invalidateSession(BLEError.disconnected)
-        let isRepair = replacement != nil
         if isRepair {
+            isRiding = false
             repair.setActive(true)
         }
         defer { transition = nil; repair.setActive(false) }

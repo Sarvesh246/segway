@@ -46,11 +46,16 @@ final class TripRecord {
     var hashedSegmentIDs: [String]
     var weather: RideWeather?
     var rideMode: ProvenancedValue<RideMode>
-    var context: TripContext
+    private var contextData: Data
     var parkingSpotID: String?
     var lockDuration: ProvenancedValue<TimeInterval>
     var walkDuration: ProvenancedValue<TimeInterval>
     var visitedPlaceIDs: [String]
+
+    var context: TripContext {
+        get { (try? JSONDecoder().decode(TripContext.self, from: contextData)) ?? TripContext() }
+        set { contextData = (try? JSONEncoder().encode(newValue)) ?? Data() }
+    }
 
     init(
         id: UUID = UUID(), rideStartedAt: Date, predicted: TripMetrics, actual: TripMetrics,
@@ -68,7 +73,7 @@ final class TripRecord {
         self.hashedSegmentIDs = hashedSegmentIDs
         self.weather = weather
         self.rideMode = rideMode
-        self.context = context
+        self.contextData = (try? JSONEncoder().encode(context)) ?? Data()
         self.parkingSpotID = parkingSpotID
         self.lockDuration = lockDuration
         self.walkDuration = walkDuration

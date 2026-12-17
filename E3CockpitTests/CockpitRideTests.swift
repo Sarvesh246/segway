@@ -14,7 +14,8 @@ final class CockpitRideTests: XCTestCase {
             }
             ride.data.connected = false
             XCTAssertFalse(ride.autoActivate)
-            XCTAssertTrue(ride.data.moving)
+            XCTAssertFalse(ride.data.moving)
+            XCTAssertTrue(ride.data.telemetry.speedMPH.displayed(connected: false).provenance.isStale)
         }
     }
 

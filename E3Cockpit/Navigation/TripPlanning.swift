@@ -51,7 +51,9 @@ final class TripPlanning {
         guard let visits = result?.plan.visits, visits.count == stops.count,
               Set(visits.map(\.id)) == Set(stops.map(\.id)),
               stops.allSatisfy({ stop in visits.contains { $0.stop == stop } }) else { return }
-        guard FlexibleOrders(visits.map(\.stop)).allows(stops) else { return }
+        guard visits.indices.allSatisfy({ !FlexibleOrders.isFixed(visits[$0].stop) || stops[$0].id == visits[$0].stop.id }) else {
+            return
+        }
         recalculate?(.reorder(stops))
     }
 }
