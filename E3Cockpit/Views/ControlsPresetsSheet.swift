@@ -11,8 +11,8 @@ struct ControlsPresetsSheet: View {
     var applyDriveEffect: ((AmbientEffect) async -> AmbientWriteOutcome)? = nil
     var applyAmbientEffect: ((AmbientEffect, RideMode) async -> AmbientWriteOutcome)? = nil
     var applyAmbientEnabled: ((Bool) async -> ControlWriteOutcome)? = nil
-    var applyTailLightMode: ((TailLightMode) async -> ControlWriteOutcome)? = nil
     var applyRideMode: ((E3Gear) async -> ControlWriteOutcome)? = nil
+    var applyTailLightMode: ((TailLightMode) async -> ControlWriteOutcome)? = nil
     var applyScooterSetting: ((UInt8, UInt16) async -> ControlWriteOutcome)? = nil
     var loadScooterSettings: (() async -> ScooterControllerSettings?)? = nil
     var cooldownRemaining: (() async -> TimeInterval)? = nil

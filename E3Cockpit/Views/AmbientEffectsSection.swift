@@ -132,7 +132,6 @@ struct AmbientEffectsSection: View {
 
     private func swatchColor(_ effect: AmbientEffect) -> Color {
         switch effect {
-        case .off: P.surface2
         case .breathing: P.powerDrawAccent
         case .flowing: P.regen
         case .rainbow: P.caution
