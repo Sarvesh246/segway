@@ -50,7 +50,7 @@ struct GoogleDetourPlacesClient: DetourPlacesProviding {
     private let quotaGate: NavigationQuotaGate?
 
     init(
-        key: String? = Bundle.main.object(forInfoDictionaryKey: "GoogleMapsAPIKey") as? String,
+        key: String? = KeychainCredentialStore.shared.googleMapsKey(),
         quotaGate: NavigationQuotaGate? = nil,
         transport: NavigationTransport? = nil
     ) {

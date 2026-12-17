@@ -50,8 +50,7 @@ struct GoogleMapBridgeView: UIViewRepresentable {
     var onSelect: ((UUID) -> Void)?
 
     static let configured: Bool = {
-        guard let key = Bundle.main.object(forInfoDictionaryKey: "GoogleMapsAPIKey") as? String,
-              !key.isEmpty, !key.hasPrefix("$(") else { return false }
+        guard let key = KeychainCredentialStore.shared.googleMapsKey() else { return false }
         return GMSServices.provideAPIKey(key)
     }()
 

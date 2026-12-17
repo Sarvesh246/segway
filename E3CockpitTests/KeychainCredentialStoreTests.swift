@@ -20,6 +20,17 @@ private final class InMemoryKeychainBackend: KeychainBackend {
 }
 
 final class KeychainCredentialStoreTests: XCTestCase {
+    func testMapsKeyPrefersKeychainAndIgnoresUnexpandedBuildSettings() throws {
+        let store = KeychainCredentialStore(service: "test.e3", backend: InMemoryKeychainBackend())
+
+        XCTAssertNil(store.googleMapsKey(bundledKey: "  $(GOOGLE_MAPS_API_KEY)  "))
+        XCTAssertEqual(store.googleMapsKey(bundledKey: "  bundled-key  "), "bundled-key")
+        try store.setString("  stored-key  ", for: .googleMapsAPIKey)
+        XCTAssertEqual(store.googleMapsKey(bundledKey: "bundled-key"), "stored-key")
+        try store.setString(" ", for: .googleMapsAPIKey)
+        XCTAssertEqual(store.googleMapsKey(bundledKey: "bundled-key"), "bundled-key")
+    }
+
     func testParseQRPayloadFormats() throws {
         let hexPwd = "00112233445566778899aabbccddeeff"
         let ident = "N4GSD2410A1234"

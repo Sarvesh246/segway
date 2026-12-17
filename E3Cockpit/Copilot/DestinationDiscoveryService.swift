@@ -61,7 +61,7 @@ final class DestinationDiscoveryService {
         usableCapacityWh: Double = EnergyPredictor.priorCapacityWh,
         excludeVisited: Bool = true
     ) async throws -> [DiscoveredDestination] {
-        guard origin.isValid, let apiKey = try credentials.string(for: .googleMapsAPIKey), !apiKey.isEmpty else {
+        guard origin.isValid, let apiKey = credentials.googleMapsKey() else {
             return []
         }
 
@@ -119,6 +119,7 @@ final class DestinationDiscoveryService {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(apiKey, forHTTPHeaderField: "X-Goog-Api-Key")
+        req.setValue(Bundle.main.bundleIdentifier, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
         req.setValue(Self.proFieldMask, forHTTPHeaderField: "X-Goog-FieldMask")
         let body: [String: Any] = [
             "textQuery": query,
@@ -140,6 +141,7 @@ final class DestinationDiscoveryService {
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
         req.setValue(apiKey, forHTTPHeaderField: "X-Goog-Api-Key")
+        req.setValue(Bundle.main.bundleIdentifier, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
         req.setValue(Self.enterpriseFieldMask, forHTTPHeaderField: "X-Goog-FieldMask")
         guard let (data, res) = try? await transport.data(for: req),
               let http = res as? HTTPURLResponse, (200..<300).contains(http.statusCode),

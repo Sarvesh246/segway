@@ -14,11 +14,13 @@ final class AppStateTests: XCTestCase {
 
         appState.applyLiveTelemetry(telemetry, tx: 4, rx: 3, rttMs: 18.5)
         XCTAssertTrue(appState.isBLEConnected)
-        XCTAssertEqual(appState.txCounter, 4)
-        XCTAssertEqual(appState.rxCounter, 3)
+        XCTAssertEqual(appState.txCounter.live, 4)
+        XCTAssertEqual(appState.rxCounter.live, 3)
 
         appState.handleBLEDisconnected(at: measuredAt.addingTimeInterval(10), reason: "Link lost")
         XCTAssertFalse(appState.isBLEConnected)
+        XCTAssertNil(appState.txCounter.live)
+        XCTAssertNil(appState.rxCounter.live)
         XCTAssertEqual(appState.ride.data.telemetry.stateOfChargePercent, .stale(82, lastMeasured: measuredAt))
         XCTAssertEqual(appState.ride.data.telemetry.isLocked, .stale(false, lastMeasured: measuredAt))
     }

@@ -1,4 +1,3 @@
-import GoogleMaps
 import SwiftData
 import SwiftUI
 
@@ -21,10 +20,6 @@ struct E3CockpitApp: App {
             )
         } catch {
             fatalError("Failed to initialize SwiftData ModelContainer: \(error)")
-        }
-
-        if let apiKey = AppState().resolveGoogleMapsAPIKey() {
-            GMSServices.provideAPIKey(apiKey)
         }
     }
 

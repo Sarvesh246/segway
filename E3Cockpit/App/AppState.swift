@@ -91,10 +91,10 @@ final class AppState {
             activeDrawer = .battery
         case .reviewErrand:
             guard !ride.data.moving else { return }
-            if let plan = ride.data.errandPairing?.updatedPlan {
+            if let pairing = ride.data.errandPairing, let plan = pairing.updatedPlan {
                 ride.planning.result = PlannerResult(
                     plan: plan,
-                    feasibility: FeasibilityResult(status: .feasible, minimumSoCPercent: .estimated(10, confidence: 0.8, sampleCount: 1)),
+                    feasibility: pairing.feasibility,
                     maximumDwell: [:],
                     returnGains: [:]
                 )
@@ -178,15 +178,7 @@ final class AppState {
     }
 
     func resolveGoogleMapsAPIKey() -> String? {
-        if let stored = try? credentials.string(for: .googleMapsAPIKey),
-           !stored.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return stored.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        if let bundled = Bundle.main.object(forInfoDictionaryKey: "GoogleMapsAPIKey") as? String,
-           !bundled.isEmpty, !bundled.hasPrefix("$(") {
-            return bundled
-        }
-        return nil
+        credentials.googleMapsKey()
     }
 
     private static func markStale(_ t: ScooterTelemetry, fallbackDate: Date) -> ScooterTelemetry {

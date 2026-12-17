@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import SwiftUI
 
 struct CredentialImportSheet: View {
@@ -171,6 +171,7 @@ private struct QRScannerRepresentable: UIViewControllerRepresentable {
 private final class ScannerViewController: UIViewController {
     weak var delegate: AVCaptureMetadataOutputObjectsDelegate?
     private let session = AVCaptureSession()
+    private let sessionQueue = DispatchQueue(label: "com.e3cockpit.qr-scanner")
     private var previewLayer: AVCaptureVideoPreviewLayer?
 
     override func viewDidLoad() {
@@ -183,6 +184,7 @@ private final class ScannerViewController: UIViewController {
         let output = AVCaptureMetadataOutput()
         guard session.canAddOutput(output) else { return }
         session.addOutput(output)
+        guard output.availableMetadataObjectTypes.contains(.qr) else { return }
         output.setMetadataObjectsDelegate(delegate, queue: .main)
         output.metadataObjectTypes = [.qr]
 
@@ -191,8 +193,12 @@ private final class ScannerViewController: UIViewController {
         preview.frame = view.bounds
         view.layer.addSublayer(preview)
         previewLayer = preview
+    }
 
-        DispatchQueue.global(qos: .userInitiated).async { [session] in
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        guard previewLayer != nil else { return }
+        sessionQueue.async { [session] in
             session.startRunning()
         }
     }
@@ -204,10 +210,9 @@ private final class ScannerViewController: UIViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        if session.isRunning {
-            DispatchQueue.global(qos: .userInitiated).async { [session] in
-                session.stopRunning()
-            }
+        guard previewLayer != nil else { return }
+        sessionQueue.async { [session] in
+            session.stopRunning()
         }
     }
 }
