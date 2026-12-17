@@ -11,6 +11,9 @@ struct E3CockpitApp: App {
 
     private static func openStore() -> ModelContainer? {
         do {
+            // A fresh install may not have the parent directory for default.store yet.
+            _ = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                            appropriateFor: nil, create: true)
             return try ModelContainer(for:
                 ParkingSpot.self,
                 TripTemplate.self,
