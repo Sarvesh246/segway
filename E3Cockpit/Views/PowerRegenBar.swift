@@ -48,7 +48,6 @@ struct CockpitInstruments: View {
         let layout = expanded ? AnyLayout(VStackLayout(spacing: S.sm)) : AnyLayout(HStackLayout(spacing: S.md))
         layout {
             SpeedInstrument(speed: speed, expanded: expanded)
-                .layoutPriority(1)
             VStack(alignment: .leading, spacing: S.sm) {
                 let row = expanded ? AnyLayout(HStackLayout(spacing: S.sm)) : AnyLayout(VStackLayout(alignment: .leading, spacing: S.xs))
                 row {

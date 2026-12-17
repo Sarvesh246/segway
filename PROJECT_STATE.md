@@ -1,13 +1,15 @@
 # E3Cockpit project state
 
-**Updated 2026-12-17 · Segway + 1.2.0 (8)**
+**Updated 2026-12-17 Â· Segway + 1.2.0 (8)**
 
 ## Release
 - One iOS 26 app, com.e3cockpit.app, Swift 6, existing Keychain services and SwiftData schema.
 - Use python scripts/preflight_check.py and the exact main build-ipa run. Check phone-layouts,
   the arm64 E3Cockpit-unsigned-ipa package, then publish Segway-Plus-unsigned.ipa for personal signing.
 - Intermediate CI 50139834181 passed the BLE changes. 50140534333 passed map and search changes.
-  The simulator suite skips hardware parity because the private phase 0 capture is absent.
+  Run 50143308240 executed 174 tests with zero failures and one missing phase 0 hardware capture skipped.
+  The campus preview showed a simulated location and nearby pins. Street tiles were blank on the runner.
+  Recheck the compact cockpit and map recovery changes against the release SHA.
 
 ## Home and controls
 - Home has an unframed scooter, power state, battery, lock, mode and deck lights.
@@ -33,7 +35,7 @@
 
 ## Still needs device or provider evidence
 - Test upgrade and signing, QR acquisition, standby wake/off, physical lock, lights, gear changes,
-  nonzero speed scale, reconnection and Command readback on a parked paired E3 Pro.
+  nonzero speed scale, reconnection and command readback on a parked paired E3 Pro.
 - Verify precise GPS, cycling coverage, route progress, ride history, Google credentials and quotas,
   VoiceOver, gestures, charging webhook, Datebook and EventKit on an iPhone.
 - Earlier hardware A/B checks established several register readings, not end-to-end iPhone writes.

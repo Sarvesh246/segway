@@ -34,6 +34,13 @@ struct DestinationSearch: View {
                 if let message {
                     Text(message).foregroundStyle(P.caution)
                     Button("Try again") { retry += 1 }.gloveTapTarget()
+                    if let stop = selected.first {
+                        Button("Cycling directions in Apple Maps") {
+                            let target = item(stop.coordinate)
+                            target.name = stop.title
+                            target.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeCycling])
+                        }.gloveTapTarget().disabled(ride.data.moving)
+                    }
                 }
                 Spacer(minLength: 0)
             }

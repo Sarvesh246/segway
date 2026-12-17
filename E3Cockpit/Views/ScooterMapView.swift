@@ -23,6 +23,7 @@ struct ScooterMapView: View {
     @AppStorage("maps.racks") private var racks = true
     @AppStorage("maps.grades") private var grades = false
     @AppStorage("maps.google") private var google = false
+    @State private var reload = 0
     @State private var preferences = false
     @State private var search = false
     @State private var destination: StopNode?
@@ -61,7 +62,7 @@ struct ScooterMapView: View {
         GeometryReader { geometry in
             ZStack {
                 P.canvas.ignoresSafeArea()
-                map.ignoresSafeArea()
+                map.id(reload).ignoresSafeArea()
                 if !ride.data.moving {
                     VStack(spacing: S.sm) {
                         toolbar
@@ -103,6 +104,16 @@ struct ScooterMapView: View {
         .sheet(isPresented: $preferences) {
             DrawerLayout(title: "Map settings", moving: ride.data.moving) {
                 MapPreferences(hasGrades: !snapshot.steepGrades.isEmpty)
+                Section("If streets don’t appear") {
+                    Button("Reload map") {
+                        preferences = false
+                        liveSession.recenter(ride: ride)
+                        reload += 1
+                    }
+                    if ride.showPosition, let point = ride.camera.live?.target {
+                        Button("Open location in Apple Maps") { RideMap.openLocation(point) }
+                    }
+                }.drawerRows()
             }.presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $search) { DestinationSearch(ride: ride) }
