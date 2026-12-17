@@ -57,11 +57,11 @@ extension AppState {
             guard !isWriteLocked else { return }
             activeDrawer = .controls
         case .mode(let mode):
-            guard !isWriteLocked else { return }
+            guard isBLEConnected, !ride.data.moving else { return }
             let gear: E3Gear = switch mode { case .eco: .eco; case .drive: .drive; case .sport: .sport }
             Task { _ = await setRideMode(gear) }
         case .gear(let gear):
-            guard !isWriteLocked else { return }
+            guard isBLEConnected, !ride.data.moving else { return }
             Task { _ = await setRideMode(gear) }
         case .lock(let locked):
             guard isBLEConnected, !ride.data.moving else { return }

@@ -34,7 +34,7 @@ final class AppState {
     }
 
     var isWriteLocked: Bool {
-        !isBLEConnected || ride.data.moving
+        !ride.data.stopped || !isBLEConnected
     }
 
     init(
