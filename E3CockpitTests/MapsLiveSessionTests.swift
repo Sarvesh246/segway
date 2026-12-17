@@ -67,6 +67,7 @@ final class MapsLiveSessionTests: XCTestCase {
         XCTAssertNotNil(ride.planning.maps[.roundTrip]?.bands)
     }
 
+    @MainActor
     func testWalkModeAndPowerOffOverBLE() async throws {
         let link = BLETestLink()
         link.boardPayloads[0x20B5] = Data([0x00, 0x00])
