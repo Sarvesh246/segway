@@ -49,10 +49,9 @@ struct GoogleMapBridgeView: UIViewRepresentable {
     var fitPins = false
     var onSelect: ((UUID) -> Void)?
 
-    static let configured: Bool = {
-        guard let key = MapsConfiguration.key else { return false }
-        return GMSServices.provideAPIKey(key)
-    }()
+    static var configured: Bool {
+        MapsState.shared.ensureSDKActivated { GMSServices.provideAPIKey($0) }
+    }
 
     @MainActor final class Coordinator: NSObject, @preconcurrency GMSMapViewDelegate {
         var select: ((UUID) -> Void)?

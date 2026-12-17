@@ -26,13 +26,15 @@ final class AppState {
     private(set) var rxCounter: ProvenancedValue<UInt16> = .unavailable(reason: "BLE offline")
     private(set) var lastRTTMilliseconds: ProvenancedValue<Double> = .unavailable(reason: "BLE offline")
     private(set) var lastBLEError: String?
+    var controlMessage: String?
+    var controlMessageIsError = false
 
     var routeMode: RouteMode {
         (isCockpitManuallyPresented || ride.autoActivate || ride.data.moving) ? .cockpit : .parked
     }
 
     var isWriteLocked: Bool {
-        !ride.data.stopped || !isBLEConnected
+        !isBLEConnected || ride.data.moving
     }
 
     init(
@@ -62,60 +64,6 @@ final class AppState {
     func dismissCockpit() {
         guard !ride.data.moving else { return }
         isCockpitManuallyPresented = false
-    }
-
-    func handle(_ action: ParkedAction) {
-        switch action {
-        case .open(.planner):
-            guard !ride.data.moving else { return }
-            isPlannerPresented = true
-        case .open(let drawer):
-            guard !ride.data.moving else { return }
-            activeDrawer = drawer
-        case .copilot:
-            guard !ride.data.moving else { return }
-            isCopilotPresented = true
-        case .connectBLE:
-            guard !ride.data.moving, !isBLEConnected else { return }
-            Task { await connectBLE() }
-        case .release:
-            Task { await releaseToSegwayApp() }
-        case .chooseRGB:
-            guard !isWriteLocked else { return }
-            activeDrawer = .controls
-        case .mode(let mode):
-            guard !isWriteLocked else { return }
-            let gear: E3Gear = switch mode { case .eco: .eco; case .drive: .drive; case .sport: .sport }
-            Task { _ = await setRideMode(gear) }
-        case .lock(let locked):
-            guard isBLEConnected, !ride.data.moving else { return }
-            Task { _ = await setScooterLocked(locked) }
-        case .wake:
-            guard isBLEConnected, !ride.data.moving else { return }
-            Task { _ = await wakeScooter() }
-        case .headlight:
-            guard !isWriteLocked else { return }
-            lastBLEError = "Use the handlebar button for the front headlight."
-        case .chargeGuard(let enabled):
-            guard !isWriteLocked else { return }
-            ride.data.charging?.guardEnabled = enabled
-        case .tonight:
-            guard !ride.data.moving else { return }
-            activeDrawer = .battery
-        case .reviewErrand:
-            guard !ride.data.moving else { return }
-            if let plan = ride.data.errandPairing?.updatedPlan {
-                ride.planning.result = PlannerResult(
-                    plan: plan,
-                    feasibility: FeasibilityResult(status: .feasible, minimumSoCPercent: .estimated(10, confidence: 0.8, sampleCount: 1)),
-                    maximumDwell: [:],
-                    returnGains: [:]
-                )
-            }
-            isPlannerPresented = true
-        case .walkBack:
-            break
-        }
     }
 
     func applyDatebookIntelligence(itinerary: DailyItineraryResult?, errand: CrossDayErrandPairing?) {
@@ -155,6 +103,8 @@ final class AppState {
         let wasConnected = isBLEConnected
         isBLEConnected = false
         lastBLEError = reason
+        controlMessage = nil
+        controlMessageIsError = false
         txCounter = txCounter.displayed(connected: false)
         rxCounter = rxCounter.displayed(connected: false)
         lastRTTMilliseconds = lastRTTMilliseconds.displayed(connected: false)

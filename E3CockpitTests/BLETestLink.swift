@@ -129,7 +129,17 @@ import Foundation
                 let key = (UInt16(request.destination) << 8) | UInt16(request.index)
                 boardPayloads[key] = request.payload
                 payloads[request.index] = request.payload
+                if request.destination == ScooterBLEConstants.controller && request.index == 0x77 && request.payload == Data([1, 0]) {
+                    boardPayloads[0x2075] = Data([0, 0])
+                }
+                if request.destination == ScooterBLEConstants.controller && request.index == 0x79 && request.payload == Data([1, 0]) {
+                    silentBoards.insert(ScooterBLEConstants.controller)
+                    boardPayloads[0x214D] = Data([0, 0])
+                }
             }
+        case .write:
+            try send(Frame(source: request.destination, destination: request.source, opcode: .writeACK,
+                           index: request.index, payload: Data([request.index])), session: session)
         case .openAcc:
             silentBoards.remove(ScooterBLEConstants.controller)
             if let wakeSoC = openAccWakesPayload {

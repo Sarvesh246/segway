@@ -114,17 +114,11 @@ struct ParkedStatus: View {
             }
             Spacer(minLength: S.xs)
             if data.connected {
-                if standby {
-                    Button { send?(.wake) } label: {
-                        Text("Turn On").font(F.detail).foregroundStyle(P.powerDrawAccent).gloveTapTarget()
-                    }.disabled(data.moving || send == nil)
-                } else {
-                    Button { send?(.open(.settings)) } label: {
-                        Image(systemName: "gearshape").foregroundStyle(P.textSecondary).gloveTapTarget()
-                    }
-                    .accessibilityLabel("Connection settings")
-                    .disabled(data.moving || send == nil)
+                Button { send?(.open(.settings)) } label: {
+                    Image(systemName: "gearshape").foregroundStyle(P.textSecondary).gloveTapTarget()
                 }
+                .accessibilityLabel("Connection settings")
+                .disabled(data.moving || send == nil)
             } else {
                 Button { send?(.connectBLE) } label: {
                     Text(connecting ? "Connecting…" : (hasPairing ? "Connect" : "Pair Scooter"))

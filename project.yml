@@ -28,8 +28,8 @@ targets:
       properties:
         CFBundleDisplayName: "Segway +"
         CFBundleName: "Segway +"
-        CFBundleShortVersionString: "1.1.5"
-        CFBundleVersion: "6"
+        CFBundleShortVersionString: "1.1.6"
+        CFBundleVersion: "7"
         GoogleMapsAPIKey: $(GOOGLE_MAPS_API_KEY)
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:

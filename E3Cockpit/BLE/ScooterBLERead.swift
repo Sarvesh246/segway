@@ -28,7 +28,8 @@ extension ScooterBLEActor {
             try await withCheckedThrowingContinuation { continuation in
                 guard !Task.isCancelled else { continuation.resume(throwing: CancellationError()); return }
                 guard session != nil else { continuation.resume(throwing: BLEError.disconnected); return }
-                queue.append(BLEPendingRequest(id: id, request: request, fast: fast, wait: .opened(continuation)))
+                let entry = BLEPendingRequest(id: id, request: request, fast: fast, wait: .opened(continuation))
+                insertByPriority(entry)
                 pumpQueue()
             }
         } onCancel: { Task { await self.cancelRequest(id) } }
@@ -40,10 +41,25 @@ extension ScooterBLEActor {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
                 guard !Task.isCancelled else { continuation.resume(throwing: CancellationError()); return }
                 guard session != nil else { continuation.resume(throwing: BLEError.disconnected); return }
-                queue.append(BLEPendingRequest(id: id, request: request, fast: false, wait: .writeOnly(continuation)))
+                let entry = BLEPendingRequest(id: id, request: request, fast: false, wait: .writeOnly(continuation))
+                insertByPriority(entry)
                 pumpQueue()
             }
         } onCancel: { Task { await self.cancelRequest(id) } }
+    }
+
+    /// Place control writes and priority speed checks ahead of slow background telemetry reads.
+    private func insertByPriority(_ entry: BLEPendingRequest) {
+        let isControl = entry.request.opcode != .read
+        let isSpeedRead = entry.fast || (entry.request.opcode == .read &&
+            entry.request.destination == ScooterBLEConstants.controller &&
+            entry.request.index == 0xB5)
+        if handshake.state == .ready, isControl || isSpeedRead,
+           let split = queue.firstIndex(where: { $0.request.opcode == .read && !$0.fast && $0.request.index != 0xB5 }) {
+            queue.insert(entry, at: split)
+        } else {
+            queue.append(entry)
+        }
     }
 
     private func cancelRequest(_ id: UUID) {

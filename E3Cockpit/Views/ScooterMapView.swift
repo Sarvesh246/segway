@@ -8,9 +8,12 @@ struct ScooterMapView: View {
     private typealias M = DesignSystem.Metrics
     let ride: CockpitRide
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Query(sort: \TripTemplate.name) private var templates: [TripTemplate]
     @Query private var profiles: [IntelligenceProfile]
     @State private var host = Stage6PlanningHost()
+    @State private var liveSession = MapLiveSession()
+    @State private var mapsState = MapsState.shared
     @State private var detourCategory: DetourCategory?
     @State private var searchingDetours = false
     @State private var mode = ReachMode.roundTrip
@@ -44,11 +47,15 @@ struct ScooterMapView: View {
         )
     }
 
+    private var mapsReady: Bool {
+        mapsState.isSDKActive || GoogleMapBridgeView.configured
+    }
+
     var body: some View {
         GeometryReader { geometry in
             ZStack {
                 P.canvas.ignoresSafeArea()
-                if GoogleMapBridgeView.configured { map.ignoresSafeArea() }
+                if mapsReady { map.ignoresSafeArea() }
                 if !ride.data.moving {
                     VStack(spacing: S.sm) {
                         toolbar
@@ -64,8 +71,9 @@ struct ScooterMapView: View {
                                 }
                             }
                         }
-                        if GoogleMapBridgeView.configured {
-                            MapSources(camera: ride.camera.provenance, segments: layers.segments)
+                        if mapsReady {
+                            MapSources(camera: ride.camera.provenance, segments: layers.segments,
+                                       locationDenied: liveSession.locationDenied)
                         } else {
                             Spacer(minLength: S.xs)
                             ScrollView { MapsSetupCard() }.scrollIndicators(.hidden)
@@ -96,9 +104,17 @@ struct ScooterMapView: View {
         .onChange(of: ride.data.moving) { _, moving in
             if moving { planner = false; selection = nil; copilot = false }
         }
-        .task {
-            await host.launchIfNeeded(ride: ride, templates: templates, profile: profiles.first,
-                                      apiKey: MapsConfiguration.key)
+        .task(id: liveSession.refreshToken(ride: ride, templates: templates, sdkActive: mapsState.isSDKActive)) {
+            await liveSession.syncReachability(host: host, ride: ride, templates: templates,
+                                             profile: profiles.first, sdkActive: mapsState.isSDKActive)
+        }
+        .onAppear { liveSession.start(ride: ride) }
+        .onDisappear { liveSession.stop() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                liveSession.refreshPermission(ride: ride)
+                mapsState.refresh()
+            }
         }
         .onChange(of: templates) { _, updated in
             ride.planning.templates = updated
@@ -110,6 +126,7 @@ struct ScooterMapView: View {
                                                  zoom: DesignSystem.MapStyle.zoom, tilt: 0)
         GoogleMapBridgeView(camera: camera, tracking: false, layers: layers,
                             interactive: !ride.data.moving, riding: ride.data.moving,
+                            recenter: liveSession.recenterCount,
                             bottomInset: inset + S.xl, showPosition: ride.showPosition,
                             onSelect: { selection = $0 })
     }
@@ -145,38 +162,10 @@ struct ScooterMapView: View {
             }
             .background(P.surface1, in: RoundedRectangle(cornerRadius: M.cardRadius))
             .overlay(RoundedRectangle(cornerRadius: M.cardRadius).strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
-            if range && GoogleMapBridgeView.configured {
-                Group {
-                    if let bands = snapshot.bands, ride.data.connected, ride.data.telemetry.stateOfChargePercent.live != nil {
-                        HStack(alignment: .top, spacing: S.sm) {
-                            key("Conservative", bands.conservative)
-                            key("Realistic", bands.realistic)
-                            key("Optimistic", bands.optimistic)
-                        }
-                    } else {
-                        Text("Range unavailable · Waiting for battery and route data")
-                    }
-                }
-                .font(F.pill).padding(S.sm)
-                .background(P.surface1, in: RoundedRectangle(cornerRadius: M.controlRadius))
+            if range && mapsReady {
+                RangeReachabilityBanner(ride: ride, bands: snapshot.bands)
             }
         }
-    }
-
-    private func key(_ name: String, _ band: ReachabilityEnvelope) -> some View {
-        VStack(spacing: S.xs) {
-            Text(name)
-            Rectangle().frame(height: DesignSystem.Dashboard.edgeWidth)
-                .foregroundStyle(band.boundary.provenance.isStale ? P.stale : P.powerDrawAccent)
-                .mask {
-                    if band.dashed {
-                        HStack(spacing: S.xs) {
-                            ForEach(0..<6, id: \.self) { _ in Rectangle() }
-                        }
-                    } else { Rectangle() }
-                }
-            ProvenancePill(source: band.boundary.provenance)
-        }.frame(maxWidth: .infinity)
     }
 
     private func layer(_ name: String, _ icon: String, _ enabled: Binding<Bool>) -> some View {
@@ -200,6 +189,11 @@ struct ScooterMapView: View {
                     .padding(.horizontal, S.lg).gloveTapTarget().background(P.surface1, in: M.capsule)
             }
             Spacer()
+            Button { liveSession.recenter(ride: ride) } label: {
+                Image(systemName: "location.fill").font(F.reading).gloveTapTarget()
+                    .background(P.surface2, in: Circle())
+                    .overlay(Circle().strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
+            }.accessibilityLabel("Center on my location")
             Button { copilot = !ride.data.moving } label: {
                 Image(systemName: "waveform").font(F.reading).gloveTapTarget()
                     .background(P.surface2, in: Circle())

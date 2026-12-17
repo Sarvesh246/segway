@@ -80,7 +80,7 @@ actor ScooterBLEActor {
     func pumpQueue() {
         guard inFlight == nil, !queue.isEmpty, let session else { return }
         let pending = queue.removeFirst()
-        if pending.request.opcode == .writeNR || pending.request.opcode == .openAcc {
+        if pending.request.opcode == .writeNR || pending.request.opcode == .write || pending.request.opcode == .openAcc {
             let bleCommand = pending.request.destination == ScooterBLEConstants.ble
             let standbySafe = bleCommand && (pending.request.opcode == .openAcc || latest.isScooterAwake.live == false) && isRiding != true
             guard handshake.state == .ready, (hasFreshZeroSpeed || standbySafe) else {
@@ -229,7 +229,7 @@ actor ScooterBLEActor {
             queue.insert(retry, at: 0)
             pumpQueue()
         } else if cleanWrite && handshake.state == .ready &&
-                    (op == .openAcc || (op == .read && consecutiveReadTimeouts < 5)) {
+                    (op == .openAcc || op == .write || (op == .read && consecutiveReadTimeouts < 5)) {
             if op == .read { consecutiveReadTimeouts += 1 }
             inFlight = nil; current.timer.cancel()
             current.pending.wait.resume(throwing: BLEError.timeout)

@@ -12,13 +12,13 @@ extension ScooterBLEActor {
 
     func startPolling(session: UUID) {
         latest = .unavailable(reason: "Waiting for scooter")
-        poll(every: .milliseconds(220)) { actor in
+        poll(every: .milliseconds(220)) { actor, _ in
             await actor.sampleSpeed(session)
         }
-        poll(every: .seconds(2)) { actor in
-            await actor.sampleDashboard(session)
+        poll(every: .seconds(2)) { actor, tick in
+            await actor.sampleDashboard(session, full: tick % 5 == 0)
         }
-        poll(every: .seconds(30)) { actor in
+        poll(every: .seconds(30)) { actor, _ in
             await actor.sampleCells(session)
         }
     }
@@ -50,7 +50,7 @@ extension ScooterBLEActor {
         } else { isRiding = nil }
     }
 
-    private func sampleDashboard(_ id: UUID) async {
+    private func sampleDashboard(_ id: UUID, full: Bool) async {
         let hasSOC = (try? registers.resolve(.socPercent)) != nil
         let hasGear = (try? registers.resolve(.gear)) != nil
         guard hasSOC || hasGear else { return }
@@ -86,12 +86,17 @@ extension ScooterBLEActor {
         let voltage = await read(.voltage, session: id, fast: false)
         guard session == id else { return }
         if voltage.live != nil { latest.batteryVoltage = voltage }
-        let distance = await read(.odometerMiles, session: id, fast: false)
-        guard session == id else { return }
-        if distance.live != nil { latest.odometerMiles = distance }
         let ambientOn = await read(.ambientEnabled, session: id, fast: false)
         guard session == id else { return }
         if ambientOn.live != nil { latest.ambient.enabled = ambientOn }
+        let tailLight = await read(.tailLightMode, session: id, fast: false)
+        guard session == id else { return }
+        if tailLight.live != nil { latest.tailLightMode = tailLight }
+        await sampleLockState(id)
+        guard full else { return }
+        let distance = await read(.odometerMiles, session: id, fast: false)
+        guard session == id else { return }
+        if distance.live != nil { latest.odometerMiles = distance }
         let ecoEffect = await read(.ambientEco, session: id, fast: false)
         guard session == id else { return }
         if ecoEffect.live != nil { latest.ambient.eco = ecoEffect }
@@ -101,9 +106,6 @@ extension ScooterBLEActor {
         let sportEffect = await read(.ambientSport, session: id, fast: false)
         guard session == id else { return }
         if sportEffect.live != nil { latest.ambient.sport = sportEffect }
-        let tailLight = await read(.tailLightMode, session: id, fast: false)
-        guard session == id else { return }
-        if tailLight.live != nil { latest.tailLightMode = tailLight }
         let guardMode = await read(.guardModeEnabled, session: id, fast: false)
         guard session == id else { return }
         if guardMode.live != nil { latest.guardModeEnabled = guardMode }
@@ -116,10 +118,9 @@ extension ScooterBLEActor {
         let batteryTemp = await read(.batteryCelsius, session: id, fast: false)
         guard session == id else { return }
         if batteryTemp.live != nil { latest.batteryTemperatureCelsius = batteryTemp }
-        await sampleLockState(id)
     }
 
-    private func sampleStandby(_ id: UUID) async {
+    func sampleStandby(_ id: UUID) async {
         let req = Frame(source: ScooterBLEConstants.app, destination: ScooterBLEConstants.ble,
                         opcode: .read, index: 0x4D, payload: Data([2]))
         if let opened = try? await enqueue(req), session == id,
@@ -145,10 +146,12 @@ extension ScooterBLEActor {
         }
     }
 
-    private func poll(every interval: Duration, _ work: @escaping @Sendable (ScooterBLEActor) async -> Void) {
+    private func poll(every interval: Duration, _ work: @escaping @Sendable (ScooterBLEActor, Int) async -> Void) {
         pollTasks.append(Task { [weak self] in
+            var tick = 0
             while !Task.isCancelled {
-                if let self { await work(self) } else { return }
+                if let self { await work(self, tick) } else { return }
+                tick += 1
                 do { try await Task.sleep(for: interval) } catch { return }
             }
         })

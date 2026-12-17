@@ -1,6 +1,6 @@
 # E3Cockpit Project State
 
-**Updated** 2026-12-17 · Segway + for iPhone 1.1.5 (6)
+**Updated** 2026-12-17 · Segway + for iPhone 1.1.6 (7)
 
 ## Pairing
 - Import a serial and password link using the secure field. The serial is the fallback BLE name.
@@ -23,7 +23,7 @@
   phone-layouts previews and E3Cockpit-unsigned-ipa artifact on GitHub before publishing.
 - The IPA requires personal signing for sideloading. Keep credentials out of source and releases.
 
-Previous release validation run 49979466666 passed 148 tests with one missing hardware capture skipped.
+Previous release validation run 50106051420 (v1.1.5) passed 166 tests with one missing hardware capture skipped.
 The arm64 IPA passed package checks. No profile validation failures appeared in the run log.
 
 ## Maintenance pass

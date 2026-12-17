@@ -1,5 +1,5 @@
-import Foundation
 import CoreLocation
+import Foundation
 
 @MainActor
 protocol TripPositioning: AnyObject {
@@ -14,6 +14,12 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
     private var failure: (() -> Void)?
     private var pending: CheckedContinuation<GeoCoordinate, Error>?
     private var timeout: Task<Void, Never>?
+
+    var authorizationStatus: CLAuthorizationStatus { location.authorizationStatus }
+    var isDenied: Bool {
+        authorizationStatus == .denied || authorizationStatus == .restricted
+    }
+
     override init() {
         super.init()
         location.delegate = self
@@ -38,8 +44,14 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         switch manager.authorizationStatus {
         case .authorizedAlways, .authorizedWhenInUse:
-            if update != nil { manager.startUpdatingLocation() }
-            else if pending != nil { manager.requestLocation() }
+            if let update {
+                if let fix = manager.location, Self.valid(fix) {
+                    update(point(fix), fix.timestamp, fix.course, fix.horizontalAccuracy)
+                }
+                manager.startUpdatingLocation()
+            } else if pending != nil {
+                manager.requestLocation()
+            }
         case .restricted, .denied: fail()
         default: break
         }

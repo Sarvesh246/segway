@@ -19,6 +19,10 @@ final class AppStateCommandBridge: ScooterCommandExecuting, @unchecked Sendable 
     @MainActor
     private func runPreset(_ preset: VehicleAutomationService.Preset) async -> ScooterTelemetry? {
         guard let appState else { return nil }
+        let kmh = UInt16(max(1, min(10, Int((preset.startMPH * 1.609344).rounded()))))
+        let recoveryVal: UInt16 = preset.recoveryLevel == "Low" ? 0 : (preset.recoveryLevel == "High" ? 2 : 1)
+        _ = await appState.writeScooterSetting(index: 0x7F, value: kmh)
+        _ = await appState.writeScooterSetting(index: 0x76, value: recoveryVal)
         let gear: E3Gear = switch preset.expectedRideMode {
         case .eco: .eco
         case .drive: .drive
@@ -33,6 +37,67 @@ final class AppStateCommandBridge: ScooterCommandExecuting, @unchecked Sendable 
 }
 
 extension AppState {
+    func handle(_ action: ParkedAction) {
+        switch action {
+        case .open(.planner):
+            guard !ride.data.moving else { return }
+            isPlannerPresented = true
+        case .open(let drawer):
+            guard !ride.data.moving else { return }
+            activeDrawer = drawer
+        case .copilot:
+            guard !ride.data.moving else { return }
+            isCopilotPresented = true
+        case .connectBLE:
+            guard !ride.data.moving, !isBLEConnected else { return }
+            Task { await connectBLE() }
+        case .release:
+            Task { await releaseToSegwayApp() }
+        case .chooseRGB:
+            guard !isWriteLocked else { return }
+            activeDrawer = .controls
+        case .mode(let mode):
+            guard !isWriteLocked else { return }
+            let gear: E3Gear = switch mode { case .eco: .eco; case .drive: .drive; case .sport: .sport }
+            Task { _ = await setRideMode(gear) }
+        case .gear(let gear):
+            guard !isWriteLocked else { return }
+            Task { _ = await setRideMode(gear) }
+        case .lock(let locked):
+            guard isBLEConnected, !ride.data.moving else { return }
+            Task { _ = await setScooterLocked(locked) }
+        case .wake:
+            guard isBLEConnected, !ride.data.moving else { return }
+            Task { _ = await wakeScooter() }
+        case .powerOff:
+            guard isBLEConnected, !ride.data.moving else { return }
+            Task { _ = await powerOffScooter() }
+        case .headlight:
+            guard !isWriteLocked else { return }
+            controlMessage = "Use the handlebar button for the front headlight."
+            controlMessageIsError = false
+        case .chargeGuard(let enabled):
+            guard !isWriteLocked else { return }
+            ride.data.charging?.guardEnabled = enabled
+        case .tonight:
+            guard !ride.data.moving else { return }
+            activeDrawer = .battery
+        case .reviewErrand:
+            guard !ride.data.moving else { return }
+            if let plan = ride.data.errandPairing?.updatedPlan {
+                ride.planning.result = PlannerResult(
+                    plan: plan,
+                    feasibility: FeasibilityResult(status: .feasible, minimumSoCPercent: .estimated(10, confidence: 0.8, sampleCount: 1)),
+                    maximumDwell: [:],
+                    returnGains: [:]
+                )
+            }
+            isPlannerPresented = true
+        case .walkBack:
+            break
+        }
+    }
+
     func autoConnectIfReady() async {
         let enabled = UserDefaults.standard.object(forKey: "ble.autoConnect") as? Bool ?? true
         bleManager.autoConnectEnabled = enabled
@@ -51,17 +116,17 @@ extension AppState {
     }
 
     func setRideMode(_ gear: E3Gear) async -> ControlWriteOutcome {
-        guard let bleActor else { return .blockedDisconnected }
+        guard let bleActor else { return record(.blockedDisconnected) }
         let outcome = await bleActor.setRideMode(gear)
         await syncFromActor(bleActor)
-        return outcome
+        return record(outcome)
     }
 
     func setAmbientEnabled(_ enabled: Bool) async -> ControlWriteOutcome {
-        guard let bleActor else { return .blockedDisconnected }
+        guard let bleActor else { return record(.blockedDisconnected) }
         let outcome = await bleActor.setAmbientEnabled(enabled)
         await syncFromActor(bleActor)
-        return outcome
+        return record(outcome)
     }
 
     func setAmbientEffect(_ effect: AmbientEffect, for mode: RideMode) async -> AmbientWriteOutcome {
@@ -72,32 +137,66 @@ extension AppState {
     }
 
     func setTailLightMode(_ mode: TailLightMode) async -> ControlWriteOutcome {
-        guard let bleActor else { return .blockedDisconnected }
+        guard let bleActor else { return record(.blockedDisconnected) }
         let outcome = await bleActor.setTailLightMode(mode)
         await syncFromActor(bleActor)
-        return outcome
+        return record(outcome)
     }
 
     func setScooterLocked(_ locked: Bool) async -> ControlWriteOutcome {
-        guard let bleActor else { return .blockedDisconnected }
+        guard let bleActor else { return record(.blockedDisconnected) }
         let outcome = await bleActor.setScooterLocked(locked)
         await syncFromActor(bleActor)
-        if case .readbackMismatch(let msg) = outcome { setBLEError(msg) }
-        else if case .writeFailed = outcome { setBLEError("Couldn't update lock state.") }
-        return outcome
+        return record(outcome)
     }
 
     func wakeScooter() async -> ControlWriteOutcome {
-        guard let bleActor else { return .blockedDisconnected }
+        guard let bleActor else { return record(.blockedDisconnected) }
         let outcome = await bleActor.wakeScooter()
         await syncFromActor(bleActor)
-        return outcome
+        return record(outcome)
+    }
+
+    func powerOffScooter() async -> ControlWriteOutcome {
+        guard let bleActor else { return record(.blockedDisconnected) }
+        let outcome = await bleActor.powerOffScooter()
+        await syncFromActor(bleActor)
+        return record(outcome)
     }
 
     func writeScooterSetting(index: UInt8, value: UInt16) async -> ControlWriteOutcome {
         guard let bleActor else { return .blockedDisconnected }
         let outcome = await bleActor.writeControllerSetting(index: index, value: value)
         await syncFromActor(bleActor)
+        return outcome
+    }
+
+    func readControllerSettings() async -> ScooterControllerSettings? {
+        guard let bleActor else { return nil }
+        return await bleActor.readControllerSettings()
+    }
+
+    @discardableResult
+    private func record(_ outcome: ControlWriteOutcome) -> ControlWriteOutcome {
+        switch outcome {
+        case .confirmed(let msg, _), .sent(let msg, _):
+            controlMessage = msg
+            controlMessageIsError = false
+        case .readbackMismatch(let msg):
+            controlMessage = msg
+            controlMessageIsError = true
+        case .blockedMovingOrStaleSpeed:
+            controlMessage = "Stop at 0 mph before changing scooter controls."
+            controlMessageIsError = true
+        case .blockedDisconnected:
+            controlMessage = "Connect to your scooter first."
+            controlMessageIsError = true
+        case .writeFailed:
+            controlMessage = "Scooter didn't accept the command. Try again."
+            controlMessageIsError = true
+        case .skippedDuplicate:
+            break
+        }
         return outcome
     }
 

@@ -17,6 +17,8 @@ struct ParkedDashboardView: View {
     var openCockpit: (() -> Void)?
     var connecting = false
     var connectionMessage: String?
+    var controlMessage: String? = nil
+    var controlMessageIsError = false
     var toggleAmbient: (() -> Void)? = nil
     var toggleTailLight: (() -> Void)? = nil
     @State private var taps = 0
@@ -38,7 +40,13 @@ struct ParkedDashboardView: View {
                 hero
                 ParkedStatus(data: data, send: send, proximity: proximity, onAttachRackPhoto: onAttachRackPhoto,
                              connecting: connecting, connectionMessage: connectionMessage)
-                if data.connected { controls }
+                if data.connected {
+                    controls
+                    if let controlMessage {
+                        Text(controlMessage).font(F.pill).foregroundStyle(controlMessageIsError ? P.caution : P.regen)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, S.sm)
+                    }
+                }
                 ForEach(data.cards, id: \.self) {
                     ParkedContextualCard(card: $0, data: data, send: send, openDrawer: openDrawer)
                 }
@@ -116,54 +124,66 @@ struct ParkedDashboardView: View {
     }
 
     private var controls: some View {
-        Group {
-            if isStandby {
-                Button {
-                    taps += 1
-                    send?(.wake)
-                } label: {
-                    Label("Turn On Scooter", systemImage: "power")
-                        .font(F.detail)
-                        .frame(maxWidth: .infinity).gloveTapTarget()
-                        .foregroundStyle(P.canvas)
-                        .background(P.powerDraw, in: RoundedRectangle(cornerRadius: M.controlRadius))
+        VStack(spacing: S.xs) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: S.xs), count: size.isAccessibilitySize ? 1 : 3), spacing: S.xs) {
+                control(t.isLocked.live == true ? "Unlock" : "Lock",
+                        t.isLocked.live == true ? "lock.fill" : "lock.open",
+                        t.isLocked.live == true ? "Locked" : (t.isLocked.live == false ? "Unlocked" : "Tap")) {
+                    send?(.lock(!(t.isLocked.live ?? false)))
                 }
-                .disabled(send == nil)
-            } else {
-                let count = size.isAccessibilitySize ? 2 : 4
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: S.xs), count: count)) {
+                powerControl
+                control("Lights", t.ambient.enabled.live == true ? "sparkles" : "lightbulb",
+                        isStandby ? "Standby" : effectsDetail) {
+                    if let toggleAmbient { toggleAmbient() }
+                    else if let openDrawer { openDrawer(.controls) }
+                    else { send?(.open(.controls)) }
+                }
+                .disabled(isStandby)
+            }
+            if !isStandby {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: S.xs), count: size.isAccessibilitySize ? 1 : 2), spacing: S.xs) {
                     modeControl
-                    control(t.isLocked.live == true ? "Unlock" : "Lock",
-                            t.isLocked.live == true ? "lock.fill" : "lock.open",
-                            t.isLocked.live == true ? "Locked" : (t.isLocked.live == false ? "Unlocked" : "Tap")) {
-                        send?(.lock(!(t.isLocked.live ?? false)))
-                    }
-                    control("Lights", t.ambient.enabled.live == true ? "sparkles" : "lightbulb", effectsDetail) {
-                        if let toggleAmbient { toggleAmbient() }
-                        else if let openDrawer { openDrawer(.controls) }
-                        else { send?(.open(.controls)) }
-                    }
-                    control("Tail", "light.max",
-                            t.tailLightMode.live?.label ?? "Controls") {
+                    control("Tail Light", "light.max",
+                            t.tailLightMode.live?.label ?? "Toggle") {
                         if let toggleTailLight { toggleTailLight() }
                         else if let openDrawer { openDrawer(.controls) }
                         else { send?(.open(.controls)) }
                     }
                 }
-                .disabled(!data.stopped || send == nil)
             }
+        }
+        .disabled(data.moving || send == nil)
+    }
+
+    private var powerControl: some View {
+        let on = !isStandby
+        let tint = on ? P.caution : P.regen
+        return Button {
+            guard !data.moving else { return }
+            taps += 1
+            send?(on ? .powerOff : .wake)
+        } label: {
+            VStack(spacing: S.xs) {
+                Image(systemName: "power").font(F.reading).foregroundStyle(tint)
+                Text(on ? "Turn Off" : "Turn On").font(F.pill).lineLimit(1)
+                Text(on ? "Standby" : "Wake up").font(F.pill).foregroundStyle(P.textSecondary).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity).gloveTapTarget().padding(.vertical, S.sm)
+            .background(P.surface2, in: RoundedRectangle(cornerRadius: M.controlRadius))
+            .overlay(RoundedRectangle(cornerRadius: M.controlRadius).strokeBorder(tint.opacity(0.45), lineWidth: M.hairlineWidth))
         }
     }
 
     private var modeControl: some View {
         Menu {
-            ForEach(RideMode.allCases, id: \.self) { mode in
+            ForEach([E3Gear.eco, .drive, .sport, .walk], id: \.rawValue) { gear in
                 Button {
                     taps += 1
-                    send?(.mode(mode))
+                    send?(.gear(gear))
                 } label: {
-                    Label(mode.rawValue.capitalized,
-                          systemImage: t.rideMode.live == mode ? "checkmark" : "speedometer")
+                    let active = (gear == .walk && t.walkMode?.live == true) ||
+                        (gear.riding != nil && t.rideMode.live == gear.riding && t.walkMode?.live != true)
+                    Label(gear.displayLabel, systemImage: active ? "checkmark" : "speedometer")
                 }
             }
             if let openDrawer {
@@ -183,7 +203,7 @@ struct ParkedDashboardView: View {
     private func control(_ title: String, _ icon: String, _ detail: String,
                          action: @escaping () -> Void) -> some View {
         Button {
-            guard data.stopped else { return }
+            guard !data.moving else { return }
             taps += 1
             action()
         } label: {

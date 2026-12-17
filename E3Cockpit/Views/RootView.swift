@@ -56,6 +56,8 @@ struct RootView: View {
                     openCockpit: { appState.presentCockpit() },
                     connecting: appState.bleManager.isConnecting,
                     connectionMessage: appState.lastBLEError,
+                    controlMessage: appState.controlMessage,
+                    controlMessageIsError: appState.controlMessageIsError,
                     toggleAmbient: {
                         let current = ride.data.telemetry.ambient.enabled.live ?? false
                         Task { _ = await appState.setAmbientEnabled(!current) }
@@ -86,6 +88,7 @@ struct RootView: View {
                             applyRideMode: { await appState.setRideMode($0) },
                             applyTailLightMode: { await appState.setTailLightMode($0) },
                             applyScooterSetting: { index, value in await appState.writeScooterSetting(index: index, value: value) },
+                            loadScooterSettings: { await appState.readControllerSettings() },
                             cooldownRemaining: { await appState.ambientCooldownRemaining() }
                         )
                     case .battery: BatteryHealthView(ride: ride)

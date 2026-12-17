@@ -74,7 +74,7 @@ extension ProvenancedValue {
 }
 
 enum ParkedAction {
-    case connectBLE, release, lock(Bool), headlight(Bool), mode(RideMode), chooseRGB, wake
+    case connectBLE, release, lock(Bool), headlight(Bool), mode(RideMode), gear(E3Gear), chooseRGB, wake, powerOff
     case chargeGuard(Bool), tonight, walkBack(ParkedCardItem), reviewErrand, copilot
     case open(Drawer)
 

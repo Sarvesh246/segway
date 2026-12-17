@@ -31,7 +31,7 @@ struct AmbientEffectsSection: View {
 
     private var canApply: Bool {
         let handlerAvailable = applyAmbientEffect != nil || (selectedMode == .drive && applyDriveEffect != nil)
-        return connected && ride.data.stopped && masterOn && !isApplying &&
+        return connected && !ride.data.moving && masterOn && !isApplying &&
             remainingCooldown <= 0 && !unchanged && handlerAvailable
     }
 
@@ -42,7 +42,7 @@ struct AmbientEffectsSection: View {
                     get: { masterOn },
                     set: { toggleMaster($0) }
                 ))
-                .disabled(!ride.data.stopped || isTogglingMaster || applyAmbientEnabled == nil)
+                .disabled(ride.data.moving || isTogglingMaster || applyAmbientEnabled == nil)
 
                 Picker("Tail light", selection: Binding<TailLightMode>(
                     get: { ride.data.telemetry.tailLightMode.live ?? .flashing },
@@ -50,7 +50,7 @@ struct AmbientEffectsSection: View {
                 )) {
                     ForEach(TailLightMode.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
-                .disabled(!ride.data.stopped || isTogglingTail || applyTailLightMode == nil)
+                .disabled(ride.data.moving || isTogglingTail || applyTailLightMode == nil)
 
                 Picker("Mode light", selection: $selectedMode) {
                     ForEach(RideMode.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }

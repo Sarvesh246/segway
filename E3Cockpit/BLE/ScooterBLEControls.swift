@@ -11,34 +11,58 @@ enum ControlWriteOutcome: Equatable, Sendable {
 }
 
 extension ScooterBLEActor {
+    @discardableResult
+    func ensureFreshZeroSpeed(expectedSession: UUID) async -> Bool {
+        if hasFreshZeroSpeed { return true }
+        guard isRiding != true, latest.isScooterAwake.live != false else { return false }
+        let speed = await read(.speedMPH, session: expectedSession, fast: false)
+        guard session == expectedSession else { return false }
+        latest.speedMPH = speed
+        if let mph = speed.live {
+            latest.isScooterAwake = .measured(true, at: Date())
+            setRiding(mph > 0)
+        }
+        return hasFreshZeroSpeed
+    }
+
     func setRideMode(
         _ target: E3Gear,
         readbackDelay: Duration = .milliseconds(350)
     ) async -> ControlWriteOutcome {
         guard let expectedSession = session, handshake.state == .ready else { return .blockedDisconnected }
-        guard hasFreshZeroSpeed else { return .blockedMovingOrStaleSpeed }
+        guard await ensureFreshZeroSpeed(expectedSession: expectedSession) else { return .blockedMovingOrStaleSpeed }
         guard !hasPendingWriteNR else { return .skippedDuplicate }
 
-        if let outcome = await sendControllerWord(
-            index: 0x75, value: target.rawValue, expectedSession: expectedSession
-        ) {
-            return outcome
-        }
-        try? await Task.sleep(for: readbackDelay)
-        guard session == expectedSession else { return .blockedDisconnected }
-        var readback = await read(.gear, session: expectedSession, fast: false)
-        if readback.live != target && (target == .walk || latest.walkMode?.live == true) {
-            let walkVal: UInt16 = target == .walk ? 1 : 0
-            _ = await sendControllerWord(index: 0x77, value: walkVal, expectedSession: expectedSession)
+        // Handle Walk mode via documented wPedestrianMode (0x20:0x77) first.
+        if target == .walk || latest.walkMode?.live == true {
+            _ = await sendControllerWord(index: 0x77, value: target == .walk ? 1 : 0, expectedSession: expectedSession)
             try? await Task.sleep(for: readbackDelay)
             guard session == expectedSession else { return .blockedDisconnected }
-            readback = await read(.gear, session: expectedSession, fast: false)
+            let check = await read(.gear, session: expectedSession, fast: false)
+            if check.live == target {
+                updateGearState(check)
+                return .confirmed(target.displayLabel, at: Date())
+            }
         }
-        if let gear = readback.live {
-            latest.walkMode = readback.map { $0 == .walk }
-            if let mode = gear.riding { latest.rideMode = readback.map { _ in mode } }
-            if gear == target { return .confirmed(gear.displayLabel, at: Date()) }
-            return .readbackMismatch("Scooter stayed in \(gear.displayLabel) mode.")
+
+        if target != .walk {
+            if let outcome = await sendControllerWord(index: 0x75, value: target.rawValue, expectedSession: expectedSession) {
+                return outcome
+            }
+            try? await Task.sleep(for: readbackDelay)
+            guard session == expectedSession else { return .blockedDisconnected }
+            var readback = await read(.gear, session: expectedSession, fast: false)
+            if readback.live != target {
+                await sendControllerWriteAck(index: 0x75, value: target.rawValue)
+                try? await Task.sleep(for: readbackDelay)
+                guard session == expectedSession else { return .blockedDisconnected }
+                readback = await read(.gear, session: expectedSession, fast: false)
+            }
+            if let gear = readback.live {
+                updateGearState(readback)
+                if gear == target { return .confirmed(gear.displayLabel, at: Date()) }
+                return .readbackMismatch("Stayed in \(gear.displayLabel) — use the handlebar button for Eco/Drive/Sport (Walk mode works from app).")
+            }
         }
         return .readbackMismatch("Scooter did not confirm mode change.")
     }
@@ -48,14 +72,12 @@ extension ScooterBLEActor {
         readbackDelay: Duration = .milliseconds(350)
     ) async -> ControlWriteOutcome {
         guard let expectedSession = session, handshake.state == .ready else { return .blockedDisconnected }
-        guard hasFreshZeroSpeed else { return .blockedMovingOrStaleSpeed }
+        guard await ensureFreshZeroSpeed(expectedSession: expectedSession) else { return .blockedMovingOrStaleSpeed }
         guard !hasPendingWriteNR else { return .skippedDuplicate }
         if latest.ambient.enabled.live == enabled {
             return .confirmed(enabled ? "On" : "Off", at: Date())
         }
-        if let failure = await sendControllerWord(
-            index: 0x8D, value: enabled ? 1 : 0, expectedSession: expectedSession
-        ) {
+        if let failure = await sendControllerWord(index: 0x8D, value: enabled ? 1 : 0, expectedSession: expectedSession) {
             return failure
         }
         try? await Task.sleep(for: readbackDelay)
@@ -71,12 +93,10 @@ extension ScooterBLEActor {
         readbackDelay: Duration = .milliseconds(350)
     ) async -> ControlWriteOutcome {
         guard let expectedSession = session, handshake.state == .ready else { return .blockedDisconnected }
-        guard hasFreshZeroSpeed else { return .blockedMovingOrStaleSpeed }
+        guard await ensureFreshZeroSpeed(expectedSession: expectedSession) else { return .blockedMovingOrStaleSpeed }
         guard !hasPendingWriteNR else { return .skippedDuplicate }
         if latest.tailLightMode.live == mode { return .confirmed(mode.label, at: Date()) }
-        if let failure = await sendControllerWord(
-            index: 0x7A, value: mode.rawValue, expectedSession: expectedSession
-        ) {
+        if let failure = await sendControllerWord(index: 0x7A, value: mode.rawValue, expectedSession: expectedSession) {
             return failure
         }
         try? await Task.sleep(for: readbackDelay)
@@ -93,7 +113,9 @@ extension ScooterBLEActor {
     ) async -> ControlWriteOutcome {
         guard let expectedSession = session, handshake.state == .ready else { return .blockedDisconnected }
         let standby = latest.isScooterAwake.live == false && isRiding != true
-        guard hasFreshZeroSpeed || standby else { return .blockedMovingOrStaleSpeed }
+        if !standby {
+            guard await ensureFreshZeroSpeed(expectedSession: expectedSession) else { return .blockedMovingOrStaleSpeed }
+        }
         guard !hasPendingWriteNR else { return .skippedDuplicate }
 
         let bleFrame = Frame(
@@ -147,17 +169,14 @@ extension ScooterBLEActor {
         return .sent("Wake signal sent", at: Date())
     }
 
-    func writeControllerSetting(index: UInt8, value: UInt16) async -> ControlWriteOutcome {
-        guard let expectedSession = session, handshake.state == .ready else { return .blockedDisconnected }
-        guard hasFreshZeroSpeed else { return .blockedMovingOrStaleSpeed }
-        guard !hasPendingWriteNR else { return .skippedDuplicate }
-        if let failure = await sendControllerWord(index: index, value: value, expectedSession: expectedSession) {
-            return failure
-        }
-        return .sent("Updated", at: Date())
+    private func updateGearState(_ readback: ProvenancedValue<E3Gear>) {
+        guard let gear = readback.live else { return }
+        latest.walkMode = readback.map { $0 == .walk }
+        if let mode = gear.riding { latest.rideMode = readback.map { _ in mode } }
+        else { latest.rideMode = .unavailable(reason: "Walk mode") }
     }
 
-    private func sendControllerWord(index: UInt8, value: UInt16, expectedSession: UUID) async -> ControlWriteOutcome? {
+    func sendControllerWord(index: UInt8, value: UInt16, expectedSession: UUID) async -> ControlWriteOutcome? {
         let frame = Frame(
             source: ScooterBLEConstants.app, destination: ScooterBLEConstants.controller,
             opcode: .writeNR, index: index, payload: Data([UInt8(value & 0xFF), UInt8(value >> 8)])
@@ -172,12 +191,16 @@ extension ScooterBLEActor {
         }
     }
 
+    func sendControllerWriteAck(index: UInt8, value: UInt16) async {
+        let frame = Frame(
+            source: ScooterBLEConstants.app, destination: ScooterBLEConstants.controller,
+            opcode: .write, index: index, payload: Data([UInt8(value & 0xFF), UInt8(value >> 8)])
+        )
+        _ = try? await enqueue(frame)
+    }
+
     private func sampleLockCheck(_ id: UUID) async {
-        let req = Frame(source: ScooterBLEConstants.app, destination: ScooterBLEConstants.ble,
-                        opcode: .read, index: 0x1C, payload: Data([2]))
-        guard let opened = try? await enqueue(req), session == id,
-              let frame = try? codec.parse(opened.plain), frame.payload.count >= 2 else { return }
-        let val = word(frame.payload)
+        guard let val = await readBLEWord(index: 0x1C, session: id) else { return }
         if val == 0 || val == 1 { latest.isLocked = .measured(val == 1, at: Date()) }
     }
 }

@@ -82,7 +82,7 @@ extension ScooterBLEActor {
         readbackDelay: Duration = .milliseconds(350)
     ) async -> AmbientWriteOutcome {
         guard let expectedSession = session, handshake.state == .ready else { return .blockedDisconnected }
-        guard hasFreshZeroSpeed else { return .blockedMovingOrStaleSpeed }
+        guard await ensureFreshZeroSpeed(expectedSession: expectedSession) else { return .blockedMovingOrStaleSpeed }
         guard latest.ambient.enabled.live == true else { return .blockedMasterDisabled }
         if latest.ambient.effect(for: mode).live == effect { return .skippedUnchanged }
         guard !hasPendingWriteNR else { return .skippedDuplicate }
