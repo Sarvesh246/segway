@@ -26,24 +26,26 @@ targets:
     info:
       path: E3Cockpit/Info.plist
       properties:
-        CFBundleShortVersionString: "1.1.0"
-        CFBundleVersion: "2"
+        CFBundleDisplayName: "Segway +"
+        CFBundleName: "Segway +"
+        CFBundleShortVersionString: "1.1.1"
+        CFBundleVersion: "3"
         GoogleMapsAPIKey: $(GOOGLE_MAPS_API_KEY)
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        NSCameraUsageDescription: E3Cockpit uses the camera to scan scooter pairing QR codes.
-        NSBluetoothAlwaysUsageDescription: E3Cockpit connects to your scooter to read telemetry.
-        NSLocationWhenInUseUsageDescription: E3Cockpit uses your location for routing and parking.
+        NSCameraUsageDescription: Segway + uses the camera to scan scooter pairing QR codes.
+        NSBluetoothAlwaysUsageDescription: Segway + connects to your scooter to read telemetry.
+        NSLocationWhenInUseUsageDescription: Segway + uses your location for routing and parking.
         NSCalendarsFullAccessUsageDescription: Copilot reads timed events and locations to check today's class route.
         NSRemindersFullAccessUsageDescription: Copilot reads incomplete reminders and locations to plan errands due this week.
     settings:
       base:
         TARGETED_DEVICE_FAMILY: "1"
         PRODUCT_BUNDLE_IDENTIFIER: com.e3cockpit.app
-        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   E3CockpitTests:
     type: bundle.unit-test
     platform: iOS

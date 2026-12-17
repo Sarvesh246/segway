@@ -31,7 +31,7 @@ struct MapsSetupCard: View {
             }
             .disabled(MapsConfiguration.resolve(stored: key, bundled: nil) == nil)
             if saved {
-                Label("Saved. Quit and reopen E3Cockpit to use the new key.", systemImage: "checkmark.circle")
+                Label("Saved. Quit and reopen Segway + to use the new key.", systemImage: "checkmark.circle")
                     .foregroundStyle(P.regen)
             } else if failed {
                 Text("Couldn’t save to Keychain. Try again.").foregroundStyle(P.caution)

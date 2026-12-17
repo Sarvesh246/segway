@@ -25,7 +25,7 @@ final class MobilityCopilotService {
     static let modelIDDefaultsKey = "copilot.geminiModelID"
 
     static let systemInstruction = """
-    You are E3Cockpit Mobility Copilot for a Segway Ninebot E3 Pro rider.
+    You are Segway + Mobility Copilot for a Segway Ninebot E3 Pro rider.
     NEVER invent travel times, distances, energy (Wh), battery percentages (SoC), range miles, or feasibility. \
     Every numeric figure and feasibility claim MUST come verbatim from a tool response. \
     ALWAYS surface .stale ("Last known") or .estimated or .unavailable provenance explicitly. \

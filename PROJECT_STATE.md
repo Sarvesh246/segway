@@ -1,6 +1,10 @@
 # E3Cockpit Project State
 
-**Updated** 2026-12-16 · iPhone 1.1.0 (2) release candidate
+**Updated** 2026-12-17 · Segway + for iPhone 1.1.1 (3)
+
+## Branding
+- Segway + uses the silver road emblem with a central plus in Assets.xcassets/AppIcon.
+- Keep the E3Cockpit target, com.e3cockpit.app bundle ID and Keychain services stable across upgrades.
 
 ## Release checks
 - Single iOS 26 app and XCTest bundle. XcodeGen and build-ipa run on GitHub macOS runners.
@@ -8,7 +12,7 @@
   phone-layouts previews and E3Cockpit-unsigned-ipa artifact on GitHub before publishing.
 - The IPA requires personal signing for sideloading. Keep credentials out of source and releases.
 
-Validation run 49977698595 passed 148 tests with one missing hardware capture skipped.
+Previous release validation run 49979466666 passed 148 tests with one missing hardware capture skipped.
 The arm64 IPA passed package checks. No profile validation failures appeared in the run log.
 
 ## Maintenance pass
