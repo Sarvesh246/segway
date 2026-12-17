@@ -33,7 +33,7 @@ final class Stage6PlanningHostTests: XCTestCase {
         template.isPreferred = true
 
         let ride = CockpitRide()
-        ride.data.telemetry.stateOfChargePercent = .measured(18, at: .now)
+        ride.data.telemetry.stateOfChargePercent = .measured(35, at: .now)
         ride.data.connected = true
 
         let host = Stage6PlanningHost()
