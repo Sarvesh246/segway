@@ -134,8 +134,9 @@ struct ParkedDashboardView: View {
             if !data.connected, data.parking != nil, onAttachRackPhoto != nil {
                 PhotosPicker(selection: $selectedPhoto, matching: .images) {
                     Label("Attach rack photo", systemImage: "camera")
-                        .foregroundStyle(P.powerDrawAccent).gloveTapTarget()
+                        .foregroundStyle(P.powerDrawAccent)
                 }
+                .gloveTapTarget()
                 .onChange(of: selectedPhoto) { _, item in
                     guard let item else { return }
                     Task {

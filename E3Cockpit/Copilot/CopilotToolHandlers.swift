@@ -68,13 +68,16 @@ final class CopilotToolHandlers {
         }
         let usable = max(0, (charge - reserveVal) / 100.0 * capacityWh)
         let realistic = usable / max(1, whPerMile)
-        let p = soc.provenance.isStale ? soc.provenance : .estimated(confidence: 0.75, sampleCount: 1)
+        let makeBand: (Double) -> P3<Double> = { val in
+            if case .stale(let date) = soc.provenance { return .stale(val, lastMeasured: date) }
+            return .estimated(val, confidence: 0.75, sampleCount: 1)
+        }
         return PersonalizedRangeResult(
             mode: mode.rawValue,
             reservePercent: ProvenancedDTO(from: reserve),
-            optimisticMiles: ProvenancedDTO(from: ProvenancedValue(realistic * 1.15, provenance: p)),
-            realisticMiles: ProvenancedDTO(from: ProvenancedValue(realistic, provenance: p)),
-            conservativeMiles: ProvenancedDTO(from: ProvenancedValue(realistic * 0.80, provenance: p))
+            optimisticMiles: ProvenancedDTO(from: makeBand(realistic * 1.15)),
+            realisticMiles: ProvenancedDTO(from: makeBand(realistic)),
+            conservativeMiles: ProvenancedDTO(from: makeBand(realistic * 0.80))
         )
     }
 

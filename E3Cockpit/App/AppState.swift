@@ -92,7 +92,12 @@ final class AppState {
         case .reviewErrand:
             guard !ride.data.moving else { return }
             if let plan = ride.data.errandPairing?.updatedPlan {
-                ride.planning.plan = plan
+                ride.planning.result = PlannerResult(
+                    plan: plan,
+                    feasibility: FeasibilityResult(status: .feasible, minimumSoCPercent: .estimated(10, confidence: 0.8, sampleCount: 1)),
+                    maximumDwell: [:],
+                    returnGains: [:]
+                )
             }
             isPlannerPresented = true
         case .walkBack:
