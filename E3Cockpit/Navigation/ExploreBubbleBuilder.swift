@@ -38,11 +38,10 @@ enum ExploreBubbleBuilder {
         let radiusMiles = mode == .roundTrip ? oneWay * 0.5 : oneWay
         let radiusMeters = radiusMiles * EnergyPredictor.metersPerMile
         let ring = circlePerimeter(around: origin, radiusMeters: radiusMeters, vertices: 36)
-        let prov = DataProvenance.estimated(confidence: 0.35, sampleCount: 0)
         let env = ReachabilityEnvelope(
             origin: origin,
-            boundary: ProvenancedValue(value: ring, provenance: prov),
-            maximumDistanceMiles: ProvenancedValue(value: radiusMiles, provenance: prov),
+            boundary: .estimated(ring, confidence: 0.35, sampleCount: 0),
+            maximumDistanceMiles: .estimated(radiusMiles, confidence: 0.35, sampleCount: 0),
             energyBudgetWh: .unavailable(reason: "Physics perimeter fallback"),
             reserveSoCPercent: .unavailable(reason: "Physics perimeter fallback")
         )

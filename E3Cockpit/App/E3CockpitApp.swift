@@ -9,7 +9,7 @@ struct E3CockpitApp: App {
     @State private var appState = AppState()
 
     @State private var modelContainer = Self.openStore()
-    private let gmsServices: GMSServices?
+    private let gmsServices: (any NSObjectProtocol)?
 
     init() {
         if MapsState.shared.ensureSDKActivated({ GMSServices.provideAPIKey($0) }) {

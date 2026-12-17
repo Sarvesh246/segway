@@ -102,7 +102,9 @@ struct GoogleMapBridgeView: UIViewRepresentable {
             context.coordinator.tileErrorPill = pill
             return host
         }
-        let map = GMSMapView(frame: host.bounds, options: GMSMapViewOptions())
+        let options = GMSMapViewOptions()
+        options.frame = host.bounds
+        let map = GMSMapView(options: options)
         map.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         map.overrideUserInterfaceStyle = .dark
         if let style = Self.validatedObsidianStyle() {
