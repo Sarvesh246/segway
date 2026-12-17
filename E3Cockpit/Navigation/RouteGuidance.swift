@@ -56,8 +56,7 @@ final class RouteGuidance {
         ride.guidanceID = plan.id
         if ride.liveTracker?.isTracking != true {
             location.track({ [weak self] here, date, course, accuracy in
-                guard let self, let ride = self.ride, here.isValid, accuracy >= 0, accuracy <= 25,
-                      abs(date.timeIntervalSinceNow) < 30 else { return }
+                guard let self, let ride = self.ride, here.isValid, accuracy >= 0, accuracy <= 25 else { return }
                 ride.camera = .measured(.init(target: here, bearing: max(0, course)), at: date)
                 if self.stages.indices.contains(self.index) { self.update(here, at: date, accuracy: accuracy) }
             }, failure: { [weak ride] in

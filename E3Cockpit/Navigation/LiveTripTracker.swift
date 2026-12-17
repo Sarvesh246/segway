@@ -133,7 +133,6 @@ final class LiveTripTracker {
         connected: Bool
     ) {
         guard isTracking, coordinate.isValid, accuracy >= 0, accuracy <= Self.maxHorizontalAccuracyMeters,
-              abs(date.timeIntervalSinceNow) < 30,
               samples.last.map({ date > $0.timestamp }) ?? true else { return }
         ride?.camera = .measured(.init(target: coordinate, bearing: max(0, course)), at: date)
         ride?.onValidatedFix?(coordinate, date, accuracy)
