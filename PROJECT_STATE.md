@@ -1,6 +1,11 @@
 # E3Cockpit Project State
 
-**Updated** 2026-12-17 · Segway + for iPhone 1.1.1 (3)
+**Updated** 2026-12-17 · Segway + for iPhone 1.1.2 (4)
+
+## Pairing
+- Import a serial and password link using the secure field. The serial is the fallback BLE name.
+- Discovery checks connected peripherals and both Bluetooth names. Uncertain matches need selection.
+- Verify discovery, serial confirmation and authentication on an awake E3 Pro with Segway Mobility closed.
 
 ## Branding
 - Segway + uses the silver road emblem with a central plus in Assets.xcassets/AppIcon.

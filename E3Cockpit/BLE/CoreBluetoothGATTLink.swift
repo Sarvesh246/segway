@@ -2,18 +2,10 @@ import Foundation
 #if canImport(CoreBluetooth)
 import CoreBluetooth
 
-struct DiscoveredScooter: Identifiable, Equatable, Sendable {
-    let id: UUID
-    let name: String
-    let rssi: Int
-}
-
 @MainActor
 final class CoreBluetoothGATTLink: NSObject, GATTLink {
-    private static let hospitalityService = CBUUID(string: "6E400001-0000-0000-006E-696E65626F74")
     private static let hospitalityWrite = CBUUID(string: "6E400002-0000-0000-006E-696E65626F74")
     private static let hospitalityNotify = CBUUID(string: "6E400004-0000-0000-006E-696E65626F74")
-    private static let nordicService = CBUUID(string: "6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
     private static let nordicWrite = CBUUID(string: "6E400002-B5A3-F393-E0A9-E50E24DCCA9E")
     private static let nordicNotify = CBUUID(string: "6E400003-B5A3-F393-E0A9-E50E24DCCA9E")
 
@@ -21,8 +13,7 @@ final class CoreBluetoothGATTLink: NSObject, GATTLink {
     private var continuation: AsyncStream<(UUID, LinkEvent)>.Continuation?
     private(set) lazy var events: AsyncStream<(UUID, LinkEvent)> = AsyncStream { [weak self] in self?.continuation = $0 }
 
-    private var peripherals: [UUID: CBPeripheral] = [:]
-    private var discovered: [UUID: DiscoveredScooter] = [:]
+    let discovery = ScooterDiscovery()
     private var activePeripheral: CBPeripheral?
     private var activeSession: UUID?
     private var pendingConnect: (device: UUID, session: UUID)?
@@ -31,7 +22,6 @@ final class CoreBluetoothGATTLink: NSObject, GATTLink {
     private var writeWithResponse = true
     private var rssiTimer: Task<Void, Never>?
 
-    var onScanUpdate: (([DiscoveredScooter]) -> Void)?
     var onStateChange: ((CBManagerState) -> Void)?
     var onRSSI: ((Int) -> Void)?
 
@@ -42,15 +32,9 @@ final class CoreBluetoothGATTLink: NSObject, GATTLink {
 
     var state: CBManagerState { central.state }
 
-    func knownName(for id: UUID) -> String? {
-        guard state == .poweredOn else { return nil }
-        return central.retrievePeripherals(withIdentifiers: [id]).first?.name
-    }
     func startScan() {
-        guard central.state == .poweredOn else { return }
-        discovered.removeAll()
-        onScanUpdate?([])
-        central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+        guard state == .poweredOn else { return }
+        discovery.scan(central)
     }
     func stopScan() { central.stopScan() }
 
@@ -86,8 +70,8 @@ final class CoreBluetoothGATTLink: NSObject, GATTLink {
 
     private func beginConnect(device: UUID, session: UUID) {
         pendingConnect = nil
-        if let peripheral = peripherals[device] ?? central.retrievePeripherals(withIdentifiers: [device]).first {
-            peripherals[device] = peripheral; activePeripheral = peripheral; peripheral.delegate = self
+        if let peripheral = discovery.peripherals[device] ?? central.retrievePeripherals(withIdentifiers: [device]).first {
+            activePeripheral = peripheral; peripheral.delegate = self
             central.stopScan(); central.connect(peripheral, options: nil)
             return
         }
@@ -127,13 +111,11 @@ extension CoreBluetoothGATTLink: CBCentralManagerDelegate {
     ) {
         let box = Box(value: peripheral)
         let localName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
-        let rssiValue = RSSI.intValue
+        let services = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []).map(\.uuidString)
         MainActor.assumeIsolated {
             let p = box.value
-            let name = localName ?? p.name ?? "BLE Device"
-            peripherals[p.identifier] = p
-            discovered[p.identifier] = DiscoveredScooter(id: p.identifier, name: name, rssi: rssiValue)
-            onScanUpdate?(discovered.values.sorted { $0.rssi > $1.rssi })
+            let supported = ScooterDiscovery.services.contains { services.contains($0.uuidString) }
+            discovery.record(p, localName: localName, supported: supported)
             if let pending = pendingConnect, pending.device == p.identifier, pending.session == activeSession {
                 beginConnect(device: pending.device, session: pending.session)
             }
@@ -145,7 +127,7 @@ extension CoreBluetoothGATTLink: CBCentralManagerDelegate {
             let p = box.value
             guard p.identifier == activePeripheral?.identifier else { return }
             p.delegate = self
-            p.discoverServices([Self.hospitalityService, Self.nordicService])
+            p.discoverServices(ScooterDiscovery.services)
             startRSSIPoll()
         }
     }
@@ -178,8 +160,8 @@ extension CoreBluetoothGATTLink: CBPeripheralDelegate {
                 if let session = activeSession { emit(session, .failed(.unavailable)) }
                 return
             }
-            let preferred = services.first { $0.uuid == Self.hospitalityService }
-                ?? services.first { $0.uuid == Self.nordicService }
+            let preferred = services.first { $0.uuid == ScooterDiscovery.custom }
+                ?? services.first { $0.uuid == ScooterDiscovery.nordic }
             guard let preferred else { emit(session, .failed(.unavailable)); return }
             p.discoverCharacteristics(nil, for: preferred)
         }
@@ -194,7 +176,7 @@ extension CoreBluetoothGATTLink: CBPeripheralDelegate {
                 if let session = activeSession { emit(session, .failed(.unavailable)) }
                 return
             }
-            let custom = sBox.value.uuid == Self.hospitalityService
+            let custom = sBox.value.uuid == ScooterDiscovery.custom
             writeChar = chars.first { $0.uuid == (custom ? Self.hospitalityWrite : Self.nordicWrite) }
             notifyChar = chars.first { $0.uuid == (custom ? Self.hospitalityNotify : Self.nordicNotify) }
             guard let writeChar, let notifyChar,

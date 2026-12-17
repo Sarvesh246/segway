@@ -57,11 +57,15 @@ struct RootView: View {
                     connecting: appState.bleManager.isConnecting,
                     connectionMessage: appState.lastBLEError
                 )
+                .modifier(ScooterPicker(appState: appState, inLab: false))
                 .sheet(isPresented: $appState.isCopilotPresented) {
                     CopilotSheetView(ride: ride)
                 }
                 .sheet(isPresented: $appState.isCredentialImportPresented) {
-                    CredentialImportSheet()
+                    CredentialImportSheet { _ in
+                        appState.isCredentialImportPresented = false
+                        Task { await appState.connectBLE() }
+                    }
                 }
                 .sheet(item: $appState.activeDrawer) { item in
                     switch item {
@@ -98,6 +102,7 @@ struct RootView: View {
             if moving {
                 appState.isPlannerPresented = false
                 appState.isCredentialImportPresented = false
+                appState.bleManager.showingChoices = false
                 appState.activeDrawer = nil
                 appState.isCopilotPresented = false
             }

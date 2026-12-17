@@ -59,7 +59,7 @@ struct CredentialImportSheet: View {
         VStack(alignment: .leading, spacing: S.sm) {
             Text("QR Code Scanner")
                 .font(F.reading)
-            Text("Scan the segway-ninebot-ble QR payload containing ident and pwd.")
+            Text("Scan your pairing QR code or paste the credentials link below.")
                 .font(F.pill)
                 .foregroundStyle(P.textSecondary)
             if cameraAuthorized && scannerActive {
@@ -97,9 +97,9 @@ struct CredentialImportSheet: View {
 
     private var manualCard: some View {
         VStack(alignment: .leading, spacing: S.sm) {
-            Text("Manual / Paste Fallback")
+            Text("Pairing link")
                 .font(F.reading)
-            SecureField("ident:pwdHex or JSON / URL", text: $rawPayload)
+            SecureField("Paste link, JSON or serial:password", text: $rawPayload)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .font(F.detail.monospacedDigit())
@@ -108,7 +108,7 @@ struct CredentialImportSheet: View {
             Button {
                 importPayload(rawPayload)
             } label: {
-                Text("Save to Keychain")
+                Text(onImported == nil ? "Save to Keychain" : "Save and connect")
                     .font(F.detail)
                     .frame(maxWidth: .infinity)
                     .gloveTapTarget()

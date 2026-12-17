@@ -30,6 +30,20 @@ final class KeychainCredentialStoreTests: XCTestCase {
         XCTAssertNil(try store.string(for: .bleName))
     }
 
+    func testSerialLinkWithoutBluetoothName() throws {
+        let store = KeychainCredentialStore(backend: InMemoryKeychainBackend())
+        let sample = "TEST0000001234"
+        let password = String(repeating: "ab", count: 16)
+        for suffix in ["", "&ident=unrelated"] {
+            let link = "segway://credentials?serial=\(sample)&pwd=\(password)\(suffix)"
+            try store.saveBLECredentials(KeychainCredentialStore.parseQRPayload(link))
+            let pairing = try XCTUnwrap(store.loadBLEPairing())
+            XCTAssertEqual(pairing.serial, Data(sample.utf8))
+            XCTAssertEqual(pairing.name, pairing.serial)
+            XCTAssertEqual(pairing.password, Data(repeating: 0xab, count: 16))
+        }
+    }
+
     func testParseQRPayloadFormats() throws {
         let hexPwd = "00112233445566778899aabbccddeeff"
         let ident = "N4GSD2410A1234"

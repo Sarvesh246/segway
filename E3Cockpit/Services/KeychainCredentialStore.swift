@@ -148,13 +148,13 @@ final class KeychainCredentialStore: Sendable {
         else { try delete(.bleName) }
     }
 
-    func loadBLEPairing(defaultName: String = "E3 Pro") throws -> Pairing? {
+    func loadBLEPairing() throws -> Pairing? {
         guard let ident = try string(for: .bleIdent),
               let identData = ident.data(using: .ascii), identData.count == 14,
               let pwd = try data(for: .blePwd), pwd.count == 16 else {
             return nil
         }
-        let name = try string(for: .bleName) ?? defaultName
+        let name = try string(for: .bleName) ?? ident
         return Pairing(name: Data(name.utf8), serial: identData, password: pwd)
     }
 
@@ -166,7 +166,7 @@ final class KeychainCredentialStore: Sendable {
         if trimmed.hasPrefix("{"), let jsonData = trimmed.data(using: .utf8),
            let dict = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] {
             return try buildCredentials(
-                ident: (dict["ident"] ?? dict["serial"] ?? dict["id"]) as? String,
+                ident: (dict["serial"] ?? dict["ident"] ?? dict["id"]) as? String,
                 pwdRaw: (dict["pwd"] ?? dict["password"] ?? dict["key"]) as? String,
                 uuidRaw: (dict["peripheralUUID"] ?? dict["uuid"]) as? String,
                 name: dict["name"] as? String
@@ -179,7 +179,7 @@ final class KeychainCredentialStore: Sendable {
                                  uniquingKeysWith: { first, _ in first })
             if map["ident"] != nil || map["serial"] != nil || map["id"] != nil {
                 return try buildCredentials(
-                    ident: map["ident"] ?? map["serial"] ?? map["id"],
+                    ident: map["serial"] ?? map["ident"] ?? map["id"],
                     pwdRaw: map["pwd"] ?? map["password"] ?? map["key"],
                     uuidRaw: map["uuid"] ?? map["peripheraluuid"],
                     name: map["name"]

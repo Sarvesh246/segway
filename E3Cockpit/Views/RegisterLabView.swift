@@ -1,14 +1,6 @@
 import Security
 import SwiftUI
 
-struct RegisterSnapshot: Equatable, Sendable { let capturedAt: Date; let registers: [UInt8: Data] }
-
-struct RegisterDiffRow: Identifiable, Equatable, Sendable {
-    let address: UInt8, before: Data, after: Data
-    var id: UInt8 { address }
-    var changed: Bool { before != after }
-}
-
 struct RegisterLabView: View {
     private typealias P = DesignSystem.Palette
     private typealias F = DesignSystem.Typography
@@ -62,8 +54,12 @@ struct RegisterLabView: View {
             .navigationTitle("Register Lab")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+            .modifier(ScooterPicker(appState: appState, inLab: true))
             .sheet(isPresented: $showImportSheet) {
-                CredentialImportSheet()
+                CredentialImportSheet { _ in
+                    showImportSheet = false
+                    Task { await appState.connectBLE() }
+                }
             }
             .alert("Force Re-Pair Warning", isPresented: $showRepairStep1) {
                 Button("Continue", role: .destructive) { prepareRepairStep2() }
@@ -111,7 +107,8 @@ struct RegisterLabView: View {
                     }
                     .disabled(appState.bleManager.isConnecting)
                 }
-                labButton("Import QR", tint: P.textPrimary) { showImportSheet = true }
+                labButton("Import link or QR", tint: P.textPrimary) { showImportSheet = true }
+                    .disabled(appState.bleManager.isConnecting || appState.isBLEConnected)
             }
         }
         .cockpitCard()
