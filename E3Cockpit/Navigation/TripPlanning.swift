@@ -41,10 +41,12 @@ final class TripPlanning {
         case apply(RelaxationProposal)
     }
 
+    let host = Stage6PlanningHost()
     var maps: [ReachMode: TripMapSnapshot] = [:]
     var templates: [TripTemplate] = []
     var result: PlannerResult?
     var recalculate: ((Request) -> Void)?
+    var startCycling: ((GeoCoordinate, [TripEngine.Stage]) -> String?)?
     var start: ((DetourCandidate, ReachMode) -> Bool)?
 
     func reorder(_ stops: [StopNode]) {

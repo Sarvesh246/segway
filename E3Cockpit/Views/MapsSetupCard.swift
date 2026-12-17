@@ -17,13 +17,13 @@ struct MapsSetupCard: View {
             HStack {
                 Label("Google Maps", systemImage: "map").font(F.reading)
                 Spacer()
-                Text(maps.isSDKActive ? "Active" : (maps.hasSavedKey ? "Saved" : "Setup needed"))
+                Text(maps.hasSavedKey ? "Saved" : "Optional")
                     .font(F.pill)
                     .foregroundStyle(maps.isSDKActive ? P.regen : P.textSecondary)
             }
 
             if maps.hasSavedKey && !editing {
-                Text("Maps, range rings, and route planning are enabled with your saved key (stored only in this phone’s Keychain).")
+                Text("Saved in Keychain. Google must authorize this app separately for maps, places and routes.")
                     .foregroundStyle(P.textSecondary)
                 if maps.needsRestartForNewKey {
                     Text("Quit and reopen Segway + to switch to the updated key.")
@@ -45,7 +45,7 @@ struct MapsSetupCard: View {
                     .foregroundStyle(P.caution)
                 }
             } else {
-                Text("Paste a Google Maps key enabled for Maps SDK for iOS, Places API (New), and Routes API. Google includes a free monthly quota before billing.")
+                Text("Apple Maps works without a key. For Google planning and Copilot, enable Maps SDK for iOS, Places API (New) and Routes API.")
                     .foregroundStyle(P.textSecondary)
                 SecureField("Google Maps API key (AIza…)", text: $key)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -79,7 +79,7 @@ struct MapsSetupCard: View {
                     Label("Saved. Quit and reopen Segway + to use the new key.", systemImage: "checkmark.circle")
                         .foregroundStyle(P.regen)
                 } else if saved {
-                    Label("Saved and active — ready to use immediately.", systemImage: "checkmark.circle")
+                    Label("Key saved. Check access in Maps.", systemImage: "checkmark.circle")
                         .foregroundStyle(P.regen)
                 } else if failed {
                     Text("Couldn’t save to Keychain. Try again.").foregroundStyle(P.caution)

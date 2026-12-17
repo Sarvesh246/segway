@@ -32,7 +32,7 @@ struct MapSources: View {
             } else {
                 Text(gpsTitle).foregroundStyle(gpsTint)
             }
-            if GoogleMapBridgeView.configured && !segments.isEmpty {
+            if segments.contains(where: { $0.gradePercent.value != nil }) {
                 let labels = Set(segments.map { $0.gradePercent.provenance.hudLabel })
                 Text("Grade · " + labels.sorted().joined(separator: " / "))
             }

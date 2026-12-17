@@ -16,8 +16,9 @@ final class RouteGuidance {
         self.location = location
     }
 
-    func start(_ plan: MultiStopPlan, stages: [TripEngine.Stage]) {
+    func start(_ plan: MultiStopPlan, stages: [TripEngine.Stage], native: Bool = false) {
         guard let ride, !ride.data.moving, !stages.isEmpty, plan.visits.count == stages.count else { return }
+        ride.nativeRoute = native
         self.plan = plan
         self.stages = stages
         index = 0
@@ -48,6 +49,7 @@ final class RouteGuidance {
         stages = []
         plan = nil
         ride?.stop = nil
+        ride?.nativeRoute = false
         ride?.guidanceID = nil
         ride?.hasNext = false
         ride?.navigate = nil

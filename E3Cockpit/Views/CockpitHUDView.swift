@@ -14,22 +14,19 @@ struct CockpitHUDView: View {
     var body: some View {
         GeometryReader { bounds in
             let wide = bounds.size.width > bounds.size.height
-            let maps = GoogleMapBridgeView.configured
             VStack(spacing: S.sm) {
                 banner
-                if !maps && ride.stop == nil && ride.data.telemetry.speedMPH.value == nil {
-                    CockpitStandby(ride: ride, wide: wide, exit: exit)
-                } else if wide && maps {
+                if wide {
                     HStack(spacing: S.sm) {
                         CockpitInstruments(ride: ride, expanded: true)
                             .frame(width: bounds.size.width * DesignSystem.HUD.stripFraction)
                         navigationMap
                     }
                 } else {
-                    CockpitInstruments(ride: ride, expanded: !maps && !wide && ride.stop == nil)
-                    if maps || ride.stop != nil { navigationMap }
+                    CockpitInstruments(ride: ride, expanded: false)
+                    navigationMap
                 }
-                if !ride.data.moving && (ride.stop != nil || ride.headlight != nil || maps) { controls }
+                if !ride.data.moving { controls }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .padding(.horizontal, S.md).padding(.bottom, S.sm)
@@ -56,9 +53,7 @@ struct CockpitHUDView: View {
         let active = tracker ?? ride.liveTracker ?? LiveTripTracker(ride: ride)
         tracker = active
         ride.liveTracker = active
-        if ride.stop != nil || GoogleMapBridgeView.configured {
-            if !active.isTracking { active.startTracking() }
-        } else if active.isTracking { active.stopTracking() }
+        if !active.isTracking { active.startTracking() }
     }
 
     private var banner: some View {
@@ -94,24 +89,10 @@ struct CockpitHUDView: View {
     }
 
     private var controls: some View {
-        let light = ride.headlight
-        let lightReading = ride.data.telemetry.isHeadlightOn.displayed(connected: ride.data.connected)
         let route = ride.stop != nil && ride.navigate != nil
         return HStack(spacing: S.xs) {
             if route { control("End route", "xmark.octagon.fill", route, P.critical) { ride.navigate?(.end) } }
-            if light != nil {
-                control("Headlight", "headlight.high.beam", ride.data.stopped && light != nil && ride.send != nil,
-                        light == true ? P.powerDrawAccent : P.textPrimary,
-                        source: lightReading.provenance) {
-                    if ride.data.stopped, let current = ride.headlight { ride.send?(.headlight(!current)) }
-                }
-                .accessibilityValue(lightReading.value.map {
-                    ($0 ? "On" : "Off") + " · " + lightReading.provenance.hudLabel
-                } ?? lightReading.provenance.hudLabel)
-            }
-            if GoogleMapBridgeView.configured {
-                control("Recenter", "location.fill", ride.showPosition, P.powerDraw) { recenter += 1 }
-            }
+            control("Recenter", "location.fill", ride.showPosition, P.powerDraw) { recenter += 1 }
             if route && ride.hasNext {
                 control("Next stop", "forward.end.fill", route && ride.hasNext, P.textPrimary) {
                     ride.navigate?(.next)
@@ -151,12 +132,12 @@ private struct CockpitMap: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            GoogleMapBridgeView(camera: ride.trackingCamera,
+            RideMap(camera: ride.trackingCamera,
                                 tracking: !ride.camera.provenance.isStale,
                                 layers: ride.stop?.layers ?? .init(),
                                 interactive: !ride.data.moving, riding: true, recenter: recenter,
                                 bottomInset: ride.stop == nil ? 0 : inset,
-                                showPosition: ride.showPosition)
+                                showPosition: ride.showPosition, useGoogle: ride.stop != nil && !ride.nativeRoute)
                 .allowsHitTesting(!ride.data.moving)
             if let stop = ride.stop {
                 trip(stop).padding(S.xs).allowsHitTesting(false)
@@ -166,13 +147,15 @@ private struct CockpitMap: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    @AppStorage("controls.metric") private var metric = false
+
     private func trip(_ stop: CockpitStop) -> some View {
         let buffer = stop.bufferMinutes
         return VStack(spacing: S.xs) {
             HStack(spacing: S.xs) {
                 metric("ETA", stop.eta) { $0.formatted(date: .omitted, time: .shortened) }
-                metric("Distance", stop.leg.distanceMiles) {
-                    $0.formatted(.number.precision(.fractionLength(1...2))) + " mi"
+                metric("Leg", stop.leg.distanceMiles.map { metric ? $0 * 1.609344 : $0 }) {
+                    $0.formatted(.number.precision(.fractionLength(1...2))) + (metric ? " km" : " mi")
                 }
                 metric("Arrival", stop.arrivalPercent, percent)
                 metric(stop.roundTrip ? "Return" : "Final", stop.finalPercent, percent)

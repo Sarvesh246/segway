@@ -11,16 +11,20 @@ struct ScooterMapView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Query(sort: \TripTemplate.name) private var templates: [TripTemplate]
     @Query private var profiles: [IntelligenceProfile]
-    @State private var host = Stage6PlanningHost()
+    private var host: Stage6PlanningHost { ride.planning.host }
     @State private var liveSession = MapLiveSession()
     @State private var mapsState = MapsState.shared
     @State private var detourCategory: DetourCategory?
     @State private var searchingDetours = false
-    @State private var mode = ReachMode.roundTrip
-    @State private var range = true
-    @State private var corridor = false
-    @State private var racks = true
-    @State private var grades = false
+    @AppStorage("maps.mode") private var mode = ReachMode.roundTrip
+    @AppStorage("maps.range") private var range = false
+    @AppStorage("maps.corridor") private var corridor = false
+    @AppStorage("maps.racks") private var racks = true
+    @AppStorage("maps.grades") private var grades = false
+    @AppStorage("maps.google") private var google = false
+    @State private var preferences = false
+    @State private var search = false
+    @State private var destination: StopNode?
     @State private var planner = false
     @State private var copilot = false
     @State private var selection: UUID?
@@ -34,7 +38,7 @@ struct ScooterMapView: View {
     private var session: TripPlanning { ride.planning }
     private var snapshot: TripMapSnapshot { session.maps[mode] ?? TripMapSnapshot() }
     private var options: [TripMapSnapshot.Option] {
-        snapshot.options.filter { $0.candidate.stop.coordinate.isValid && (!$0.isRack || racks) }
+        snapshot.options.filter { $0.candidate.stop.coordinate.isValid && ($0.isRack ? racks : corridor && useGoogle) }
     }
     private var layers: GoogleMapBridgeView.Layers {
         .init(
@@ -47,19 +51,17 @@ struct ScooterMapView: View {
         )
     }
 
-    private var mapsReady: Bool {
-        mapsState.isSDKActive || GoogleMapBridgeView.configured
-    }
+    private var useGoogle: Bool { google && mapsState.hasSavedKey && mapsState.isSDKActive }
 
     var body: some View {
         GeometryReader { geometry in
             ZStack {
                 P.canvas.ignoresSafeArea()
-                if mapsReady { map.ignoresSafeArea() }
+                map.ignoresSafeArea()
                 if !ride.data.moving {
                     VStack(spacing: S.sm) {
                         toolbar
-                        if corridor {
+                        if corridor && useGoogle {
                             DetourCategoryBar(selected: $detourCategory, isLoading: searchingDetours,
                                               error: host.lastDetourError) { category in
                                 Task {
@@ -71,13 +73,8 @@ struct ScooterMapView: View {
                                 }
                             }
                         }
-                        if mapsReady {
-                            MapSources(camera: ride.camera.provenance, segments: layers.segments,
-                                       locationDenied: liveSession.locationDenied)
-                        } else {
-                            Spacer(minLength: S.xs)
-                            ScrollView { MapsSetupCard() }.scrollIndicators(.hidden)
-                        }
+                        MapSources(camera: ride.camera.provenance, segments: layers.segments,
+                                   locationDenied: liveSession.locationDenied)
                         Spacer(minLength: S.xs)
                         VStack(spacing: S.sm) {
                             if let option = options.first(where: { $0.id == selection }) {
@@ -99,6 +96,13 @@ struct ScooterMapView: View {
         }
         .font(F.detail).monospacedDigit().buttonStyle(.plain)
         .foregroundStyle(P.textPrimary).preferredColorScheme(.dark)
+        .sheet(isPresented: $preferences) {
+            DrawerLayout(title: "Map settings", moving: ride.data.moving) {
+                MapPreferences()
+            }.presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $search) { DestinationSearch(ride: ride) }
+        .sheet(item: $destination) { stop in DestinationSearch(ride: ride, destination: stop) }
         .sheet(isPresented: $planner) { MultiStopPlannerSheet(ride: ride) }
         .sheet(isPresented: $copilot) { CopilotSheetView(ride: ride, onStart: { dismiss() }) }
         .onChange(of: ride.data.moving) { _, moving in
@@ -108,7 +112,12 @@ struct ScooterMapView: View {
             await liveSession.syncReachability(host: host, ride: ride, templates: templates,
                                              profile: profiles.first, sdkActive: mapsState.isSDKActive)
         }
-        .onAppear { liveSession.start(ride: ride) }
+        .onAppear {
+            if mapsState.hasSavedKey { _ = GoogleMapBridgeView.configured }
+            liveSession.start(ride: ride)
+        }
+        .onChange(of: google) { selection = nil }
+        .onChange(of: mode) { selection = nil }
         .onDisappear { liveSession.stop() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
@@ -124,81 +133,56 @@ struct ScooterMapView: View {
     @ViewBuilder private var map: some View {
         let camera = GoogleMapBridgeView.Camera(target: ride.trackingCamera.target,
                                                  zoom: DesignSystem.MapStyle.zoom, tilt: 0)
-        GoogleMapBridgeView(camera: camera, tracking: false, layers: layers,
+        RideMap(camera: camera, tracking: false, layers: layers,
                             interactive: !ride.data.moving, riding: ride.data.moving,
                             recenter: liveSession.recenterCount,
                             bottomInset: inset + S.xl, showPosition: ride.showPosition,
-                            onSelect: { selection = $0 })
+                            onSelect: { selection = $0 }, useGoogle: useGoogle)
     }
 
     private var toolbar: some View {
         VStack(alignment: .leading, spacing: S.xs) {
-            HStack(spacing: 0) {
+            HStack {
                 Button { dismiss() } label: {
-                    Image(systemName: "xmark").gloveTapTarget()
+                    Image(systemName: "xmark").gloveTapTarget().background(P.surface1, in: Circle())
                 }.accessibilityLabel("Close map")
-                Menu {
-                    Toggle("Range Reachability", isOn: $range)
-                    ForEach(ReachMode.allCases, id: \.self) { item in
-                        Button {
-                            mode = item
-                            range = true
-                            selection = nil
-                        } label: {
-                            Label(item.rawValue, systemImage: mode == item && range ? "checkmark" : "circle")
-                        }
-                    }
-                } label: {
-                    VStack(spacing: S.xs) {
-                        Image(systemName: "circle.dashed")
-                        Text(range ? mode.rawValue : "Range off").font(F.pill)
-                    }
-                    .foregroundStyle(range ? P.powerDrawAccent : P.textSecondary)
-                    .frame(maxWidth: .infinity).gloveTapTarget()
-                }.accessibilityLabel("Range Reachability")
-                layer("Detour Corridor", "point.topleft.down.to.point.bottomright.curvepath", $corridor)
-                layer("Smart Bike Racks", "bicycle", $racks)
-                layer("Steep Grades", "mountain.2", $grades)
+                Spacer()
+                Button { preferences = true } label: {
+                    Label("Map settings", systemImage: "slider.horizontal.3")
+                        .padding(.horizontal, S.lg).gloveTapTarget().background(P.surface1, in: Capsule())
+                }
             }
-            .background(P.surface1, in: RoundedRectangle(cornerRadius: M.cardRadius))
-            .overlay(RoundedRectangle(cornerRadius: M.cardRadius).strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
-            if range && mapsReady {
+            if range && ride.showPosition {
                 RangeReachabilityBanner(ride: ride, bands: snapshot.bands)
             }
         }
     }
 
-    private func layer(_ name: String, _ icon: String, _ enabled: Binding<Bool>) -> some View {
-        Button {
-            enabled.wrappedValue.toggle()
-            selection = nil
-        } label: {
-            Image(systemName: icon).gloveTapTarget()
-                .foregroundStyle(enabled.wrappedValue ? P.powerDrawAccent : P.textSecondary)
-                .background(enabled.wrappedValue ? P.surface2 : DesignSystem.Dashboard.transparent,
-                            in: RoundedRectangle(cornerRadius: M.controlRadius))
-        }
-        .accessibilityLabel(name).accessibilityValue(enabled.wrappedValue ? "On" : "Off")
-        .cockpitHaptic(trigger: enabled.wrappedValue)
-    }
-
     private var actions: some View {
-        HStack {
-            Button { planner = true } label: {
-                Label("Trip planner", systemImage: "list.number")
-                    .padding(.horizontal, S.lg).gloveTapTarget().background(P.surface1, in: M.capsule)
-            }
-            Spacer()
+        VStack(alignment: .trailing, spacing: S.sm) {
             Button { liveSession.recenter(ride: ride) } label: {
                 Image(systemName: "location.fill").font(F.reading).gloveTapTarget()
-                    .background(P.surface2, in: Circle())
-                    .overlay(Circle().strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
+                    .background(P.surface1, in: Circle())
             }.accessibilityLabel("Center on my location")
-            Button { copilot = !ride.data.moving } label: {
-                Image(systemName: "waveform").font(F.reading).gloveTapTarget()
-                    .background(P.surface2, in: Circle())
-                    .overlay(Circle().strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
-            }.accessibilityLabel("Copilot").disabled(ride.data.moving)
+            VStack(spacing: S.xs) {
+                Button { search = true } label: {
+                    HStack {
+                        Label("Where to?", systemImage: "magnifyingglass")
+                        Spacer()
+                        Image(systemName: "arrow.up.right")
+                    }.padding(.horizontal, S.lg).gloveTapTarget()
+                        .background(P.surface2, in: Capsule())
+                }
+                HStack {
+                    Button { planner = true } label: {
+                        Label("Trips", systemImage: "list.number").gloveTapTarget()
+                    }
+                    Spacer()
+                    Button { copilot = true } label: {
+                        Label("Copilot", systemImage: "waveform").gloveTapTarget()
+                    }
+                }.padding(.horizontal, S.md)
+            }.padding(S.sm).background(P.surface1, in: RoundedRectangle(cornerRadius: M.cardRadius))
         }
     }
 
@@ -207,7 +191,7 @@ struct ScooterMapView: View {
         return ScooterMapOptionCard(
             option: option,
             moving: ride.data.moving,
-            canStart: session.start != nil,
+            canStart: session.startCycling != nil,
             onDismiss: { selection = nil },
             onAdd: {
                 Task {
@@ -217,8 +201,8 @@ struct ScooterMapView: View {
                 }
             },
             onStart: {
-                guard !ride.data.moving, let start = session.start else { return }
-                if start(trip, mode) { dismiss() }
+                guard !ride.data.moving else { return }
+                destination = trip.stop
             }
         )
     }

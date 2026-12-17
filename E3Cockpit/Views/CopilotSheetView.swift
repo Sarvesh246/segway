@@ -98,7 +98,7 @@ struct CopilotSheetView: View {
             if let source = entry.contextSource { ProvenancePill(source: source) }
             Text(message.text).fixedSize(horizontal: false, vertical: true)
             if let spot = entry.parking, spot.coordinate.isValid {
-                GoogleMapBridgeView(
+                RideMap(
                     camera: .init(target: spot.coordinate, tilt: 0),
                     layers: .init(racks: [.init(title: spot.title, coordinate: spot.coordinate)])
                 )

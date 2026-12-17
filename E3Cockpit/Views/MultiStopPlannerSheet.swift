@@ -10,7 +10,8 @@ struct MultiStopPlannerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \TripTemplate.name) private var templatesData: [TripTemplate]
     @Query private var profiles: [IntelligenceProfile]
-    @State private var host = Stage6PlanningHost()
+    private var host: Stage6PlanningHost { ride.planning.host }
+    @State private var routing = false
     @State private var selectedTemplate: UUID?
     private var session: TripPlanning { ride.planning }
     private var locked: Bool { ride.data.moving || session.recalculate == nil }
@@ -42,6 +43,11 @@ struct MultiStopPlannerSheet: View {
                             }
                         }.listRowBackground(P.surface1)
                     }
+                    if !result.plan.visits.isEmpty {
+                        Button { routing = true } label: {
+                            Label("Preview cycling directions", systemImage: "bicycle").gloveTapTarget()
+                        }.listRowBackground(P.surface1)
+                    }
                     Section {
                         ForEach(result.plan.visits) { visit in
                             stop(visit, dwell: result.maximumDwell[visit.id])
@@ -60,7 +66,9 @@ struct MultiStopPlannerSheet: View {
                         }
                     } header: { heading("Feasibility · \(result.feasibility.status.rawValue)") }
                 } else {
-                    Text("No itinerary yet").foregroundStyle(P.textSecondary).listRowBackground(P.canvas)
+                    Button { routing = true } label: {
+                        Label("Find a destination", systemImage: "magnifyingglass").gloveTapTarget()
+                    }.listRowBackground(P.surface1)
                 }
             }
             .scrollIndicators(.hidden)
@@ -72,6 +80,9 @@ struct MultiStopPlannerSheet: View {
         .tint(P.powerDrawAccent).preferredColorScheme(.dark)
         .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
         .presentationBackground(P.canvas)
+        .sheet(isPresented: $routing) {
+            DestinationSearch(ride: ride, itinerary: session.result?.plan.visits.map(\.stop) ?? [])
+        }
         .disabled(ride.data.moving)
         .onChange(of: ride.data.moving, initial: true) { _, moving in
             if moving { dismiss() }

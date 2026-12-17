@@ -8,6 +8,10 @@ struct SettingsSheet: View {
     @Bindable var appState: AppState
     @AppStorage("ble.autoConnect") private var autoConnect = true
     @AppStorage("controls.metric") private var metric = false
+    @AppStorage("home.left") private var left = true
+    @AppStorage("home.right") private var right = true
+    @AppStorage("cockpit.awake") private var keepAwake = true
+    @AppStorage("home.motion") private var motion = true
     @State private var showImport = false
 
     private var hasPairing: Bool {
@@ -15,7 +19,21 @@ struct SettingsSheet: View {
     }
 
     var body: some View {
-        DrawerLayout(title: "Settings & Setup", moving: appState.ride.data.moving) {
+        DrawerLayout(title: "Settings", moving: appState.ride.data.moving) {
+            Section("Home gestures") {
+                Toggle("Swipe from left for Cockpit", isOn: $left)
+                Toggle("Swipe from right for Maps", isOn: $right)
+                Toggle("Animate transitions", isOn: $motion)
+            }.drawerRows()
+            Section("Cockpit") {
+                Toggle("Keep screen awake", isOn: $keepAwake)
+                Picker("Distance and speed", selection: $metric) {
+                    Text("Miles (mph)").tag(false)
+                    Text("Kilometers (km/h)").tag(true)
+                }
+            }.drawerRows()
+            MapPreferences()
+
             Section("Scooter Connection") {
                 LabeledContent("Status") {
                     Text(statusText)
@@ -24,6 +42,8 @@ struct SettingsSheet: View {
                 Toggle("Auto-connect when app opens", isOn: $autoConnect)
                     .onChange(of: autoConnect) { _, newValue in
                         appState.bleManager.autoConnectEnabled = newValue
+                        if newValue { Task { await appState.autoConnectIfReady() } }
+                        else { appState.bleManager.cancelAutoReconnect() }
                     }
                 Button {
                     showImport = true
@@ -49,19 +69,12 @@ struct SettingsSheet: View {
                 }
             }.drawerRows()
 
-            Section("Units") {
-                Picker("Distance & Speed", selection: $metric) {
-                    Text("Miles (mph)").tag(false)
-                    Text("Kilometers (km/h)").tag(true)
-                }
-            }.drawerRows()
-
             Section {
                 MapsSetupCard()
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(DesignSystem.Dashboard.transparent)
             } header: {
-                Text("Navigation & Maps")
+                Text("Optional Google services")
             }
 
             Section("Advanced") {
@@ -89,5 +102,42 @@ struct SettingsSheet: View {
             return appState.ride.data.telemetry.isScooterAwake.live == false ? "Standby (Off)" : "Connected"
         }
         return appState.bleManager.isConnecting ? "Connecting…" : "Offline"
+    }
+}
+
+struct MapPreferences: View {
+    @AppStorage("maps.mode") private var mode = ReachMode.roundTrip
+    @AppStorage("maps.range") private var range = false
+    @AppStorage("maps.corridor") private var corridor = false
+    @AppStorage("maps.racks") private var racks = true
+    @AppStorage("maps.grades") private var grades = false
+    @AppStorage("maps.google") private var google = false
+    @AppStorage("maps.return") private var includeReturn = false
+
+    var body: some View {
+        Section("Navigation") {
+            Toggle("Include the ride back", isOn: $includeReturn)
+            Toggle("Show battery range", isOn: $range)
+            if range {
+                Picker("Range estimate", selection: $mode) {
+                    Text("One way").tag(ReachMode.oneWay)
+                    Text("Round trip").tag(ReachMode.roundTrip)
+                    Text("Keep reserve").tag(ReachMode.reserve)
+                }
+                Text("Range needs a live scooter battery reading and your location.").drawerNote()
+            }
+        }.drawerRows()
+        Section("Map layers") {
+            Toggle("Bike racks", isOn: $racks)
+            Toggle("Steep grades", isOn: $grades)
+            Text("Pins and grades appear when available for a planned ride.").drawerNote()
+            if MapsState.shared.hasSavedKey {
+                Toggle("Google map for planning", isOn: $google)
+                if google {
+                    Toggle("Search along route", isOn: $corridor)
+                    Text("If tiles don’t load, turn off Google map to use Apple Maps.").drawerNote()
+                }
+            }
+        }.drawerRows()
     }
 }

@@ -46,10 +46,10 @@ struct ScooterMapOptionCard: View {
                 }.disabled(moving)
             }
             Button(action: onStart) {
-                Label("Start route", systemImage: "location.fill")
+                Label("Preview route", systemImage: "location.fill")
                     .frame(maxWidth: .infinity).gloveTapTarget()
                     .foregroundStyle(P.canvas).background(P.powerDraw, in: M.capsule)
-            }.disabled(!canStart || trip.feasibility.status != .feasible)
+            }.disabled(!canStart || moving)
         }.cockpitCard()
     }
 

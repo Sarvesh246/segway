@@ -65,6 +65,7 @@ final class CockpitRide {
     var liveTracker: LiveTripTracker?
     var camera: ProvenancedValue<GoogleMapBridgeView.Camera> = .unavailable(reason: "No location")
     var stop: CockpitStop?
+    var nativeRoute = false
     var guidanceID: UUID?
     var hasNext = false
     /// Combined motor/controller severity from the telemetry engine.

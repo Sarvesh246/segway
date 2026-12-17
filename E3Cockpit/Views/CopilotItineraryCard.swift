@@ -71,7 +71,7 @@ struct CopilotItineraryCard: View {
 
     @ViewBuilder private func destination(_ stop: StopNode) -> some View {
         if stop.coordinate.isValid {
-            GoogleMapBridgeView(
+            RideMap(
                 camera: .init(target: stop.coordinate, zoom: DesignSystem.MapStyle.zoom, tilt: 0),
                 layers: .init(racks: pins(for: stop)), fitPins: true
             )

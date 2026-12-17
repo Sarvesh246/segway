@@ -44,6 +44,22 @@ final class CopilotProvider {
             self?.routes[card.id] = nil
             if let place = card.plan.visits.first?.stop.placeID { self?.declined.insert(place) }
         }
+        ride.planning.startCycling = { [weak self] origin, stages in
+            guard let self, let ride = self.ride, !ride.data.moving,
+                  let first = stages.first, let inputs = try? self.battery(ride) else {
+                return "Stop and try starting the route again."
+            }
+            guard let here = ride.camera.live?.target, here.distance(to: origin) < 100 else {
+                return "Your location changed. Get a new route from your current position."
+            }
+            let result = TripEngine.solve(title: first.stop.title, origin: origin, stages: stages,
+                                          battery: inputs, now: .now, startNow: true)
+            if result.card.feasibility.status == .infeasible && !inputs.source.isStale {
+                return "This route would use your battery reserve. Charge first or choose a closer destination."
+            }
+            self.guidance.start(result.card.plan, stages: stages, native: true)
+            return nil
+        }
         ride.planning.start = { [weak self] candidate, mode in
             guard let self, let ride = self.ride, !ride.data.moving, mode == .roundTrip,
                   let stages = self.routes[candidate.proposedPlan.id], let battery = try? self.battery(ride)

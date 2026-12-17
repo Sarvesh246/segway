@@ -225,7 +225,7 @@ struct ParkedContextualCard: View {
     }
 
     @ViewBuilder private func miniMap(_ rack: ParkedCardItem) -> some View {
-        GoogleMapBridgeView(
+        RideMap(
             camera: .init(target: rack.coordinate, tilt: 0),
             layers: .init(racks: [.init(title: rack.title, coordinate: rack.coordinate)]),
             interactive: false
