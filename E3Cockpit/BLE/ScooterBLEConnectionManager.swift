@@ -54,11 +54,10 @@ final class ScooterBLEConnectionManager {
         #endif
     }
 
-    func connect(to deviceID: UUID? = nil, appState: AppState, silentIfUnpaired: Bool = false) async {
+    func connect(to deviceID: UUID? = nil, appState: AppState, silentIfUnpaired: Bool = false, retrying: Bool = false) async {
         #if canImport(CoreBluetooth)
         guard !isConnecting, !appState.isBLEConnected, !appState.ride.data.moving else { return }
-        reconnectTask?.cancel()
-        reconnectTask = nil
+        if !retrying { cancelAutoReconnect() }
         appState.attachBLEActor(actor)
         appState.setBLEError(nil)
         link.onRSSI = { [weak appState] rssi in
@@ -208,14 +207,14 @@ final class ScooterBLEConnectionManager {
     }
 
     private func scheduleAutoReconnect(appState: AppState) {
-        guard autoConnectEnabled, appState.releasePauseUntil == nil, !appState.ride.data.moving else { return }
+        guard autoConnectEnabled, (appState.releasePauseUntil ?? .distantPast) <= Date(), !appState.ride.data.moving else { return }
         reconnectTask?.cancel()
         reconnectTask = Task { [weak self, weak appState] in
-            for delay in [2, 5] {
+            for delay in [2, 5, 12, 30] {
                 try? await Task.sleep(for: .seconds(delay))
                 guard let self, let appState, !Task.isCancelled, autoConnectEnabled, !appState.isBLEConnected,
-                      !isConnecting, appState.releasePauseUntil == nil, !appState.ride.data.moving else { return }
-                await connect(appState: appState, silentIfUnpaired: true)
+                      !isConnecting, (appState.releasePauseUntil ?? .distantPast) <= Date(), !appState.ride.data.moving else { return }
+                await connect(appState: appState, silentIfUnpaired: true, retrying: true)
                 if appState.isBLEConnected { return }
             }
         }

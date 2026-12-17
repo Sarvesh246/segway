@@ -141,6 +141,7 @@ import Foundation
             try send(Frame(source: request.destination, destination: request.source, opcode: .writeACK,
                            index: request.index, payload: Data([request.index])), session: session)
         case .openAcc:
+            boardPayloads[0x214D] = Data([1, 0])
             silentBoards.remove(ScooterBLEConstants.controller)
             if let wakeSoC = openAccWakesPayload {
                 boardPayloads[0x20B4] = wakeSoC

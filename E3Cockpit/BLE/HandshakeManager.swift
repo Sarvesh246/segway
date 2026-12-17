@@ -1,5 +1,4 @@
 import Foundation
-
 enum HandshakeState: Sendable, Equatable {
     case idle
     case awaitingPreComm
@@ -8,7 +7,6 @@ enum HandshakeState: Sendable, Equatable {
     case ready
     case failed
 }
-
 enum HandshakeError: Error, Sendable, Equatable {
     case invalidState
     case identityMismatch
@@ -19,7 +17,6 @@ enum HandshakeError: Error, Sendable, Equatable {
     case authenticationDenied
     case invalidCredential
 }
-
 struct Pairing: Sendable, Equatable {
     let name: Data
     let serial: Data
@@ -173,6 +170,10 @@ struct HandshakeManager: Sendable {
             }
             phaseTXReserved = true
         case (.ready, .read): break
+        case (.ready, .write):
+            guard frame.destination == ScooterBLEConstants.controller,
+                  frame.index == 0x75 || frame.index == 0x79,
+                  frame.isAllowedControlWrite else { throw HandshakeError.invalidState }
         case (.ready, .writeNR), (.ready, .openAcc):
             guard frame.isAllowedControlWrite else { throw HandshakeError.invalidState }
         default: throw HandshakeError.invalidState

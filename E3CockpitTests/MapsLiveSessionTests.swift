@@ -68,6 +68,23 @@ final class MapsLiveSessionTests: XCTestCase {
     }
 
     @MainActor
+    func testModeFallbackKeepsAuthenticatedSession() async throws {
+        let link = BLETestLink()
+        link.boardPayloads[0x20B5] = Data([0, 0])
+        link.boardPayloads[0x2075] = Data([1, 0])
+        link.ignoreNextWriteNR = true
+        let actor = ScooterBLEActor(link: link, registers: try .bundled())
+        try await actor.connect(device: UUID(), pairing: BLETestData.pairing)
+        let outcome = await actor.setRideMode(.sport, readbackDelay: .milliseconds(10))
+        guard case .readbackMismatch = outcome else { return XCTFail("Unexpected outcome \(outcome)") }
+        XCTAssertTrue(link.frames.contains { $0.opcode == .write && $0.index == 0x75 })
+        let snapshot = await actor.snapshot()
+        XCTAssertNotNil(snapshot.0)
+        XCTAssertEqual(snapshot.3.rideMode.live, .drive)
+        await actor.releaseToSegwayApp()
+    }
+
+    @MainActor
     func testWalkModeAndPowerOffOverBLE() async throws {
         let link = BLETestLink()
         link.boardPayloads[0x20B5] = Data([0x00, 0x00])

@@ -53,6 +53,8 @@ extension ScooterBLEActor {
             guard session == expectedSession else { return .blockedDisconnected }
             var readback = await read(.gear, session: expectedSession, fast: false)
             if readback.live != target {
+                guard session == expectedSession, await ensureFreshZeroSpeed(expectedSession: expectedSession)
+                else { return .blockedMovingOrStaleSpeed }
                 await sendControllerWriteAck(index: 0x75, value: target.rawValue)
                 try? await Task.sleep(for: readbackDelay)
                 guard session == expectedSession else { return .blockedDisconnected }
@@ -61,7 +63,7 @@ extension ScooterBLEActor {
             if let gear = readback.live {
                 updateGearState(readback)
                 if gear == target { return .confirmed(gear.displayLabel, at: Date()) }
-                return .readbackMismatch("Stayed in \(gear.displayLabel) — use the handlebar button for Eco/Drive/Sport (Walk mode works from app).")
+                return .readbackMismatch("Stayed in \(gear.displayLabel) — use the handlebar button for Eco/Drive/Sport.")
             }
         }
         return .readbackMismatch("Scooter did not confirm mode change.")
@@ -151,7 +153,7 @@ extension ScooterBLEActor {
             opcode: .openAcc, index: 0x01, payload: Data()
         )
         do {
-            _ = try await enqueue(frame)
+            try await enqueueWriteNR(frame)
         } catch AmbientDispatchError.movingOrStaleSpeed {
             return .blockedMovingOrStaleSpeed
         } catch {
@@ -160,13 +162,21 @@ extension ScooterBLEActor {
         }
         try? await Task.sleep(for: readbackDelay)
         guard session == expectedSession else { return .blockedDisconnected }
+        for _ in 0..<4 {
+            if await sampleStandby(expectedSession) == true { break }
+            guard session == expectedSession else { return .blockedDisconnected }
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+        guard latest.isScooterAwake.live == true else {
+            return .readbackMismatch("Wake not confirmed. Press the scooter power button.")
+        }
         let soc = await read(.socPercent, session: expectedSession, fast: false)
         if soc.live != nil {
             latest.stateOfChargePercent = soc
             latest.isScooterAwake = .measured(true, at: Date())
             return .confirmed("Scooter powered on", at: Date())
         }
-        return .sent("Wake signal sent", at: Date())
+        return .sent("Power on reported. Waiting for the controller…", at: Date())
     }
 
     private func updateGearState(_ readback: ProvenancedValue<E3Gear>) {

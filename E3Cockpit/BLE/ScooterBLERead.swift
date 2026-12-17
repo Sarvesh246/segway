@@ -9,6 +9,9 @@ extension ScooterBLEActor {
         guard let expected, session == expected, handshake.state == .ready,
               !fast || isRiding == true else { return .unavailable(reason: "Not ready") }
         guard let row = try? registers.resolve(key) else { return .unavailable(reason: "Unverified register") }
+        guard latest.isScooterAwake.live != false || row.board == ScooterBLEConstants.ble else {
+            return .unavailable(reason: "Scooter in standby")
+        }
         let request = Frame(source: ScooterBLEConstants.app, destination: row.board,
                             opcode: .read, index: row.register, payload: Data([row.length]))
         if fast, hasPending(request) {
@@ -50,12 +53,12 @@ extension ScooterBLEActor {
 
     /// Place control writes and priority speed checks ahead of slow background telemetry reads.
     private func insertByPriority(_ entry: BLEPendingRequest) {
-        let isControl = entry.request.opcode != .read
+        let isControl = entry.request.opcode != .read || entry.request.destination == ScooterBLEConstants.ble
         let isSpeedRead = entry.fast || (entry.request.opcode == .read &&
             entry.request.destination == ScooterBLEConstants.controller &&
             entry.request.index == 0xB5)
         if handshake.state == .ready, isControl || isSpeedRead,
-           let split = queue.firstIndex(where: { $0.request.opcode == .read && !$0.fast && $0.request.index != 0xB5 }) {
+           let split = queue.firstIndex(where: { $0.request.opcode == .read && $0.request.destination != ScooterBLEConstants.ble && !$0.fast && $0.request.index != 0xB5 }) {
             queue.insert(entry, at: split)
         } else {
             queue.append(entry)

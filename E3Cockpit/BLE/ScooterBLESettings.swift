@@ -17,16 +17,17 @@ extension ScooterBLEActor {
         }
         try? await Task.sleep(for: readbackDelay)
         guard session == expectedSession else { return .blockedDisconnected }
-        await sampleStandby(expectedSession)
-        if latest.isScooterAwake.live == false {
+        if await sampleStandby(expectedSession) == false {
             return .confirmed("Scooter powered off", at: Date())
         }
 
+        guard await ensureFreshZeroSpeed(expectedSession: expectedSession) else {
+            return .readbackMismatch("Power change unconfirmed. Check the scooter display.")
+        }
         await sendControllerWriteAck(index: 0x79, value: 1)
         try? await Task.sleep(for: readbackDelay)
         guard session == expectedSession else { return .blockedDisconnected }
-        await sampleStandby(expectedSession)
-        if latest.isScooterAwake.live == false {
+        if await sampleStandby(expectedSession) == false {
             return .confirmed("Scooter powered off", at: Date())
         }
         return .readbackMismatch("Scooter stayed on — hold the handlebar power button to turn off.")
@@ -49,11 +50,12 @@ extension ScooterBLEActor {
             if observed == value { return .confirmed("Saved", at: Date()) }
             return .readbackMismatch("Scooter did not confirm setting change.")
         }
-        return .sent("Updated", at: Date())
+        return .readbackMismatch("No confirmation. Check the scooter and try again.")
     }
 
     func readControllerSettings() async -> ScooterControllerSettings? {
         guard let expectedSession = session, handshake.state == .ready else { return nil }
+        guard latest.isScooterAwake.live == true else { return nil }
         async let startRaw = readControllerWord(index: 0x7F, session: expectedSession)
         async let recRaw = readControllerWord(index: 0x76, session: expectedSession)
         async let tcsRaw = readControllerWord(index: 0xF3, session: expectedSession)
