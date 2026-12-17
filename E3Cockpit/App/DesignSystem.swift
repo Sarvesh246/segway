@@ -70,6 +70,7 @@ enum DesignSystem {
     enum HUD {
         static let stripFraction: CGFloat = 0.35
         static let tilt: Double = 50
+        static let compactSpeed = Font.system(size: 72, weight: .bold).monospacedDigit()
         static let speed = Font.system(size: 112, weight: .bold).monospacedDigit()
         static let fit: CGFloat = 0.45
         static let gaugeLimitWatts = 1_000.0 // Display scale only.

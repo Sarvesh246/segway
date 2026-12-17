@@ -156,6 +156,7 @@ struct CopilotSheetView: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
+            .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: session.entries.last?.id) { _, id in
                 if let id { proxy.scrollTo(id, anchor: .top) }

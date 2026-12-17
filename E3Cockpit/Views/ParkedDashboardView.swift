@@ -1,4 +1,3 @@
-import PhotosUI
 import SwiftUI
 
 struct ParkedDashboardView: View {
@@ -15,9 +14,10 @@ struct ParkedDashboardView: View {
     var openCopilot: (() -> Void)?
     var proximity: ProximityManager? = nil
     var onAttachRackPhoto: ((Data) -> Void)? = nil
-    @State private var expanded = false
+    var openCockpit: (() -> Void)?
+    var connecting = false
+    var connectionMessage: String?
     @State private var taps = 0
-    @State private var selectedPhoto: PhotosPickerItem?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var size
     private var t: ScooterTelemetry { data.telemetry }
@@ -27,16 +27,29 @@ struct ParkedDashboardView: View {
         ScrollView {
             VStack(spacing: S.md) {
                 hero
-                status
-                controls
+                ParkedStatus(data: data, send: send, proximity: proximity, onAttachRackPhoto: onAttachRackPhoto,
+                             connecting: connecting, connectionMessage: connectionMessage)
+                if data.connected { controls }
                 ForEach(data.cards, id: \.self) {
                     ParkedContextualCard(card: $0, data: data, send: send, openDrawer: openDrawer)
                 }
                 drawers
             }
-            .padding(S.lg).padding(.bottom, M.minimumTouchTarget + S.lg)
+            .padding(S.lg)
         }
-        .overlay(alignment: .bottomTrailing) { orb.padding(S.lg) }
+        .scrollIndicators(.hidden)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            HStack(spacing: S.md) {
+                Button { openCockpit?() } label: {
+                    Label("Cockpit", systemImage: "speedometer")
+                        .frame(maxWidth: .infinity).gloveTapTarget()
+                        .foregroundStyle(P.canvas).background(P.powerDraw, in: M.capsule)
+                }.disabled(openCockpit == nil)
+                orb
+            }
+            .padding(.horizontal, S.lg).padding(.vertical, S.sm)
+            .background(P.canvas)
+        }
         .font(F.detail).monospacedDigit().foregroundStyle(P.textPrimary)
         .buttonStyle(.plain).background(P.canvas.ignoresSafeArea())
         .cockpitHaptic(DesignSystem.Haptics.confirmation, trigger: taps)
@@ -47,7 +60,8 @@ struct ParkedDashboardView: View {
             HStack {
                 Text("E3 Pro").font(F.reading)
                 Spacer()
-                ProvenancePill(source: soc.provenance)
+                if soc.value != nil { ProvenancePill(source: soc.provenance) }
+                else { Text(data.connected ? "Connected" : "Offline").font(F.pill).foregroundStyle(P.textSecondary) }
             }
             ZStack {
                 Image(t.isHeadlightOn.live == true && data.connected ? "e3pro_headlight" : "e3pro_base")
@@ -85,90 +99,6 @@ struct ParkedDashboardView: View {
         .overlay(RoundedRectangle(cornerRadius: M.cardRadius).strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
     }
 
-    private var status: some View {
-        VStack(alignment: .leading, spacing: S.sm) {
-            let stacked = size.isAccessibilitySize || soc.provenance.isStale
-            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-            layout {
-                VStack(alignment: .leading, spacing: S.xs) {
-                    Text(soc.value.map { $0.formatted(.number.precision(.fractionLength(0))) + "%" } ?? "—%")
-                        .font(F.instrument)
-                        .foregroundStyle(soc.provenance.isStale ? P.staleText : (soc.value == nil ? P.textSecondary : P.textPrimary))
-                        .accessibilityLabel("Battery, \(soc.provenance.label)")
-                        .accessibilityValue(soc.value.map { "\($0) percent" } ?? "Unavailable")
-                    TelemetryReadout(reading: t.batteryVoltage.displayed(connected: data.connected), font: F.detail) {
-                        Text("\($0, format: .number.precision(.fractionLength(1...3))) V")
-                    }
-                }
-                if !stacked { Spacer(minLength: S.xs) }
-                Button { expanded.toggle() } label: {
-                    VStack(alignment: .trailing, spacing: S.xs) {
-                        Label("Realistic", systemImage: expanded ? "chevron.up" : "chevron.down")
-                            .font(F.pill).foregroundStyle(P.textSecondary)
-                        miles(data.range.map(\.realistic))
-                    }.gloveTapTarget()
-                }.disabled(data.moving || data.range.value == nil)
-            }
-            if expanded && !data.moving {
-                band("Optimistic", \.optimistic)
-                band("Realistic", \.realistic)
-                band("Conservative", \.conservative)
-            }
-            TelemetryReadout(reading: data.reserve, font: F.pill, tint: reserveTint) {
-                Text("Adaptive reserve · \($0.formatted())%")
-            }
-            .padding(S.sm).background(P.surface2, in: M.capsule)
-            HStack(spacing: S.sm) {
-                Circle().fill(data.connected ? P.regen : P.stale).frame(width: S.sm, height: S.sm)
-                Text(data.connected ? "BLE linked" : "BLE offline").font(F.pill)
-                if let rssi = proximity?.filteredRSSI, rssi.value != nil {
-                    TelemetryReadout(reading: rssi, font: F.pill) {
-                        Text("\($0, format: .number.precision(.fractionLength(0))) dBm")
-                    }
-                }
-                Spacer()
-                if data.connected {
-                    Button { send?(.release) } label: {
-                        Text("Release to Segway App").foregroundStyle(P.powerDrawAccent).gloveTapTarget()
-                    }.disabled(!data.stopped || send == nil)
-                } else {
-                    Button { send?(.connectBLE) } label: {
-                        Text("Connect BLE").foregroundStyle(P.powerDrawAccent).gloveTapTarget()
-                    }.disabled(send == nil)
-                }
-            }
-            if !data.connected, data.parking != nil, onAttachRackPhoto != nil {
-                PhotosPicker(selection: $selectedPhoto, matching: .images) {
-                    Label("Attach rack photo", systemImage: "camera")
-                        .foregroundStyle(P.powerDrawAccent)
-                }
-                .gloveTapTarget()
-                .onChange(of: selectedPhoto) { _, item in
-                    guard let item else { return }
-                    Task {
-                        if let data = try? await item.loadTransferable(type: Data.self) {
-                            onAttachRackPhoto?(data)
-                        }
-                        selectedPhoto = nil
-                    }
-                }
-            }
-        }.cockpitCard()
-    }
-
-    private var reserveTint: Color {
-        guard let charge = soc.live, let floor = data.reserve.value else { return P.textSecondary }
-        return charge <= floor ? P.critical : P.textPrimary
-    }
-
-    private func miles(_ reading: ProvenancedValue<Double>) -> some View {
-        TelemetryReadout(reading: reading) { Text("\($0, format: .number.precision(.fractionLength(1))) mi") }
-    }
-
-    private func band(_ title: String, _ key: KeyPath<ParkedSnapshot.Band, Double>) -> some View {
-        HStack { Text(title); Spacer(); miles(data.range.map { $0[keyPath: key] }) }
-    }
-
     private var controls: some View {
         let count = size.isAccessibilitySize ? 2 : 4
         let locked = data.connected ? t.isLocked.live : nil
@@ -201,7 +131,7 @@ struct ParkedDashboardView: View {
             }
             .frame(maxWidth: .infinity).gloveTapTarget().padding(.vertical, S.sm)
             .background(P.surface2, in: RoundedRectangle(cornerRadius: M.controlRadius))
-        }.disabled(intent == nil)
+        }.disabled(intent == nil || !data.stopped || send == nil)
     }
 
     private var drawers: some View {

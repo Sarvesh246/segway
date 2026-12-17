@@ -141,14 +141,14 @@ final class Stage6PlanningHost {
                 }
                 var feasibility = eval.feasibility
                 feasibility.relaxationProposals = proposals
-                let dwell = Dictionary(uniqueKeysWithValues: eval.plan.visits.map {
+                let dwell = Dictionary(eval.plan.visits.map {
                     ($0.id, P3<TimeInterval>.estimated($0.stop.dwellDuration, confidence: 0.7, sampleCount: 0))
-                })
+                }, uniquingKeysWith: { first, _ in first })
                 ride.planning.result = PlannerResult(
                     plan: eval.plan, feasibility: feasibility, maximumDwell: dwell, returnGains: gains
                 )
             } catch {
-                // Keep previous result or leave nil if evaluation cannot proceed.
+                ride.planning.result = nil
             }
         }
         await refreshReachability(ride: ride, originOverride: originOverride, profile: profile)
@@ -157,7 +157,9 @@ final class Stage6PlanningHost {
     func refreshReachability(ride: CockpitRide, originOverride: GeoCoordinate? = nil, profile: IntelligenceProfile?) async {
         let frame = buildFrame(ride: ride, stops: activeStops, originOverride: originOverride, profile: profile)
         for mode in ReachMode.allCases {
-            guard let bands = try? await reachability.bands(frame, mode: mode, minimumReserve: frame.intent.energy.reservePercent) else {
+            guard frame.intent.energy.chargePercent.value != nil,
+                  let bands = try? await reachability.bands(frame, mode: mode, minimumReserve: frame.intent.energy.reservePercent) else {
+                ride.planning.maps[mode]?.bands = nil
                 continue
             }
             var snap = ride.planning.maps[mode] ?? TripMapSnapshot()
@@ -217,7 +219,7 @@ final class Stage6PlanningHost {
             ?? ride.data.telemetry.rideMode.displayed(connected: ride.data.connected)
         let resolvedMode: P3<RideMode> = mode.value != nil ? mode : .estimated(.drive, confidence: 0.5, sampleCount: 0)
         let soc = ride.data.telemetry.stateOfChargePercent.displayed(connected: ride.data.connected)
-        let resolvedSoC: P3<Double> = soc.value != nil ? soc : .estimated(50, confidence: 0, sampleCount: 0)
+        let resolvedSoC: P3<Double> = soc.live == nil ? .unavailable(reason: "Connect for battery level") : soc
         let reserve = ride.data.reserve.value != nil ? ride.data.reserve
             : .estimated(profile?.adaptiveReserve.minimumSoCPercent ?? 15, confidence: 0.5, sampleCount: 0)
         let usable = profile?.usableCapacityWh ?? .estimated(277, confidence: 0.5, sampleCount: 0)
@@ -227,7 +229,7 @@ final class Stage6PlanningHost {
             usableWh: usable, chargePercent: resolvedSoC, reservePercent: reserve, rates: baselines
         )
         let zero = P3<TimeInterval>.estimated(0, confidence: 1, sampleCount: 0)
-        let rules = Dictionary(uniqueKeysWithValues: stops.map { stop in
+        let rules = Dictionary(stops.map { stop in
             let deadline: P3<Date>? = if case .fixedDeadline(let d) = stop.timing {
                 .estimated(d, confidence: 1, sampleCount: 0)
             } else { nil }
@@ -236,7 +238,7 @@ final class Stage6PlanningHost {
                 minimumDwell: .estimated(stop.dwellDuration, confidence: 1, sampleCount: 0),
                 optionalPriority: nil, substitutes: []
             ))
-        })
+        }, uniquingKeysWith: { first, _ in first })
         let start = P3<Date>.estimated(max(now, activeStart ?? now), confidence: 1, sampleCount: 0)
         let intent = TripIntent(
             id: UUID(), origin: originProv, earliestStart: start, requestedStart: start,

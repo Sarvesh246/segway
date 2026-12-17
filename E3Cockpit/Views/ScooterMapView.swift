@@ -47,7 +47,8 @@ struct ScooterMapView: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                map.ignoresSafeArea()
+                P.canvas.ignoresSafeArea()
+                if GoogleMapBridgeView.configured { map.ignoresSafeArea() }
                 if !ride.data.moving {
                     VStack(spacing: S.sm) {
                         toolbar
@@ -58,12 +59,17 @@ struct ScooterMapView: View {
                                     searchingDetours = true
                                     await host.searchDetours(category: category, ride: ride,
                                                              profile: profiles.first,
-                                                             apiKey: AppState().resolveGoogleMapsAPIKey())
+                                                             apiKey: MapsConfiguration.key)
                                     searchingDetours = false
                                 }
                             }
                         }
-                        MapSources(camera: ride.camera.provenance, segments: layers.segments)
+                        if GoogleMapBridgeView.configured {
+                            MapSources(camera: ride.camera.provenance, segments: layers.segments)
+                        } else {
+                            Spacer(minLength: S.xs)
+                            ScrollView { MapsSetupCard() }.scrollIndicators(.hidden)
+                        }
                         Spacer(minLength: S.xs)
                         VStack(spacing: S.sm) {
                             if let option = options.first(where: { $0.id == selection }) {
@@ -92,7 +98,7 @@ struct ScooterMapView: View {
         }
         .task {
             await host.launchIfNeeded(ride: ride, templates: templates, profile: profiles.first,
-                                      apiKey: AppState().resolveGoogleMapsAPIKey())
+                                      apiKey: MapsConfiguration.key)
         }
         .onChange(of: templates) { _, updated in
             ride.planning.templates = updated
@@ -139,16 +145,16 @@ struct ScooterMapView: View {
             }
             .background(P.surface1, in: RoundedRectangle(cornerRadius: M.cardRadius))
             .overlay(RoundedRectangle(cornerRadius: M.cardRadius).strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
-            if range {
+            if range && GoogleMapBridgeView.configured {
                 Group {
-                    if let bands = snapshot.bands {
+                    if let bands = snapshot.bands, ride.data.connected, ride.data.telemetry.stateOfChargePercent.live != nil {
                         HStack(alignment: .top, spacing: S.sm) {
                             key("Conservative", bands.conservative)
                             key("Realistic", bands.realistic)
                             key("Optimistic", bands.optimistic)
                         }
                     } else {
-                        Text("Range unavailable")
+                        Text("Range unavailable · Waiting for battery and route data")
                     }
                 }
                 .font(F.pill).padding(S.sm)

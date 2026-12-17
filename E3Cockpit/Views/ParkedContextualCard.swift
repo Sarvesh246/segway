@@ -42,7 +42,7 @@ struct ParkedSnapshot {
         var result = [Card]()
         if departure?.plan.departure.value != nil { result.append(.departure) }
         if activeCharge != nil { result.append(.charging) }
-        if !connected { result.append(.parking) }
+        if !connected, parking != nil { result.append(.parking) }
         if errand?.value != nil { result.append(.errand) }
         return Array(result.prefix(2))
     }

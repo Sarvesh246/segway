@@ -31,7 +31,7 @@ final class LocationMemoryEngine {
 
         let spots = ((try? modelContext.fetch(FetchDescriptor<ParkingSpot>())) ?? [])
             .filter { $0.isHidden != true }
-        let spotByID = Dictionary(uniqueKeysWithValues: spots.map { ($0.id, $0) })
+        let spotByID = Dictionary(spots.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
         var hits: [LocationMemoryHit] = []
         for record in records {

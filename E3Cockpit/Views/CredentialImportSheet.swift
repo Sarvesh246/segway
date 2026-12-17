@@ -37,6 +37,7 @@ struct CredentialImportSheet: View {
                 }
                 .padding(S.lg)
             }
+            .scrollIndicators(.hidden)
             .background(P.canvas.ignoresSafeArea())
             .foregroundStyle(P.textPrimary)
             .navigationTitle("Import BLE Credentials")
@@ -98,7 +99,7 @@ struct CredentialImportSheet: View {
         VStack(alignment: .leading, spacing: S.sm) {
             Text("Manual / Paste Fallback")
                 .font(F.reading)
-            TextField("ident:pwdHex or JSON / URL", text: $rawPayload, axis: .vertical)
+            SecureField("ident:pwdHex or JSON / URL", text: $rawPayload)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .font(F.detail.monospacedDigit())
@@ -125,7 +126,8 @@ struct CredentialImportSheet: View {
             let parsed = try KeychainCredentialStore.parseQRPayload(payload)
             try store.saveBLECredentials(parsed)
             isError = false
-            statusMessage = "Saved ident \(parsed.ident) to Keychain."
+            rawPayload = ""
+            statusMessage = "Pairing saved to Keychain."
             onImported?(parsed)
         } catch {
             isError = true
@@ -171,6 +173,7 @@ private struct QRScannerRepresentable: UIViewControllerRepresentable {
 private final class ScannerViewController: UIViewController {
     weak var delegate: AVCaptureMetadataOutputObjectsDelegate?
     private let session = AVCaptureSession()
+    private let captureQueue = DispatchQueue(label: "com.e3cockpit.scanner")
     private var previewLayer: AVCaptureVideoPreviewLayer?
 
     override func viewDidLoad() {
@@ -184,6 +187,7 @@ private final class ScannerViewController: UIViewController {
         guard session.canAddOutput(output) else { return }
         session.addOutput(output)
         output.setMetadataObjectsDelegate(delegate, queue: .main)
+        guard output.availableMetadataObjectTypes.contains(.qr) else { return }
         output.metadataObjectTypes = [.qr]
 
         let preview = AVCaptureVideoPreviewLayer(session: session)
@@ -192,7 +196,12 @@ private final class ScannerViewController: UIViewController {
         view.layer.addSublayer(preview)
         previewLayer = preview
 
-        DispatchQueue.global(qos: .userInitiated).async { [session] in
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        guard previewLayer != nil else { return }
+        captureQueue.async { [session] in
             session.startRunning()
         }
     }
@@ -204,10 +213,6 @@ private final class ScannerViewController: UIViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        if session.isRunning {
-            DispatchQueue.global(qos: .userInitiated).async { [session] in
-                session.stopRunning()
-            }
-        }
+        captureQueue.async { [session] in session.stopRunning() }
     }
 }

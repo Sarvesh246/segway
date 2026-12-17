@@ -12,6 +12,7 @@ struct DrawerLayout<Content: View>: View {
             List {
                 if !moving { content() }
             }
+            .scrollIndicators(.hidden)
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .background(DesignSystem.Palette.canvas)

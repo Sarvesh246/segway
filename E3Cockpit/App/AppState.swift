@@ -11,7 +11,6 @@ final class AppState {
     }
 
     let ride: CockpitRide
-    private let credentials: KeychainCredentialStore
     private(set) var bleActor: ScooterBLEActor?
     let bleManager = ScooterBLEConnectionManager()
 
@@ -40,11 +39,9 @@ final class AppState {
 
     init(
         ride: CockpitRide = CockpitRide(),
-        credentials: KeychainCredentialStore = .shared,
         bleActor: ScooterBLEActor? = nil
     ) {
         self.ride = ride
-        self.credentials = credentials
         self.bleActor = bleActor
         self.ride.send = { [weak self] action in
             self?.handle(action)
@@ -80,6 +77,7 @@ final class AppState {
             guard !ride.data.moving else { return }
             isCopilotPresented = true
         case .connectBLE:
+            guard !ride.data.moving, !isBLEConnected else { return }
             Task { await connectBLE() }
         case .release:
             Task { await releaseToSegwayApp() }
@@ -197,18 +195,6 @@ final class AppState {
         @unknown default:
             break
         }
-    }
-
-    func resolveGoogleMapsAPIKey() -> String? {
-        if let stored = try? credentials.string(for: .googleMapsAPIKey),
-           !stored.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return stored.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        if let bundled = Bundle.main.object(forInfoDictionaryKey: "GoogleMapsAPIKey") as? String,
-           !bundled.isEmpty, !bundled.hasPrefix("$(") {
-            return bundled
-        }
-        return nil
     }
 
     private static func markStale(_ t: ScooterTelemetry, fallbackDate: Date) -> ScooterTelemetry {

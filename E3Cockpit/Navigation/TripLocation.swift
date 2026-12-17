@@ -38,7 +38,8 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         switch manager.authorizationStatus {
         case .authorizedAlways, .authorizedWhenInUse:
-            if pending != nil && update == nil { manager.requestLocation() }
+            if update != nil { manager.startUpdatingLocation() }
+            else if pending != nil { manager.requestLocation() }
         case .restricted, .denied: fail()
         default: break
         }
@@ -74,7 +75,8 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
     func track(_ update: ((GeoCoordinate, Date, Double, Double) -> Void)?, failure: (() -> Void)?) {
         self.update = update
         self.failure = failure
-        if update != nil { location.startUpdatingLocation() }
-        else { location.stopUpdatingLocation() }
+        if update == nil { location.stopUpdatingLocation() }
+        else if location.authorizationStatus == .notDetermined { location.requestWhenInUseAuthorization() }
+        else { locationManagerDidChangeAuthorization(location) }
     }
 }

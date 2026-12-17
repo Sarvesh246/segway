@@ -38,31 +38,50 @@ struct CockpitInstruments: View {
     private typealias S = DesignSystem.Spacing
     private typealias F = DesignSystem.Typography
     let ride: CockpitRide
+    let expanded: Bool
     private var data: ParkedSnapshot { ride.data }
 
     var body: some View {
         let speed = data.telemetry.speedMPH.displayed(connected: data.connected)
         let mode = data.telemetry.rideMode.displayed(connected: data.connected)
-        VStack(spacing: S.xs) {
-            Spacer(minLength: 0)
-            Text(speed.value.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—")
-                .font(DesignSystem.HUD.speed)
-                .foregroundStyle(speed.provenance.isStale ? P.staleText : P.textPrimary)
-            Text("MPH · \(speed.provenance.hudLabel)").foregroundStyle(speed.provenance.tint)
-            Spacer(minLength: 0)
-            PowerRegenBar(watts: ride.watts)
-            Spacer(minLength: 0)
-            Text("\(mode.value?.rawValue.uppercased() ?? "Mode") · \(mode.provenance.hudLabel)")
-                .font(F.detail).foregroundStyle(mode.provenance.tint)
-                .padding(S.sm).background(P.surface2, in: DesignSystem.Metrics.capsule)
-            Spacer(minLength: 0)
-            reserve
-            thermal
-            Spacer(minLength: 0)
+        let charge = data.telemetry.stateOfChargePercent.displayed(connected: data.connected)
+        let layout = expanded ? AnyLayout(VStackLayout(spacing: S.lg)) : AnyLayout(HStackLayout(spacing: S.md))
+        layout {
+            VStack(spacing: S.xs) {
+                Text(speed.value.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—")
+                    .font(expanded ? DesignSystem.HUD.speed : DesignSystem.HUD.compactSpeed)
+                    .foregroundStyle(speed.provenance.isStale ? P.staleText : P.textPrimary)
+                Text("MPH · \(speed.provenance.hudLabel)").foregroundStyle(speed.provenance.tint)
+            }
+            .frame(maxWidth: .infinity).accessibilityElement(children: .combine)
+            if expanded && !data.connected && speed.value == nil {
+                Image("e3pro_base").resizable().scaledToFit()
+                    .frame(maxHeight: DesignSystem.Dashboard.heroHeight).accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: S.sm) {
+                if let percent = charge.value {
+                    Label("\(percent, format: .number.precision(.fractionLength(0)))% · \(charge.provenance.hudLabel)",
+                          systemImage: "battery.75percent").font(F.detail).foregroundStyle(charge.provenance.tint)
+                }
+                if let modeName = mode.value?.rawValue {
+                    Text("\(modeName.capitalized) · \(mode.provenance.hudLabel)").foregroundStyle(mode.provenance.tint)
+                }
+                if ride.watts.value != nil { PowerRegenBar(watts: ride.watts) }
+                if data.reserve.value != nil { reserve }
+                if ride.thermal.value != nil { thermal }
+                if charge.value == nil && mode.value == nil && ride.watts.value == nil {
+                    Label(data.connected ? "Awaiting telemetry" : "Telemetry offline", systemImage: "antenna.radiowaves.left.and.right")
+                        .font(F.detail).foregroundStyle(P.textSecondary)
+                    if expanded && !data.connected {
+                        Text("Exit free ride to connect your E3 Pro.").foregroundStyle(P.textSecondary)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: expanded ? .center : .leading)
         }
-        .font(F.pill).lineLimit(1).minimumScaleFactor(DesignSystem.HUD.fit)
-        .padding(S.sm).frame(maxHeight: .infinity)
-        .background(P.surface1)
+        .font(F.pill).monospacedDigit().lineLimit(1).minimumScaleFactor(DesignSystem.HUD.fit)
+        .frame(maxHeight: expanded ? .infinity : nil)
+        .cockpitCard()
     }
 
     @ViewBuilder private var reserve: some View {

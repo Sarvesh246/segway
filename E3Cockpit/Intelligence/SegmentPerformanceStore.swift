@@ -32,6 +32,7 @@ struct SegmentEstimate: Sendable {
     }
 }
 
+@MainActor
 protocol SegmentPerformanceProviding: Sendable {
     func estimate(segmentHash: String, at date: Date, timeZone: TimeZone, fallbackSpeedMPH: Double, fallbackWhPerMile: Double) -> SegmentEstimate
 }
@@ -61,10 +62,8 @@ final class SegmentPerformanceStore: SegmentPerformanceProviding {
         }
     }
 
-    nonisolated func estimate(segmentHash: String, at date: Date, timeZone: TimeZone, fallbackSpeedMPH: Double, fallbackWhPerMile: Double) -> SegmentEstimate {
-        MainActor.assumeIsolated {
-            estimateOnMain(segmentHash: segmentHash, at: date, timeZone: timeZone, fallbackSpeedMPH: fallbackSpeedMPH, fallbackWhPerMile: fallbackWhPerMile)
-        }
+    func estimate(segmentHash: String, at date: Date, timeZone: TimeZone, fallbackSpeedMPH: Double, fallbackWhPerMile: Double) -> SegmentEstimate {
+        estimateOnMain(segmentHash: segmentHash, at: date, timeZone: timeZone, fallbackSpeedMPH: fallbackSpeedMPH, fallbackWhPerMile: fallbackWhPerMile)
     }
 
     func estimateOnMain(segmentHash: String, at date: Date, timeZone: TimeZone, fallbackSpeedMPH: Double, fallbackWhPerMile: Double) -> SegmentEstimate {

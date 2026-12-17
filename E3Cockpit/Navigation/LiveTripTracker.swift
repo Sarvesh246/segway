@@ -115,6 +115,7 @@ final class LiveTripTracker {
     func stopTracking(at date: Date = .now) -> TripMetrics {
         location.track(nil, failure: nil)
         isTracking = false
+        if let ride { ride.camera = ride.camera.displayed(connected: false) }
         let endSoC = samples.last?.socPercent ?? .unavailable(reason: "No arrival SoC recorded")
         return TripMetrics(
             arrival: .measured(date, at: date),

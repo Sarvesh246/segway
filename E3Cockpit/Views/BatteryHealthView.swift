@@ -12,6 +12,7 @@ struct BatteryHealthView: View {
 
     var body: some View {
         DrawerLayout(title: "Battery & Charging", moving: data.moving) {
+            if data.connected || data.telemetry.batteryVoltage.value != nil || data.telemetry.chargeCycles.value != nil {
             Section("Pack") {
                 LabeledContent("Voltage") {
                     TelemetryReadout(reading: data.telemetry.batteryVoltage.displayed(connected: data.connected)) {
@@ -24,8 +25,18 @@ struct BatteryHealthView: View {
                     }
                 }
             }.drawerRows()
-            Section("Voltage sag under load") { sag }.drawerRows()
+            } else {
+                Section {
+                    Label("Battery data unavailable", systemImage: "battery.0percent").font(F.reading)
+                    Text("Connect your E3 Pro to check pack voltage, charge cycles and cell balance.").drawerNote()
+                }.drawerRows()
+            }
+            if data.connected || !log.samples.isEmpty {
+                Section("Voltage sag under load") { sag }.drawerRows()
+            }
+            if data.connected || data.telemetry.cellGroupVoltages.value != nil {
             Section("Cell groups") { groups }.drawerRows()
+            }
             Section("Battery aging adaptation") { capacity }.drawerRows()
             Section("Charging habits") {
                 TelemetryReadout(reading: log.habit, font: F.detail) { Text($0) }
@@ -34,6 +45,7 @@ struct BatteryHealthView: View {
                 }
             }.drawerRows()
             Section("Live Charging Guard") {
+                if data.activeCharge != nil || ride.chargingGuard.eta80Daily.value != nil || ride.chargingGuard.eta100Trip.value != nil {
                 LabeledContent("80% Daily ETA") {
                     TelemetryReadout(reading: ride.chargingGuard.eta80Daily) {
                         Text($0.formatted(date: .omitted, time: .shortened))
@@ -43,6 +55,7 @@ struct BatteryHealthView: View {
                     TelemetryReadout(reading: ride.chargingGuard.eta100Trip) {
                         Text($0.formatted(date: .omitted, time: .shortened))
                     }
+                }
                 }
                 LabeledContent("Always-On Screen") {
                     Text(ride.chargingGuard.isAlwaysOnActive ? "Active" : "Standby")

@@ -52,7 +52,10 @@ struct RootView: View {
                         guard let rackID = ride.data.parking?.id else { return }
                         let repo = ParkingRepository(container: context.container)
                         try? ride.proximity.attachRackPhoto(photoData, to: rackID, repository: repo, ride: ride)
-                    }
+                    },
+                    openCockpit: { appState.presentCockpit() },
+                    connecting: appState.bleManager.isConnecting,
+                    connectionMessage: appState.lastBLEError
                 )
                 .sheet(isPresented: $appState.isCopilotPresented) {
                     CopilotSheetView(ride: ride)
@@ -71,16 +74,6 @@ struct RootView: View {
                 }
                 .fullScreenCover(isPresented: $appState.isPlannerPresented) {
                     ScooterMapView(ride: ride)
-                }
-                .overlay(alignment: .bottomLeading) {
-                    Button { appState.presentCockpit() } label: {
-                        Label("Cockpit", systemImage: "speedometer")
-                            .font(DesignSystem.Typography.detail)
-                            .padding(.horizontal, DesignSystem.Spacing.lg).gloveTapTarget()
-                            .foregroundStyle(DesignSystem.Palette.canvas)
-                            .background(DesignSystem.Palette.powerDraw, in: DesignSystem.Metrics.capsule)
-                    }
-                    .buttonStyle(.plain).padding(DesignSystem.Spacing.lg)
                 }
             }
         }
@@ -104,6 +97,7 @@ struct RootView: View {
         .onChange(of: ride.data.moving) { _, moving in
             if moving {
                 appState.isPlannerPresented = false
+                appState.isCredentialImportPresented = false
                 appState.activeDrawer = nil
                 appState.isCopilotPresented = false
             }

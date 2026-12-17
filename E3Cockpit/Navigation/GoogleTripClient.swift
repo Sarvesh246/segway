@@ -7,7 +7,7 @@ struct GoogleTripClient: Sendable {
     private let transport: Transport
     var configured: Bool { !key.isEmpty && !key.hasPrefix("$(") }
 
-    init(key: String? = Bundle.main.object(forInfoDictionaryKey: "GoogleMapsAPIKey") as? String,
+    init(key: String? = MapsConfiguration.key,
          transport: @escaping Transport = { request in
              let (data, response) = try await URLSession.shared.data(for: request)
              return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)

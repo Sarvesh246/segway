@@ -63,6 +63,7 @@ struct MultiStopPlannerSheet: View {
                     Text("No itinerary yet").foregroundStyle(P.textSecondary).listRowBackground(P.canvas)
                 }
             }
+            .scrollIndicators(.hidden)
             .listStyle(.insetGrouped).scrollContentBackground(.hidden)
             .environment(\.editMode, .constant(.active))
         }
@@ -77,7 +78,7 @@ struct MultiStopPlannerSheet: View {
         }
         .task {
             await host.launchIfNeeded(ride: ride, templates: templatesData, profile: profiles.first,
-                                      apiKey: AppState().resolveGoogleMapsAPIKey())
+                                      apiKey: MapsConfiguration.key)
         }
         .onChange(of: templatesData) { _, updated in
             ride.planning.templates = updated

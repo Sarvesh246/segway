@@ -1,4 +1,4 @@
-import GoogleMaps
+import OSLog
 import SwiftData
 import SwiftUI
 
@@ -7,11 +7,11 @@ struct E3CockpitApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var appState = AppState()
 
-    let modelContainer: ModelContainer
+    @State private var modelContainer = Self.openStore()
 
-    init() {
+    private static func openStore() -> ModelContainer? {
         do {
-            modelContainer = try ModelContainer(for:
+            return try ModelContainer(for:
                 ParkingSpot.self,
                 TripTemplate.self,
                 TripRecord.self,
@@ -20,20 +20,32 @@ struct E3CockpitApp: App {
                 VenueBinding.self
             )
         } catch {
-            fatalError("Failed to initialize SwiftData ModelContainer: \(error)")
-        }
-
-        if let apiKey = AppState().resolveGoogleMapsAPIKey() {
-            GMSServices.provideAPIKey(apiKey)
+            Logger(subsystem: "com.e3cockpit.app", category: "Storage")
+                .error("Failed to open ride database: \(String(describing: error), privacy: .private)")
+            return nil
         }
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView(appState: appState)
-                .preferredColorScheme(.dark)
+            Group {
+                if let modelContainer {
+                    RootView(appState: appState)
+                        .modelContainer(modelContainer)
+                } else {
+                    ContentUnavailableView {
+                        Label("Ride data unavailable", systemImage: "externaldrive.badge.exclamationmark")
+                    } description: {
+                        Text("Couldn’t open local storage. Unlock your phone and check available storage before retrying.")
+                    } actions: {
+                        Button("Retry") { modelContainer = Self.openStore() }
+                            .gloveTapTarget()
+                    }
+                }
+            }
+            .preferredColorScheme(.dark)
+            .scrollIndicators(.hidden)
         }
-        .modelContainer(modelContainer)
         .onChange(of: scenePhase) { _, phase in
             appState.handleScenePhase(phase)
         }

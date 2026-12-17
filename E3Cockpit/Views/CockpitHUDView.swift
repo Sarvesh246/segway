@@ -13,36 +13,49 @@ struct CockpitHUDView: View {
 
     var body: some View {
         GeometryReader { bounds in
-            let width = bounds.size.width * DesignSystem.HUD.stripFraction
-            let compact = bounds.size.width - width < DesignSystem.HUD.controlRowWidth + S.lg
-            VStack(spacing: S.xs) {
-                HStack(spacing: 0) {
-                    CockpitInstruments(ride: ride).frame(width: width)
-                    VStack(spacing: S.xs) {
-                        banner
-                        MapSources(camera: ride.camera.provenance, segments: ride.stop?.leg.segments ?? [])
-                        CockpitMap(ride: ride, recenter: recenter)
-                        if !compact { controls }
+            let wide = bounds.size.width > bounds.size.height
+            let maps = GoogleMapBridgeView.configured
+            VStack(spacing: S.sm) {
+                banner
+                if wide && maps {
+                    HStack(spacing: S.sm) {
+                        CockpitInstruments(ride: ride, expanded: true)
+                            .frame(width: bounds.size.width * DesignSystem.HUD.stripFraction)
+                        navigationMap
                     }
+                } else {
+                    CockpitInstruments(ride: ride, expanded: !maps && !wide)
+                    if maps || ride.stop != nil { navigationMap }
                 }
-                if compact { controls }
+                if !ride.data.moving && (ride.stop != nil || ride.headlight != nil || maps) { controls }
             }
+            .padding(.horizontal, S.md).padding(.bottom, S.sm)
         }
         .foregroundStyle(P.textPrimary).font(F.detail).monospacedDigit()
         .background(P.canvas.ignoresSafeArea()).buttonStyle(.plain)
         .onAppear { syncTracker() }
         .onChange(of: ride.stop != nil) { _, _ in syncTracker() }
+        .onDisappear {
+            if ride.stop == nil { tracker?.stopTracking() }
+        }
+    }
+
+    private var navigationMap: some View {
+        CockpitMap(ride: ride, recenter: recenter)
+            .clipShape(RoundedRectangle(cornerRadius: M.cardRadius))
+            .overlay(alignment: .topLeading) {
+                MapSources(camera: ride.camera.provenance, segments: ride.stop?.leg.segments ?? [])
+                    .padding(S.sm)
+            }
     }
 
     private func syncTracker() {
         let active = tracker ?? ride.liveTracker ?? LiveTripTracker(ride: ride)
         tracker = active
         ride.liveTracker = active
-        if ride.stop != nil, !active.isTracking {
-            active.startTracking()
-        } else if ride.stop == nil, active.isTracking {
-            _ = active.stopTracking()
-        }
+        if ride.stop != nil || GoogleMapBridgeView.configured {
+            if !active.isTracking { active.startTracking() }
+        } else if active.isTracking { active.stopTracking() }
     }
 
     private var banner: some View {
@@ -60,7 +73,11 @@ struct CockpitHUDView: View {
                     Text(turn.provenance.hudLabel).font(F.pill).foregroundStyle(turn.provenance.tint)
                 }
             } else {
-                Label("Free ride", systemImage: "bicycle").font(F.reading)
+                VStack(alignment: .leading, spacing: S.xs) {
+                    Label("Free ride", systemImage: "bicycle").font(F.reading)
+                    Text(ride.data.connected ? "E3 Pro connected" : "Scooter disconnected")
+                        .font(F.pill).foregroundStyle(P.textSecondary)
+                }
             }
             Spacer(minLength: 0)
             if !ride.data.moving {
@@ -70,7 +87,7 @@ struct CockpitHUDView: View {
             }
         }
         .lineLimit(2).minimumScaleFactor(DesignSystem.HUD.fit)
-        .padding(S.sm).background(P.surface1)
+        .padding(.vertical, S.xs)
     }
 
     private var controls: some View {
@@ -78,7 +95,8 @@ struct CockpitHUDView: View {
         let lightReading = ride.data.telemetry.isHeadlightOn.displayed(connected: ride.data.connected)
         let route = ride.stop != nil && ride.navigate != nil
         return HStack(spacing: S.xs) {
-            control("End route", "xmark.octagon.fill", route, P.critical) { ride.navigate?(.end) }
+            if route { control("End route", "xmark.octagon.fill", route, P.critical) { ride.navigate?(.end) } }
+            if light != nil {
             control("Headlight", "headlight.high.beam", ride.data.stopped && light != nil && ride.send != nil,
                     light == true ? P.powerDrawAccent : P.textPrimary,
                     source: lightReading.provenance) {
@@ -87,9 +105,14 @@ struct CockpitHUDView: View {
             .accessibilityValue(lightReading.value.map {
                 ($0 ? "On" : "Off") + " · " + lightReading.provenance.hudLabel
             } ?? lightReading.provenance.hudLabel)
-            control("Recenter", "location.fill", GoogleMapBridgeView.configured, P.powerDraw) { recenter += 1 }
+            }
+            if GoogleMapBridgeView.configured {
+                control("Recenter", "location.fill", ride.showPosition, P.powerDraw) { recenter += 1 }
+            }
+            if route && ride.hasNext {
             control("Next stop", "forward.end.fill", route && ride.hasNext, P.textPrimary) {
                 ride.navigate?(.next)
+            }
             }
         }
         .padding(.horizontal, S.sm)
@@ -105,7 +128,7 @@ struct CockpitHUDView: View {
             VStack(spacing: S.xs) {
                 Image(systemName: icon).font(F.reading).foregroundStyle(allowed ? tint : P.stale)
                 Text(title).font(F.pill).lineLimit(1).minimumScaleFactor(DesignSystem.HUD.fit)
-                if let source { Text(source.hudLabel).font(F.pill).foregroundStyle(source.tint) }
+                if let source { Text(source.hudLabel).font(F.pill).foregroundStyle(source.tint).lineLimit(1) }
             }
             .gloveTapTarget().frame(maxWidth: .infinity)
             .background(P.surface1, in: RoundedRectangle(cornerRadius: M.controlRadius))

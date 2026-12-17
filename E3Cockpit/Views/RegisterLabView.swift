@@ -28,7 +28,7 @@ struct RegisterLabView: View {
     @State private var repairWarningToken: UUID?
     @State private var repairStatus: String?
 
-    private var writeLocked: Bool { appState.ride.data.moving || !appState.isBLEConnected }
+    private var writeLocked: Bool { appState.isWriteLocked }
 
     private var diffRows: [RegisterDiffRow] {
         guard let a = snapshotA, let b = snapshotB else { return [] }
@@ -49,12 +49,14 @@ struct RegisterLabView: View {
                             .cockpitCard()
                     }
                     linkMetricsCard
+                    MapsSetupCard()
                     snapshotCard
                     zeroStartCard
                     dangerZoneCard
                 }
                 .padding(S.lg)
             }
+            .scrollIndicators(.hidden)
             .background(P.canvas.ignoresSafeArea())
             .foregroundStyle(P.textPrimary)
             .navigationTitle("Register Lab")
