@@ -1,0 +1,104 @@
+import Foundation
+import Observation
+
+/// Navigation publishes the current maneuver and segment geometry together.
+struct CockpitStop {
+    typealias Map = GoogleMapBridgeView
+
+    struct Maneuver: Sendable {
+        var instruction: String
+        var symbol: String
+    }
+
+    struct Leg {
+        var turn: ProvenancedValue<Maneuver>
+        var segments: [Map.Segment]
+        var distanceMiles: ProvenancedValue<Double>
+        var kind: Map.RouteKind
+    }
+
+    var rack: Map.Rack
+    var destination: String
+    /// The planner routes the riding leg to rack.coordinate, then walks to destination.
+    var ride: Leg
+    var walk: Leg?
+    var reachedRack: ProvenancedValue<Bool>
+    var eta: ProvenancedValue<Date>
+    var arrivalPercent: ProvenancedValue<Double>
+    var finalPercent: ProvenancedValue<Double>
+    var roundTrip: Bool
+    /// Signed whole minutes supplied by scheduling. Positive means early.
+    var bufferMinutes: ProvenancedValue<Int>
+
+    var walking: Bool {
+        walk != nil && reachedRack.value == true && !reachedRack.provenance.isStale
+    }
+
+    var leg: Leg {
+        if walking, let walk { return walk }
+        return ride
+    }
+
+    var layers: Map.Layers {
+        Map.Layers(segments: leg.segments, routeKind: leg.kind, racks: [rack])
+    }
+}
+
+@MainActor @Observable
+final class CockpitRide {
+    enum Thermal: String, Sendable { case normal, warm, hot }
+    enum RouteAction { case end, next }
+
+    var batteryLog = BatteryLog()
+    var webhookStatus: String?
+    var data = ParkedSnapshot() {
+        didSet {
+            batteryLog.record(data.telemetry, connected: data.connected,
+                              pluggedIn: data.charging?.pluggedIn.live, watts: watts)
+        }
+    }
+    let planning = TripPlanning()
+    let copilot = CopilotSession()
+    var camera: ProvenancedValue<GoogleMapBridgeView.Camera> = .unavailable(reason: "No location")
+    var stop: CockpitStop?
+    var guidanceID: UUID?
+    var hasNext = false
+    /// Combined motor/controller severity from the telemetry engine.
+    var thermal: ProvenancedValue<Thermal> = .unavailable(reason: "No thermal assessment")
+    /// Set by the telemetry adapter once the source's current convention is known.
+    var positiveMeansDraw: Bool?
+    var send: ((ParkedAction) -> Void)?
+    var navigate: ((RouteAction) -> Void)?
+
+    var autoActivate: Bool {
+        let speed = data.telemetry.speedMPH.displayed(connected: data.connected)
+        return !speed.provenance.isStale && (speed.value ?? 0) > 2
+    }
+
+    var watts: ProvenancedValue<Double> {
+        guard let positiveMeansDraw else { return .unavailable(reason: "Unknown power direction") }
+        return data.telemetry.powerWatts.displayed(connected: data.connected)
+            .map { positiveMeansDraw ? $0 : -$0 }
+    }
+
+    var headlight: Bool? { data.connected ? data.telemetry.isHeadlightOn.live : nil }
+
+    var showPosition: Bool {
+        camera.value?.target.isValid == true && !camera.provenance.isStale
+    }
+
+    var trackingCamera: GoogleMapBridgeView.Camera {
+        if var current = camera.value, current.target.isValid {
+            current.tilt = DesignSystem.HUD.tilt
+            return current
+        }
+        // Campus overview only. Never present a fallback coordinate as rider position.
+        return .init(target: stop?.rack.coordinate ?? GeoCoordinate(latitude: 30.6151563, longitude: -96.3428973))
+    }
+}
+
+extension DataProvenance {
+    var hudLabel: String {
+        isStale ? "Last known" : label
+    }
+}

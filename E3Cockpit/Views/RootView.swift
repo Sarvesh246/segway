@@ -1,0 +1,109 @@
+import SwiftUI
+import UIKit
+import SwiftData
+
+extension ParkedAction.Drawer: Identifiable {
+    var id: String { rawValue }
+}
+
+struct RootView: View {
+    @Environment(\.modelContext) private var context
+    @State private var provider: CopilotProvider?
+    @Bindable var appState: AppState
+    @AppStorage("charge.awake") private var awake = false
+    @State private var previousIdleSetting: Bool?
+    @Environment(\.scenePhase) private var phase
+
+    private var ride: CockpitRide { appState.ride }
+
+    init(appState: AppState = AppState()) {
+        self.appState = appState
+    }
+
+    private var keepAwake: Bool {
+        phase == .active && (appState.isCockpitManuallyPresented || ride.data.moving || (awake && ride.data.activeCharge != nil))
+    }
+
+    private func updateTimer(_ active: Bool) {
+        if active {
+            previousIdleSetting = previousIdleSetting ?? UIApplication.shared.isIdleTimerDisabled
+            UIApplication.shared.isIdleTimerDisabled = true
+        } else if let previousIdleSetting {
+            UIApplication.shared.isIdleTimerDisabled = previousIdleSetting
+            self.previousIdleSetting = nil
+        }
+    }
+
+    var body: some View {
+        Group {
+            // At crawl speed replace the entire menu hierarchy with the locked controls.
+            // Above 2 mph latch the cockpit so a stoplight doesn't dismiss navigation.
+            if appState.routeMode == .cockpit {
+                CockpitHUDView(ride: ride) { appState.dismissCockpit() }
+            } else {
+                ParkedDashboardView(
+                    data: ride.data,
+                    send: ride.send,
+                    openPlanner: { appState.isPlannerPresented = true },
+                    openDrawer: { appState.activeDrawer = $0 },
+                    openCopilot: { appState.isCopilotPresented = !ride.data.moving }
+                )
+                .sheet(isPresented: $appState.isCopilotPresented) {
+                    CopilotSheetView(ride: ride)
+                }
+                .sheet(isPresented: $appState.isCredentialImportPresented) {
+                    CredentialImportSheet()
+                }
+                .sheet(item: $appState.activeDrawer) { item in
+                    switch item {
+                    case .controls: ControlsPresetsSheet(ride: ride)
+                    case .battery: BatteryHealthView(ride: ride)
+                    case .history: IntelligenceDashboardView(ride: ride)
+                    case .planner: MultiStopPlannerSheet(ride: ride)
+                    case .developer: RegisterLabView(appState: appState)
+                    }
+                }
+                .fullScreenCover(isPresented: $appState.isPlannerPresented) {
+                    ScooterMapView(ride: ride)
+                }
+                .overlay(alignment: .bottomLeading) {
+                    Button { appState.presentCockpit() } label: {
+                        Label("Cockpit", systemImage: "speedometer")
+                            .font(DesignSystem.Typography.detail)
+                            .padding(.horizontal, DesignSystem.Spacing.lg).gloveTapTarget()
+                            .foregroundStyle(DesignSystem.Palette.canvas)
+                            .background(DesignSystem.Palette.powerDraw, in: DesignSystem.Metrics.capsule)
+                    }
+                    .buttonStyle(.plain).padding(DesignSystem.Spacing.lg)
+                }
+            }
+        }
+        .modifier(ChargingMonitor(ride: ride))
+        .onAppear {
+            if provider == nil {
+                provider = CopilotProvider(ride: ride, context: context)
+                provider?.connect()
+            }
+        }
+        .onChange(of: ride.guidanceID) { _, id in
+            if id != nil {
+                appState.activeDrawer = nil
+                appState.isCopilotPresented = false
+                appState.isPlannerPresented = false
+                appState.presentCockpit()
+            }
+        }
+        .onChange(of: keepAwake, initial: true) { _, active in updateTimer(active) }
+        .onDisappear { updateTimer(false) }
+        .onChange(of: ride.data.moving) { _, moving in
+            if moving {
+                appState.isPlannerPresented = false
+                appState.activeDrawer = nil
+                appState.isCopilotPresented = false
+            }
+        }
+        .onChange(of: ride.autoActivate, initial: true) { _, fast in
+            if fast { appState.presentCockpit() }
+        }
+    }
+}

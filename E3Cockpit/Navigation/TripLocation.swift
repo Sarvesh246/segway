@@ -1,0 +1,80 @@
+import Foundation
+import CoreLocation
+
+@MainActor
+protocol TripPositioning: AnyObject {
+    func origin() async throws -> GeoCoordinate
+    func track(_ update: ((GeoCoordinate, Date, Double, Double) -> Void)?, failure: (() -> Void)?)
+}
+
+@MainActor
+final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationManagerDelegate {
+    private let location = CLLocationManager()
+    private var update: ((GeoCoordinate, Date, Double, Double) -> Void)?
+    private var failure: (() -> Void)?
+    private var pending: CheckedContinuation<GeoCoordinate, Error>?
+    private var timeout: Task<Void, Never>?
+    override init() {
+        super.init()
+        location.delegate = self
+        location.desiredAccuracy = kCLLocationAccuracyBest
+    }
+
+    func origin() async throws -> GeoCoordinate {
+        if location.authorizationStatus == .authorizedAlways || location.authorizationStatus == .authorizedWhenInUse,
+           let fix = location.location, Self.valid(fix) { return point(fix) }
+        guard pending == nil else { throw TripSources.Missing("Location request in progress.") }
+        return try await withCheckedThrowingContinuation { continuation in
+            pending = continuation
+            timeout = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(20)) } catch { return }
+                self?.fail()
+            }
+            if location.authorizationStatus == .notDetermined { location.requestWhenInUseAuthorization() }
+            else { locationManagerDidChangeAuthorization(location) }
+        }
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        switch manager.authorizationStatus {
+        case .authorizedAlways, .authorizedWhenInUse:
+            if pending != nil && update == nil { manager.requestLocation() }
+        case .restricted, .denied: fail()
+        default: break
+        }
+    }
+
+    private func fail() {
+        timeout?.cancel()
+        pending?.resume(throwing: TripSources.Missing("No recent GPS fix. Check location access and try again."))
+        pending = nil
+        failure?()
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) { fail() }
+
+    static func valid(_ fix: CLLocation) -> Bool {
+        fix.horizontalAccuracy >= 0 && fix.horizontalAccuracy <= 50 &&
+        abs(fix.timestamp.timeIntervalSinceNow) < 30 && CLLocationCoordinate2DIsValid(fix.coordinate)
+    }
+
+    private func point(_ fix: CLLocation) -> GeoCoordinate {
+        .init(latitude: fix.coordinate.latitude, longitude: fix.coordinate.longitude)
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let fix = locations.last, Self.valid(fix) else { return }
+        let here = point(fix)
+        timeout?.cancel()
+        pending?.resume(returning: here)
+        pending = nil
+        update?(here, fix.timestamp, fix.course, fix.horizontalAccuracy)
+    }
+
+    func track(_ update: ((GeoCoordinate, Date, Double, Double) -> Void)?, failure: (() -> Void)?) {
+        self.update = update
+        self.failure = failure
+        if update != nil { location.startUpdatingLocation() }
+        else { location.stopUpdatingLocation() }
+    }
+}

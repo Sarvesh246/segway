@@ -1,0 +1,71 @@
+diff --git a/E3Cockpit/Navigation/TripSources.swift b/E3Cockpit/Navigation/TripSources.swift
+index e3a4a62..7ae59b7 100644
+--- a/E3Cockpit/Navigation/TripSources.swift
++++ b/E3Cockpit/Navigation/TripSources.swift
+@@ -1,6 +1,5 @@
+ import Foundation
+ import EventKit
+-import MapKit
+ 
+ @MainActor
+ final class TripSources {
+@@ -52,52 +51,17 @@ final class TripSources {
+         "geo:\(Int((point.latitude * 100_000).rounded())):\(Int((point.longitude * 100_000).rounded()))"
+     }
+ 
++    var placeSearch: (@MainActor (String, GeoCoordinate, Bool) async throws -> [StopNode])?
++    var directions: (@MainActor (GeoCoordinate, GeoCoordinate, Bool) async throws -> TripEngine.Path)?
++
+     func search(_ text: String, near origin: GeoCoordinate, food: Bool = false) async throws -> [StopNode] {
+-        let request = MKLocalSearch.Request()
+-        request.naturalLanguageQuery = text
+-        request.region = MKCoordinateRegion(center: coordinate(origin), latitudinalMeters: 5_000,
+-                                             longitudinalMeters: 5_000)
+-        if food {
+-            request.resultTypes = .pointOfInterest
+-            request.pointOfInterestFilter = .init(including: [.restaurant, .cafe])
+-        }
+-        let response = try await MKLocalSearch(request: request).start()
+-        return response.mapItems.compactMap { item in
+-            let location = item.location.coordinate
+-            let point = GeoCoordinate(latitude: location.latitude, longitude: location.longitude)
+-            guard point.isValid, let name = item.name else { return nil }
+-            return StopNode(title: name, coordinate: point, placeID: item.identifier?.rawValue ?? Self.key(point))
+-        }
++        guard let placeSearch else { throw Missing("Place search is not configured.") }
++        return try await placeSearch(text, origin, food)
+     }
+ 
+     func path(from a: GeoCoordinate, to b: GeoCoordinate, walking: Bool) async throws -> TripEngine.Path {
+         if a == b { return .init(points: [a], steps: [], seconds: 0, miles: 0) }
+-        let request = MKDirections.Request()
+-        request.source = MKMapItem(location: CLLocation(latitude: a.latitude, longitude: a.longitude), address: nil)
+-        request.destination = MKMapItem(location: CLLocation(latitude: b.latitude, longitude: b.longitude), address: nil)
+-        request.transportType = walking ? .walking : .cycling
+-        let response = try await MKDirections(request: request).calculate()
+-        guard let route = response.routes.first, route.expectedTravelTime > 0,
+-              route.distance.isFinite, route.expectedTravelTime.isFinite else {
+-            throw Missing("Maps found no \(walking ? "walking" : "cycling") route for this leg.")
+-        }
+-        let steps = route.steps.compactMap { step -> TripEngine.Path.Step? in
+-            guard !step.instructions.isEmpty, let end = points(step.polyline).last else { return nil }
+-            return .init(instruction: step.instructions, end: end)
+-        }
+-        return .init(points: points(route.polyline), steps: steps, seconds: route.expectedTravelTime,
+-                     miles: route.distance / 1_609.344)
+-    }
+-
+-    private func coordinate(_ point: GeoCoordinate) -> CLLocationCoordinate2D {
+-        .init(latitude: point.latitude, longitude: point.longitude)
+-    }
+-
+-    private func points(_ line: MKPolyline) -> [GeoCoordinate] {
+-        let buffer = line.points()
+-        return (0..<line.pointCount).map {
+-            let point = buffer[$0].coordinate
+-            return GeoCoordinate(latitude: point.latitude, longitude: point.longitude)
+-        }
++        guard let directions else { throw Missing("Directions are not configured.") }
++        return try await directions(a, b, walking)
+     }
+ }

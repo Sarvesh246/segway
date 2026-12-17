@@ -1,0 +1,59 @@
+name: E3Cockpit
+options:
+  bundleIdPrefix: com.e3cockpit
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    TARGETED_DEVICE_FAMILY: "1"
+packages:
+  GoogleMaps:
+    url: https://github.com/googlemaps/ios-maps-sdk.git
+    exactVersion: "11.4.0"
+targets:
+  E3Cockpit:
+    dependencies:
+      - package: GoogleMaps
+    type: application
+    platform: iOS
+    sources:
+      - path: E3Cockpit
+        excludes: [Resources/tamu_bike_racks.geojson]
+      - path: E3Cockpit/Resources/tamu_bike_racks.geojson
+        buildPhase: resources
+    info:
+      path: E3Cockpit/Info.plist
+      properties:
+        GoogleMapsAPIKey: $(GOOGLE_MAPS_API_KEY)
+        UILaunchScreen: {}
+        NSCameraUsageDescription: E3Cockpit uses the camera to scan scooter pairing QR codes.
+        NSBluetoothAlwaysUsageDescription: E3Cockpit connects to your scooter to read telemetry.
+        NSLocationWhenInUseUsageDescription: E3Cockpit uses your location for routing and parking.
+        NSCalendarsFullAccessUsageDescription: Copilot reads timed events and locations to check today's class route.
+        NSRemindersFullAccessUsageDescription: Copilot reads incomplete reminders and locations to plan errands due this week.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.e3cockpit.app
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+  E3CockpitTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: E3CockpitTests
+        excludes: [Fixtures]
+      - path: E3CockpitTests/Fixtures
+        buildPhase: resources
+    dependencies:
+      - target: E3Cockpit
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  E3Cockpit:
+    build:
+      targets:
+        E3Cockpit: all
+    test:
+      targets: [E3CockpitTests]

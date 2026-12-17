@@ -1,0 +1,7 @@
+---
+description: BLE and Encryption2 safety rules
+globs: **/BLE/**/*.swift
+alwaysApply: false
+---
+
+@.agents/rules/ble-safety.md

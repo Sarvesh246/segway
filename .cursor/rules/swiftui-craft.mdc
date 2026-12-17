@@ -1,0 +1,7 @@
+---
+description: SwiftUI view rules
+globs: **/Views/**/*.swift
+alwaysApply: false
+---
+
+@.agents/rules/swiftui-craft.md

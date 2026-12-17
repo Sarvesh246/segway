@@ -1,0 +1,211 @@
+import SwiftUI
+
+enum DesignSystem {
+    enum Palette {
+        private static func rgb(_ code: UInt32) -> Color {
+            Color(
+                .sRGB,
+                red: Double((code >> 16) & 255) / 255,
+                green: Double((code >> 8) & 255) / 255,
+                blue: Double(code & 255) / 255
+            )
+        }
+
+        static func underglow(_ rgb: RGBUnderglow) -> Color {
+            self.rgb(UInt32(rgb.red) << 16 | UInt32(rgb.green) << 8 | UInt32(rgb.blue))
+        }
+
+        static let canvas = rgb(0x090A0D)
+        // Median shadow and upper bevel of the deck across all three E3 Pro renders.
+        static let surface1 = rgb(0x1C1C1E)
+        static let surface2 = rgb(0x2D2D31)
+        // Fork highlight blended to match the matte frame edge over surface1.
+        static let hairline = rgb(0x707075).opacity(0.40)
+
+        static let textPrimary = rgb(0xF4F6FA)
+        static let textSecondary = rgb(0x9AA1B2)
+        static let textTertiary = rgb(0x636A7B)
+
+        static let powerDraw = rgb(0xE8F1FF)
+        static let powerDrawAccent = rgb(0x60A5FA)
+        static let regen = rgb(0x34D399)
+        static let caution = rgb(0xF59E0B) // Includes grades above 12%.
+        static let critical = rgb(0xEF4444) // Includes reserve breaches.
+        static let stale = rgb(0x7C8496)
+        static let staleText = rgb(0x949599)
+    }
+
+    enum Spacing {
+        static let xs: CGFloat = 4
+        static let sm: CGFloat = 8
+        static let md: CGFloat = 12
+        static let lg: CGFloat = 16
+        static let xl: CGFloat = 24
+        static let xxl: CGFloat = 32
+    }
+
+    enum Metrics {
+        static let hairlineWidth: CGFloat = 1
+        static let minimumTouchTarget: CGFloat = 56
+        static let controlRadius: CGFloat = 12
+        static let cardRadius: CGFloat = 20
+        static let capsule = Capsule()
+    }
+
+    enum Dashboard {
+        static let heroHeight = Metrics.minimumTouchTarget * 3
+        static let mapHeight = Metrics.minimumTouchTarget * 2
+        static let reachFill = Palette.powerDrawAccent.opacity(0.12)
+        static let transparent = Color.clear
+        static let routeWidth = Spacing.xs + Metrics.hairlineWidth
+        static let edgeWidth = Metrics.hairlineWidth * 2
+        static let dashMeters: [NSNumber] = [12, 8]
+    }
+
+    enum MapStyle {
+        static let zoom: Float = 14
+        static let cardFraction: CGFloat = 0.68
+    }
+
+    enum HUD {
+        static let stripFraction: CGFloat = 0.35
+        static let tilt: Double = 50
+        static let speed = Font.system(size: 112, weight: .bold).monospacedDigit()
+        static let fit: CGFloat = 0.45
+        static let gaugeLimitWatts = 1_000.0 // Display scale only.
+        static let centerWidth = Metrics.hairlineWidth * 2
+        static let controlRowWidth = Metrics.minimumTouchTarget * 4 + Spacing.xs * 3
+    }
+
+    enum Typography {
+        static let instrument = Font.system(.largeTitle, weight: .semibold).monospacedDigit()
+        static let reading = Font.system(.title2, weight: .medium).monospacedDigit()
+        static let detail = Font.system(.subheadline, weight: .medium).monospacedDigit()
+        static let pill = Font.system(.caption, weight: .medium).monospacedDigit()
+    }
+
+    enum Haptics {
+        static let selection = SensoryFeedback.selection
+        static let confirmation = SensoryFeedback.impact(weight: .light, intensity: 0.5)
+    }
+}
+
+extension DataProvenance {
+    var label: String {
+        switch self {
+        case .measured: return "Live"
+        case .estimated: return "Estimated"
+        case .stale(let date):
+            return "Last Known · " + date.formatted(date: .abbreviated, time: .shortened)
+        case .unavailable: return "Unavailable"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .measured: return DesignSystem.Palette.textPrimary
+        case .estimated, .unavailable: return DesignSystem.Palette.textSecondary
+        case .stale: return DesignSystem.Palette.staleText
+        }
+    }
+}
+
+extension View {
+    func cockpitCard() -> some View {
+        let shape = RoundedRectangle(
+            cornerRadius: DesignSystem.Metrics.cardRadius,
+            style: .continuous
+        )
+        return padding(DesignSystem.Spacing.lg)
+            .background(DesignSystem.Palette.surface1, in: shape)
+            .overlay {
+                shape.strokeBorder(
+                    DesignSystem.Palette.hairline,
+                    lineWidth: DesignSystem.Metrics.hairlineWidth
+                )
+                .allowsHitTesting(false)
+            }
+    }
+
+    /// Apply inside a button label so the entire expanded frame accepts taps.
+    func gloveTapTarget() -> some View {
+        frame(
+            minWidth: DesignSystem.Metrics.minimumTouchTarget,
+            minHeight: DesignSystem.Metrics.minimumTouchTarget
+        )
+        .contentShape(Rectangle())
+    }
+
+    func telemetryFont(_ font: Font = DesignSystem.Typography.reading) -> some View {
+        self.font(font.monospacedDigit())
+    }
+
+    func provenancePill<Value: Sendable>(for reading: ProvenancedValue<Value>) -> some View {
+        provenancePill(for: reading.provenance)
+    }
+
+    func provenancePill(for source: DataProvenance) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: DesignSystem.Spacing.sm) {
+                self
+                ProvenancePill(source: source)
+            }
+            VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
+                self
+                ProvenancePill(source: source)
+            }
+        }
+        .monospacedDigit()
+    }
+
+    /// Trigger on deliberate interactions only, never on incoming samples.
+    func cockpitHaptic<Trigger: Equatable>(
+        _ feedback: SensoryFeedback = DesignSystem.Haptics.selection,
+        trigger: Trigger
+    ) -> some View {
+        sensoryFeedback(feedback, trigger: trigger)
+    }
+}
+
+struct ProvenancePill: View {
+    let source: DataProvenance
+
+    var body: some View {
+        Text(source.label)
+            .font(DesignSystem.Typography.pill)
+            .foregroundStyle(source.tint)
+            .padding(.horizontal, DesignSystem.Spacing.sm)
+            .padding(.vertical, DesignSystem.Spacing.xs)
+            .background(DesignSystem.Palette.surface2, in: DesignSystem.Metrics.capsule)
+    }
+}
+
+/// Keeps the displayed value and its badge tied to the same sample.
+struct TelemetryReadout<Value: Sendable>: View {
+    let reading: ProvenancedValue<Value>
+    var font: Font = DesignSystem.Typography.reading
+    var tint: Color = DesignSystem.Palette.textPrimary
+    let format: (Value) -> Text
+
+    var body: some View {
+        content
+            .telemetryFont(font)
+            .provenancePill(for: reading)
+            .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var content: some View {
+        if let value = reading.value {
+            format(value).foregroundStyle(reading.provenance.isStale ? DesignSystem.Palette.staleText : tint)
+        } else {
+            Text("—").foregroundStyle(DesignSystem.Palette.textSecondary)
+        }
+    }
+}
+
+extension DataProvenance {
+    var isStale: Bool {
+        if case .stale = self { return true }
+        return false
+    }
+}

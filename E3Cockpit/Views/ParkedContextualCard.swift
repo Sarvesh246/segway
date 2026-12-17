@@ -1,0 +1,202 @@
+import SwiftUI
+
+/// Supplied by the shared engines. No range, itinerary or charging math lives in the UI.
+struct ParkedSnapshot {
+    struct Band {
+        let optimistic, realistic, conservative: Double
+    }
+
+    struct Charging {
+        var pluggedIn: ProvenancedValue<Bool>
+        var watts: ProvenancedValue<Double>
+        var eighty, full: ProvenancedValue<Date>
+        var guardEnabled: Bool
+        var tonight: ProvenancedValue<String>?
+    }
+
+    var telemetry = ScooterTelemetry.unavailable(reason: "No connection")
+    var connected = false
+    var range: ProvenancedValue<Band> = .unavailable(reason: "No prediction")
+    var reserve: ProvenancedValue<Double> = .unavailable(reason: "No reserve")
+    var departure: ProposedItineraryCard?
+    var charging: Charging?
+    var parking: ParkedCardItem?
+    var photo: UIImage?
+    var errand: ProvenancedValue<String>?
+
+    var stopped: Bool {
+        connected && telemetry.speedMPH.live == 0
+    }
+
+    var moving: Bool { connected && (telemetry.speedMPH.live ?? 0) > 0 }
+
+    var activeCharge: Charging? {
+        connected && charging?.pluggedIn.live == true ? charging : nil
+    }
+
+    enum Card: Hashable { case departure, charging, parking, errand }
+
+    var cards: [Card] {
+        var result = [Card]()
+        if departure?.plan.departure.value != nil { result.append(.departure) }
+        if activeCharge != nil { result.append(.charging) }
+        if !connected { result.append(.parking) }
+        if errand?.value != nil { result.append(.errand) }
+        return Array(result.prefix(2))
+    }
+}
+
+extension ProvenancedValue {
+    var live: T? {
+        if case .measured = provenance { return value }
+        return nil
+    }
+
+    func displayed(connected: Bool) -> Self {
+        if !connected, case .measured(let date) = provenance, let value {
+            return .stale(value, lastMeasured: date)
+        }
+        return self
+    }
+}
+
+enum ParkedAction {
+    case release, lock(Bool), headlight(Bool), mode(RideMode), chooseRGB
+    case chargeGuard(Bool), tonight, walkBack(ParkedCardItem), reviewErrand, copilot
+    case open(Drawer)
+
+    enum Drawer: String, CaseIterable {
+        case planner = "Map & Trip Planner"
+        case controls = "Controls & Presets"
+        case battery = "Battery & Charging"
+        case history = "Personal Intelligence & History"
+        case developer = "Developer / Register Lab"
+
+        var icon: String {
+            switch self {
+            case .planner: "map"
+            case .controls: "slider.horizontal.3"
+            case .battery: "battery.75percent"
+            case .history: "chart.xyaxis.line"
+            case .developer: "chevron.left.forwardslash.chevron.right"
+            }
+        }
+    }
+}
+
+struct ParkedContextualCard: View {
+    private typealias S = DesignSystem.Spacing
+    private typealias P = DesignSystem.Palette
+    private typealias F = DesignSystem.Typography
+
+    let card: ParkedSnapshot.Card
+    let data: ParkedSnapshot
+    let send: ((ParkedAction) -> Void)?
+    var openDrawer: ((ParkedAction.Drawer) -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: S.sm) {
+            switch card {
+            case .departure:
+                if let trip = data.departure {
+                    Label("Next departure", systemImage: "clock").foregroundStyle(P.textSecondary)
+                    time(trip.title, trip.plan.departure)
+                    if let openDrawer {
+                        Button { openDrawer(.planner) } label: {
+                            Text("Review trip").gloveTapTarget().foregroundStyle(P.powerDrawAccent)
+                        }.disabled(data.moving)
+                    } else { action("Review trip", .open(.planner)) }
+                }
+            case .charging:
+                if let charge = data.activeCharge { charging(charge) }
+            case .parking:
+                Label("Disconnected", systemImage: "antenna.radiowaves.left.and.right.slash")
+                    .foregroundStyle(P.caution)
+                if let rack = data.parking { parking(rack) }
+                else { Text("No saved parking location").foregroundStyle(P.textSecondary) }
+            case .errand:
+                if let errand = data.errand {
+                    Label("Plan across days", systemImage: "calendar")
+                    TelemetryReadout(reading: errand, font: F.detail) { Text($0) }
+                    action("Review errand", .reviewErrand)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cockpitCard()
+    }
+
+    private func action(_ label: String, _ intent: ParkedAction) -> some View {
+        Button { send?(intent) } label: {
+            HStack {
+                Text(label)
+                Spacer()
+                Image(systemName: "arrow.up.right")
+            }.gloveTapTarget()
+        }
+        .foregroundStyle(P.powerDrawAccent)
+        .disabled(send == nil || data.moving)
+    }
+
+    private func time(_ label: String, _ date: ProvenancedValue<Date>) -> some View {
+        HStack {
+            Text(label)
+            Spacer()
+            TelemetryReadout(reading: date, font: F.detail) {
+                Text($0.formatted(date: .abbreviated, time: .shortened))
+            }
+        }
+    }
+
+    @ViewBuilder private func charging(_ charge: ParkedSnapshot.Charging) -> some View {
+        HStack {
+            Label("Plugged in", systemImage: "bolt.fill").foregroundStyle(P.regen)
+                .provenancePill(for: charge.pluggedIn)
+            Spacer()
+            TelemetryReadout(reading: charge.watts) {
+                Text("\($0, format: .number.precision(.fractionLength(0...1))) W")
+            }
+        }
+        time("80%", charge.eighty)
+        time("100%", charge.full)
+        if let openDrawer {
+            Button { openDrawer(.battery) } label: {
+                Label("Charge Guard settings", systemImage: "bolt.shield").gloveTapTarget()
+            }.disabled(data.moving)
+        } else {
+            Toggle("Charge Guard", isOn: Binding(
+                get: { charge.guardEnabled }, set: { send?(.chargeGuard($0)) }
+            ))
+            .tint(P.regen).gloveTapTarget().disabled(!data.stopped || send == nil)
+        }
+        if let prompt = charge.tonight, prompt.value != nil {
+            TelemetryReadout(reading: prompt, font: F.detail) { Text($0) }
+            action("Plan tonight for tomorrow", .tonight).disabled(!data.stopped)
+        }
+    }
+
+    @ViewBuilder private func parking(_ rack: ParkedCardItem) -> some View {
+        time(rack.title, rack.parkedAt.displayed(connected: data.connected))
+        HStack(spacing: S.sm) {
+            if rack.coordinate.isValid {
+                miniMap(rack).allowsHitTesting(false)
+            }
+            if let photo = data.photo {
+                Image(uiImage: photo).resizable().scaledToFill()
+                    .frame(width: DesignSystem.Dashboard.mapHeight, height: DesignSystem.Dashboard.mapHeight)
+                    .clipped().accessibilityLabel("Saved rack photo")
+            }
+        }
+        .frame(height: DesignSystem.Dashboard.mapHeight)
+        .clipShape(RoundedRectangle(cornerRadius: DesignSystem.Metrics.controlRadius))
+        if rack.coordinate.isValid { action("Walk Back", .walkBack(rack)) }
+    }
+
+    @ViewBuilder private func miniMap(_ rack: ParkedCardItem) -> some View {
+        GoogleMapBridgeView(
+            camera: .init(target: rack.coordinate, tilt: 0),
+            layers: .init(racks: [.init(title: rack.title, coordinate: rack.coordinate)]),
+            interactive: false
+        )
+    }
+}

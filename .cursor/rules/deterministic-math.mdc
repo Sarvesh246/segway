@@ -1,0 +1,7 @@
+---
+description: Deterministic shared math engines
+globs: **/Navigation/**/*.swift,**/Intelligence/**/*.swift,**/Copilot/**/*.swift
+alwaysApply: false
+---
+
+@.agents/rules/deterministic-math.md

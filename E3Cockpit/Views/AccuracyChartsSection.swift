@@ -1,0 +1,93 @@
+import Charts
+import SwiftUI
+
+struct AccuracyChartsSection: View {
+    private typealias P = DesignSystem.Palette
+    private typealias F = DesignSystem.Typography
+    let rides: [RideComparison]
+
+    var body: some View {
+        Section {
+            ForEach(RideComparison.Metric.allCases, id: \.self) { metric in
+                trend(metric)
+            }
+        } header: {
+            Text("Model accuracy trends")
+        } footer: {
+            Text("Absolute errors across the last 30 rides. Lower is better. Amber marks predictions below 50% confidence. SoC uses percentage points.")
+                .drawerNote()
+        }.drawerRows()
+    }
+
+    private func trend(_ metric: RideComparison.Metric) -> some View {
+        let points = rides.prefix(30).reversed().filter { $0.delta(metric).value != nil }
+        let latest = points.last?.delta(metric) ?? .unavailable(reason: "No comparisons")
+        let weak = points.filter { RideComparison.weak($0.delta(metric)) }.count
+        return VStack(alignment: .leading, spacing: DesignSystem.Spacing.sm) {
+            Text("\(metric.rawValue) error · \(metric.unit)").drawerNote()
+            TelemetryReadout(reading: latest) { Text("\(abs($0), specifier: "%.1f") \(metric.unit)") }
+            if weak > 0 {
+                Text("\(weak) weak predictions").font(F.pill).foregroundStyle(P.caution)
+                    .padding(DesignSystem.Spacing.sm)
+                    .background(P.surface2, in: DesignSystem.Metrics.capsule)
+            }
+            if !points.isEmpty {
+                Chart(points) { point in
+                    let delta = point.delta(metric)
+                    if let value = delta.value {
+                        LineMark(x: .value("Ride", point.date), y: .value(metric.unit, abs(value)))
+                            .foregroundStyle(P.powerDrawAccent)
+                        PointMark(x: .value("Ride", point.date), y: .value(metric.unit, abs(value)))
+                            .foregroundStyle(RideComparison.weak(delta) ? P.caution : P.powerDraw)
+                    }
+                }.drawerPlot(height: DesignSystem.Dashboard.mapHeight)
+            }
+        }.padding(.vertical, DesignSystem.Spacing.sm)
+    }
+}
+
+struct RideHistoryRow: View {
+    let ride: RideComparison
+
+    var body: some View {
+        DisclosureGroup(ride.date.formatted(date: .abbreviated, time: .shortened)) {
+            pair("Arrival", ride.predicted.arrival, ride.actual.arrival) {
+                $0.formatted(date: .omitted, time: .shortened)
+            }
+            pair("Charge", ride.predicted.arrivalSoCPercent, ride.actual.arrivalSoCPercent) {
+                $0.formatted(.number.precision(.fractionLength(1))) + "%"
+            }
+            pair("Energy used", ride.predicted.energyWh, ride.actual.energyWh) {
+                $0.formatted(.number.precision(.fractionLength(1))) + " Wh"
+            }
+            Text("Actual minus predicted").drawerNote()
+            ForEach(RideComparison.Metric.allCases, id: \.self) { metric in
+                let delta = ride.delta(metric)
+                VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
+                    Text(metric.rawValue).drawerNote()
+                    TelemetryReadout(reading: delta, font: DesignSystem.Typography.detail) {
+                        Text("\($0, specifier: "%+.1f") \(metric.unit)")
+                    }
+                    if RideComparison.weak(delta) {
+                        Text("Weak prediction").drawerNote()
+                    }
+                }
+            }
+        }
+    }
+
+    private func pair<T: Sendable>(_ title: String, _ prediction: ProvenancedValue<T>,
+                                   _ actual: ProvenancedValue<T>, format: (T) -> String) -> some View {
+        VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
+            Text(title).drawerNote()
+            LabeledContent("Predicted", value: prediction.value.map(format) ?? "—")
+            Text(prediction.provenance.label).drawerNote()
+            LabeledContent("Actual", value: actual.value.map(format) ?? "—")
+            if case .measured(let date) = actual.provenance {
+                Text("Measured · " + date.formatted(date: .abbreviated, time: .shortened)).drawerNote()
+            } else {
+                Text(actual.provenance.label).drawerNote()
+            }
+        }
+    }
+}

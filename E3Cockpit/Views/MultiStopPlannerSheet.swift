@@ -1,0 +1,181 @@
+import SwiftUI
+
+struct MultiStopPlannerSheet: View {
+    private typealias P = DesignSystem.Palette
+    private typealias F = DesignSystem.Typography
+    private typealias S = DesignSystem.Spacing
+    private typealias M = DesignSystem.Metrics
+    let ride: CockpitRide
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedTemplate: UUID?
+    private var session: TripPlanning { ride.planning }
+    private var locked: Bool { ride.data.moving || session.recalculate == nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: S.sm) {
+            HStack {
+                Text("Trip planner").font(F.reading)
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark").gloveTapTarget()
+                }.accessibilityLabel("Close planner")
+            }.padding(.horizontal, S.lg)
+            List {
+                Section {
+                    templates.listRowBackground(P.canvas)
+                } header: { heading("Saved trip templates") }
+                if let result = session.result {
+                    if let entry = ride.copilot.entries.first(where: { $0.message.itinerary?.id == result.plan.id }),
+                       ride.data.departure?.id == result.plan.id, session.start != nil {
+                        Section {
+                            Button {
+                                if ride.copilot.perform(.start, entry: entry, ride: ride) { dismiss() }
+                            } label: {
+                                Label("Start Route", systemImage: "location.fill").gloveTapTarget()
+                            }
+                            if let error = ride.copilot.actionError {
+                                Text(error).foregroundStyle(P.caution)
+                            }
+                        }.listRowBackground(P.surface1)
+                    }
+                    Section {
+                        ForEach(result.plan.visits) { visit in
+                            stop(visit, dwell: result.maximumDwell[visit.id])
+                                .moveDisabled(locked || visit.stop.fixed)
+                                .listRowBackground(P.surface1)
+                                .listRowSeparatorTint(P.hairline)
+                        }.onMove(perform: move)
+                    } header: { heading("Stops") }
+                    Section {
+                        TelemetryReadout(reading: result.feasibility.minimumSoCPercent, font: F.detail) {
+                            Text("Minimum charge · \(percent($0))")
+                        }.listRowBackground(P.surface1)
+                        ForEach(result.feasibility.relaxationProposals) { fix in
+                            proposal(fix, gain: result.returnGains[fix.id])
+                                .listRowBackground(P.surface1)
+                        }
+                    } header: { heading("Feasibility · \(result.feasibility.status.rawValue)") }
+                } else {
+                    Text("No itinerary yet").foregroundStyle(P.textSecondary).listRowBackground(P.canvas)
+                }
+            }
+            .listStyle(.insetGrouped).scrollContentBackground(.hidden)
+            .environment(\.editMode, .constant(.active))
+        }
+        .padding(.top, S.sm).background(P.canvas)
+        .foregroundStyle(P.textPrimary).font(F.detail).monospacedDigit()
+        .tint(P.powerDrawAccent).preferredColorScheme(.dark)
+        .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        .presentationBackground(P.canvas)
+        .disabled(ride.data.moving)
+        .onChange(of: ride.data.moving, initial: true) { _, moving in
+            if moving { dismiss() }
+        }
+    }
+
+    private func heading(_ title: String) -> some View {
+        Text(title).textCase(nil).font(F.pill).foregroundStyle(P.textSecondary)
+    }
+
+    @ViewBuilder private var templates: some View {
+        if session.templates.isEmpty {
+            Text("No saved trips").foregroundStyle(P.textSecondary)
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: S.sm) {
+                    ForEach(session.templates, id: \.id) { template in
+                        Button {
+                            guard !locked else { return }
+                            selectedTemplate = template.id
+                            session.recalculate?(.load(template))
+                        } label: {
+                            Text(template.name).padding(.horizontal, S.md).gloveTapTarget()
+                                .foregroundStyle(selectedTemplate == template.id ? P.canvas : P.textPrimary)
+                                .background(selectedTemplate == template.id ? P.powerDraw : P.surface2,
+                                            in: M.capsule)
+                        }.buttonStyle(.plain).disabled(locked)
+                    }
+                }
+            }.cockpitHaptic(trigger: selectedTemplate)
+        }
+    }
+
+    private func stop(_ visit: MultiStopPlan.Visit, dwell: ProvenancedValue<TimeInterval>?) -> some View {
+        VStack(alignment: .leading, spacing: S.sm) {
+            if visit.stop.fixed {
+                Label(visit.stop.title, systemImage: "lock.fill")
+                    .accessibilityHint("Fixed Datebook deadline")
+            } else {
+                Text(visit.stop.title)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: DesignSystem.Dashboard.mapHeight),
+                                         alignment: .leading)], alignment: .leading, spacing: S.sm) {
+                metric("ETA", visit.arrival.map(clock))
+                metric("ETD", visit.departure.map(clock))
+                metric("SoC", visit.remainingSoCPercent.map(percent))
+                metric("Max dwell", (dwell ?? .unavailable(reason: "No dwell limit")).map {
+                    ($0 / 60).rounded(.down).formatted() + " min"
+                })
+                .padding(S.sm).background(P.surface2, in: RoundedRectangle(cornerRadius: M.controlRadius))
+            }
+        }.padding(.vertical, S.sm)
+    }
+
+    private func metric(_ name: String, _ value: ProvenancedValue<String>) -> some View {
+        VStack(alignment: .leading, spacing: S.xs) {
+            Text("\(name) \(value.value ?? "—")").font(F.pill)
+            ProvenancePill(source: value.provenance)
+        }.accessibilityElement(children: .combine)
+    }
+
+    private func proposal(_ fix: RelaxationProposal, gain: ProvenancedValue<Double>?) -> some View {
+        VStack(alignment: .leading, spacing: S.sm) {
+            Text(fix.reason)
+            if let gain {
+                TelemetryReadout(reading: gain, font: F.detail, tint: P.regen) {
+                    Text("\($0.formatted(.number.sign(strategy: .always())))% return battery")
+                }
+            }
+            Button {
+                guard !locked else { return }
+                session.recalculate?(.apply(fix))
+            } label: {
+                Text("Apply").foregroundStyle(P.canvas).padding(.horizontal, S.lg)
+                    .gloveTapTarget().background(P.powerDraw, in: M.capsule)
+            }.buttonStyle(.plain).disabled(locked)
+        }.padding(.vertical, S.sm)
+    }
+
+    private func move(from indices: IndexSet, to destination: Int) {
+        guard !locked, let visits = session.result?.plan.visits,
+              indices.allSatisfy({ visits.indices.contains($0) && !visits[$0].stop.fixed }),
+              (0...visits.count).contains(destination) else { return }
+        var ordered = visits.map(\.stop)
+        ordered.move(fromOffsets: indices, toOffset: destination)
+        var flexible = ordered.filter { !$0.fixed }.makeIterator()
+        let updated = visits.map { $0.stop.fixed ? $0.stop : (flexible.next() ?? $0.stop) }
+        selectedTemplate = nil
+        session.reorder(updated)
+    }
+
+    private func clock(_ date: Date) -> String {
+        date.formatted(date: .omitted, time: .shortened)
+    }
+
+    private func percent(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0))) + "%"
+    }
+}
+
+private extension StopNode {
+    var fixed: Bool {
+        if case .fixedDeadline = timing { return true }
+        return false
+    }
+}
+
+#if DEBUG
+#Preview("Texas A&M · Monday classes") {
+    MultiStopPlannerSheet(ride: CampusPlanningPreview.makeRide())
+}
+#endif

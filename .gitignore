@@ -1,0 +1,29 @@
+# Never commit extracted BLE secrets or phone backups
+phase0_python/.phase0-private/
+phase0_python/.venv/
+phase0_python/.upstream/
+phase0_python/*creds*.json
+snapshot_*.json
+*.mobilebackup/
+.env
+*.p12
+*.mobileprovision
+*.ipa
+
+# Other places the pairing password or ident can land
+phase0_python/*session*.json
+phase0_python/*.plist
+phase0_python/*.png
+E3CockpitTests/Fixtures/.phase0-*.tmp
+
+# Generated / local tooling
+*.xcodeproj/
+E3Cockpit/Info.plist
+build/
+DerivedData/
+__pycache__/
+.claude/
+.claude-flow/
+.DS_Store
+ruvector.db
+audits/*_bundle.md

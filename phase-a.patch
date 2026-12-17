@@ -1,0 +1,634 @@
+diff --git a/E3Cockpit/Models/ReachabilityEnvelope+Display.swift b/E3Cockpit/Models/ReachabilityEnvelope+Display.swift
+new file mode 100644
+index 0000000..5cd2285
+--- /dev/null
++++ b/E3Cockpit/Models/ReachabilityEnvelope+Display.swift
+@@ -0,0 +1,11 @@
++import Foundation
++
++extension ReachabilityEnvelope {
++    var dashed: Bool {
++        switch boundary.provenance {
++        case .estimated(let confidence, _): confidence < 0.6
++        case .stale: true
++        default: false
++        }
++    }
++}
+diff --git a/E3Cockpit/Navigation/ParkingRackRecommendation.swift b/E3Cockpit/Navigation/ParkingRackRecommendation.swift
+new file mode 100644
+index 0000000..efcb900
+--- /dev/null
++++ b/E3Cockpit/Navigation/ParkingRackRecommendation.swift
+@@ -0,0 +1,9 @@
++import Foundation
++
++@MainActor
++struct ParkingRackRecommendation {
++    let spot: ParkingSpot
++    let distanceMeters: Double
++    let walkDuration: ProvenancedValue<TimeInterval>
++    let isBuildingFavorite: Bool
++}
+diff --git a/E3Cockpit/Navigation/ParkingRepository.swift b/E3Cockpit/Navigation/ParkingRepository.swift
+index 7ee75b5..78ccd39 100644
+--- a/E3Cockpit/Navigation/ParkingRepository.swift
++++ b/E3Cockpit/Navigation/ParkingRepository.swift
+@@ -2,14 +2,6 @@ import Foundation
+ import ImageIO
+ import SwiftData
+ 
+-@MainActor
+-struct ParkingRackRecommendation {
+-    let spot: ParkingSpot
+-    let distanceMeters: Double
+-    let walkDuration: ProvenancedValue<TimeInterval>
+-    let isBuildingFavorite: Bool
+-}
+-
+ @MainActor
+ final class ParkingRepository {
+     enum RepositoryError: Error, Equatable {
+diff --git a/E3Cockpit/Views/CockpitFallbackMap.swift b/E3Cockpit/Views/CockpitFallbackMap.swift
+deleted file mode 100644
+index aaab9a9..0000000
+--- a/E3Cockpit/Views/CockpitFallbackMap.swift
++++ /dev/null
+@@ -1,54 +0,0 @@
+-import MapKit
+-import SwiftUI
+-
+-/// Keep navigation usable in local builds without a Google Maps key.
+-struct CockpitFallbackMap: View {
+-    let ride: CockpitRide
+-    let recenter: Int
+-    @State private var position = MapCameraPosition.automatic
+-
+-    var body: some View {
+-        let segments = ride.stop?.leg.segments ?? []
+-        Map(position: $position) {
+-            if ride.showPosition {
+-                Annotation("Position", coordinate: ride.trackingCamera.target.mapPoint) {
+-                    Image(systemName: "location.north.circle.fill")
+-                        .font(DesignSystem.Typography.reading).foregroundStyle(DesignSystem.Palette.powerDrawAccent)
+-                }
+-                .annotationTitles(.hidden)
+-            }
+-            ForEach(segments.indices, id: \.self) { index in
+-                let segment = segments[index]
+-                if segment.points.count > 1 && segment.points.allSatisfy(\.isValid) {
+-                    MapPolyline(coordinates: segment.points.map(\.mapPoint))
+-                        .stroke(GoogleMapBridgeView.gradeColor(segment.gradePercent),
+-                                lineWidth: DesignSystem.Dashboard.routeWidth)
+-                }
+-            }
+-            if let rack = ride.stop?.rack, rack.coordinate.isValid {
+-                Annotation(rack.title, coordinate: rack.coordinate.mapPoint) {
+-                    Image(systemName: "bicycle.circle.fill")
+-                        .font(DesignSystem.Typography.reading).foregroundStyle(DesignSystem.Palette.regen)
+-                }
+-            }
+-        }
+-        .mapStyle(.standard(elevation: .realistic, pointsOfInterest: .excludingAll))
+-        .mapControlVisibility(.hidden)
+-        .onChange(of: ride.trackingCamera, initial: true) { old, current in
+-            if old == current || !ride.camera.provenance.isStale { center(current) }
+-        }
+-        .onChange(of: recenter) { center(ride.trackingCamera) }
+-    }
+-
+-    private func center(_ camera: GoogleMapBridgeView.Camera) {
+-        guard camera.target.isValid else { return }
+-        position = .camera(MapCamera(centerCoordinate: camera.target.mapPoint,
+-                                     distance: 450, heading: camera.bearing, pitch: CGFloat(camera.tilt)))
+-    }
+-}
+-
+-private extension GeoCoordinate {
+-    var mapPoint: CLLocationCoordinate2D {
+-        CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+-    }
+-}
+diff --git a/E3Cockpit/Views/CockpitHUDView.swift b/E3Cockpit/Views/CockpitHUDView.swift
+index 83130c5..7777829 100644
+--- a/E3Cockpit/Views/CockpitHUDView.swift
++++ b/E3Cockpit/Views/CockpitHUDView.swift
+@@ -19,6 +19,7 @@ struct CockpitHUDView: View {
+                     CockpitInstruments(ride: ride).frame(width: width)
+                     VStack(spacing: S.xs) {
+                         banner
++                        MapSources(camera: ride.camera.provenance, segments: ride.stop?.leg.segments ?? [])
+                         CockpitMap(ride: ride, recenter: recenter)
+                         if !compact { controls }
+                     }
+@@ -48,7 +49,7 @@ struct CockpitHUDView: View {
+             }
+             Spacer(minLength: 0)
+             if !ride.data.moving {
+-                Button(action: exit) {
++                Button { if !ride.data.moving { exit() } } label: {
+                     Image(systemName: "chevron.down").gloveTapTarget().background(P.surface2, in: M.capsule)
+                 }.accessibilityLabel("Exit cockpit")
+             }
+@@ -62,12 +63,13 @@ struct CockpitHUDView: View {
+         let route = ride.stop != nil && ride.navigate != nil
+         return HStack(spacing: S.xs) {
+             control("End route", "xmark.octagon.fill", route, P.critical) { ride.navigate?(.end) }
+-            control("Headlight", "headlight.high.beam", light != nil && ride.send != nil,
+-                    light == true ? P.powerDrawAccent : P.textPrimary) {
+-                if let current = ride.headlight { ride.send?(.headlight(!current)) }
++            control("Headlight", "headlight.high.beam", ride.data.stopped && light != nil && ride.send != nil,
++                    light == true ? P.powerDrawAccent : P.textPrimary,
++                    source: ride.data.telemetry.isHeadlightOn.displayed(connected: ride.data.connected).provenance) {
++                if ride.data.stopped, let current = ride.headlight { ride.send?(.headlight(!current)) }
+             }
+             .accessibilityValue(light.map { $0 ? "On" : "Off" } ?? "Unavailable")
+-            control("Recenter", "location.fill", true, P.powerDraw) { recenter += 1 }
++            control("Recenter", "location.fill", GoogleMapBridgeView.configured, P.powerDraw) { recenter += 1 }
+             control("Next stop", "forward.end.fill", route && ride.hasNext, P.textPrimary) {
+                 ride.navigate?(.next)
+             }
+@@ -76,17 +78,22 @@ struct CockpitHUDView: View {
+     }
+ 
+     private func control(_ title: String, _ icon: String, _ enabled: Bool,
+-                         _ tint: Color, action: @escaping () -> Void) -> some View {
+-        Button(action: action) {
++                         _ tint: Color, source: DataProvenance? = nil, action: @escaping () -> Void) -> some View {
++        let allowed = enabled && !ride.data.moving
++        return Button {
++            guard !ride.data.moving else { return }
++            action()
++        } label: {
+             VStack(spacing: S.xs) {
+-                Image(systemName: icon).font(F.reading).foregroundStyle(enabled ? tint : P.stale)
++                Image(systemName: icon).font(F.reading).foregroundStyle(allowed ? tint : P.stale)
+                 Text(title).font(F.pill).lineLimit(1).minimumScaleFactor(DesignSystem.HUD.fit)
++                if let source { Text(source.hudLabel).font(F.pill).foregroundStyle(source.tint) }
+             }
+             .gloveTapTarget().frame(maxWidth: .infinity)
+             .background(P.surface1, in: RoundedRectangle(cornerRadius: M.controlRadius))
+             .contentShape(Rectangle())
+         }
+-        .disabled(!enabled).accessibilityLabel(title)
++        .disabled(!allowed).accessibilityLabel(title)
+     }
+ }
+ 
+@@ -100,30 +107,19 @@ private struct CockpitMap: View {
+ 
+     var body: some View {
+         ZStack(alignment: .bottom) {
+-            if GoogleMapBridgeView.configured {
+-                GoogleMapBridgeView(camera: ride.trackingCamera,
+-                                    tracking: !ride.camera.provenance.isStale,
+-                                    layers: ride.stop?.layers ?? .init(),
+-                                    riding: true, recenter: recenter,
+-                                    bottomInset: ride.stop == nil ? 0 : inset,
+-                                    showPosition: ride.showPosition)
+-            } else {
+-                CockpitFallbackMap(ride: ride, recenter: recenter)
+-                    .padding(.bottom, ride.stop == nil ? 0 : inset)
+-            }
++            GoogleMapBridgeView(camera: ride.trackingCamera,
++                                tracking: !ride.camera.provenance.isStale,
++                                layers: ride.stop?.layers ?? .init(),
++                                interactive: !ride.data.moving, riding: true, recenter: recenter,
++                                bottomInset: ride.stop == nil ? 0 : inset,
++                                showPosition: ride.showPosition)
++                .allowsHitTesting(!ride.data.moving)
+             if let stop = ride.stop {
+                 trip(stop).padding(S.xs).allowsHitTesting(false)
+                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { inset = $0 }
+             }
+         }
+         .frame(maxWidth: .infinity, maxHeight: .infinity)
+-        .overlay(alignment: .topTrailing) {
+-            if !GoogleMapBridgeView.configured || ride.stop == nil || ride.stop?.leg.kind == .standard {
+-                Text("GPS · \(ride.camera.provenance.hudLabel)").font(F.pill)
+-                    .padding(S.xs).background(P.surface1, in: DesignSystem.Metrics.capsule)
+-                    .padding(S.xs).allowsHitTesting(false)
+-            }
+-        }
+     }
+ 
+     private func trip(_ stop: CockpitStop) -> some View {
+diff --git a/E3Cockpit/Views/CopilotItineraryCard.swift b/E3Cockpit/Views/CopilotItineraryCard.swift
+index 57a83a4..2585811 100644
+--- a/E3Cockpit/Views/CopilotItineraryCard.swift
++++ b/E3Cockpit/Views/CopilotItineraryCard.swift
+@@ -1,5 +1,4 @@
+ import SwiftUI
+-import MapKit
+ 
+ /// Additional outputs supplied by the routing and scheduling engines for the first visit.
+ struct CopilotTripDetails: Sendable {
+@@ -69,15 +68,10 @@ struct CopilotItineraryCard: View {
+ 
+     @ViewBuilder private func destination(_ stop: StopNode) -> some View {
+         if stop.coordinate.isValid {
+-            Map(interactionModes: [.pan, .zoom]) {
+-                Marker(stop.title, systemImage: "mappin", coordinate: coordinate(stop.coordinate))
+-                    .tint(P.powerDrawAccent)
+-                if let details, details.rack.isValid {
+-                    Marker(details.rackName, systemImage: "bicycle", coordinate: coordinate(details.rack))
+-                        .tint(P.surface2)
+-                }
+-            }
+-            .mapStyle(.standard(pointsOfInterest: .excludingAll))
++            GoogleMapBridgeView(
++                camera: .init(target: stop.coordinate, zoom: DesignSystem.MapStyle.zoom, tilt: 0),
++                layers: .init(racks: pins(for: stop)), fitPins: true
++            )
+             .frame(height: DesignSystem.Dashboard.heroHeight)
+             .clipShape(RoundedRectangle(cornerRadius: M.controlRadius))
+         }
+@@ -87,8 +81,12 @@ struct CopilotItineraryCard: View {
+         }
+     }
+ 
+-    private func coordinate(_ point: GeoCoordinate) -> CLLocationCoordinate2D {
+-        .init(latitude: point.latitude, longitude: point.longitude)
++    private func pins(for stop: StopNode) -> [GoogleMapBridgeView.Rack] {
++        var pins = [GoogleMapBridgeView.Rack(title: stop.title, coordinate: stop.coordinate, isRack: false)]
++        if let details, details.rack.isValid {
++            pins.append(.init(title: details.rackName, coordinate: details.rack))
++        }
++        return pins
+     }
+ 
+     private func explanation(_ visit: MultiStopPlan.Visit) -> some View {
+diff --git a/E3Cockpit/Views/GoogleMapBridgeView.swift b/E3Cockpit/Views/GoogleMapBridgeView.swift
+index ab0079f..4cebb62 100644
+--- a/E3Cockpit/Views/GoogleMapBridgeView.swift
++++ b/E3Cockpit/Views/GoogleMapBridgeView.swift
+@@ -46,6 +46,7 @@ struct GoogleMapBridgeView: UIViewRepresentable {
+     var recenter = 0
+     var bottomInset: CGFloat = 0
+     var showPosition = false
++    var fitPins = false
+     var onSelect: ((UUID) -> Void)?
+ 
+     static let configured: Bool = {
+@@ -169,6 +170,11 @@ struct GoogleMapBridgeView: UIViewRepresentable {
+                 .withTintColor(UIColor(rack.isRack ? P.regen : P.powerDraw), renderingMode: .alwaysOriginal)
+             marker.map = map
+         }
++        if fitPins, let first = layers.racks.first, let last = layers.racks.last,
++           first.coordinate != last.coordinate {
++            let bounds = GMSCoordinateBounds(coordinate: first.coordinate.location, coordinate: last.coordinate.location)
++            map.moveCamera(GMSCameraUpdate.fit(bounds, withPadding: S.xxl))
++        }
+         if hasRoute && layers.routeKind != .standard {
+             state.badge = caution(in: host)
+         }
+diff --git a/E3Cockpit/Views/MapSources.swift b/E3Cockpit/Views/MapSources.swift
+new file mode 100644
+index 0000000..b8db3a1
+--- /dev/null
++++ b/E3Cockpit/Views/MapSources.swift
+@@ -0,0 +1,20 @@
++import SwiftUI
++
++struct MapSources: View {
++    let camera: DataProvenance
++    let segments: [GoogleMapBridgeView.Segment]
++
++    var body: some View {
++        HStack(spacing: DesignSystem.Spacing.sm) {
++            Text("GPS · \(camera.hudLabel)").foregroundStyle(camera.tint)
++            if GoogleMapBridgeView.configured && !segments.isEmpty {
++                let labels = Set(segments.map { $0.gradePercent.provenance.hudLabel })
++                Text("Grade · " + labels.sorted().joined(separator: " / "))
++            }
++        }
++        .font(DesignSystem.Typography.pill)
++        .padding(DesignSystem.Spacing.xs)
++        .background(DesignSystem.Palette.surface1, in: DesignSystem.Metrics.capsule)
++        .allowsHitTesting(false)
++    }
++}
+diff --git a/E3Cockpit/Views/ParkedContextualCard.swift b/E3Cockpit/Views/ParkedContextualCard.swift
+index 17fb0a4..f94d570 100644
+--- a/E3Cockpit/Views/ParkedContextualCard.swift
++++ b/E3Cockpit/Views/ParkedContextualCard.swift
+@@ -1,5 +1,4 @@
+ import SwiftUI
+-import MapKit
+ 
+ /// Supplied by the shared engines. No range, itinerary or charging math lives in the UI.
+ struct ParkedSnapshot {
+@@ -148,6 +147,7 @@ struct ParkedContextualCard: View {
+     @ViewBuilder private func charging(_ charge: ParkedSnapshot.Charging) -> some View {
+         HStack {
+             Label("Plugged in", systemImage: "bolt.fill").foregroundStyle(P.regen)
++                .provenancePill(for: charge.pluggedIn)
+             Spacer()
+             TelemetryReadout(reading: charge.watts) {
+                 Text("\($0, format: .number.precision(.fractionLength(0...1))) W")
+@@ -189,17 +189,10 @@ struct ParkedContextualCard: View {
+     }
+ 
+     @ViewBuilder private func miniMap(_ rack: ParkedCardItem) -> some View {
+-        if GoogleMapBridgeView.configured {
+-            GoogleMapBridgeView(
+-                camera: .init(target: rack.coordinate, tilt: 0),
+-                layers: .init(racks: [.init(title: rack.title, coordinate: rack.coordinate)]),
+-                interactive: false
+-            )
+-        } else {
+-            let point = CLLocationCoordinate2D(latitude: rack.coordinate.latitude, longitude: rack.coordinate.longitude)
+-            Map(interactionModes: []) {
+-                Marker(rack.title, systemImage: "bicycle", coordinate: point).tint(P.regen)
+-            }
+-        }
++        GoogleMapBridgeView(
++            camera: .init(target: rack.coordinate, tilt: 0),
++            layers: .init(racks: [.init(title: rack.title, coordinate: rack.coordinate)]),
++            interactive: false
++        )
+     }
+ }
+diff --git a/E3Cockpit/Views/ParkedDashboardPreviews.swift b/E3Cockpit/Views/ParkedDashboardPreviews.swift
+new file mode 100644
+index 0000000..819c963
+--- /dev/null
++++ b/E3Cockpit/Views/ParkedDashboardPreviews.swift
+@@ -0,0 +1,55 @@
++import SwiftUI
++
++#if DEBUG
++private struct ParkedPreview: View {
++    @State var data: ParkedSnapshot
++    @State private var message: String?
++
++    init(charging: Bool = false, stale: Bool = false) {
++        let now = Date.now
++        let sample = CockpitPreviewState.sample(referenceDate: now)
++        var state = ParkedSnapshot(connected: !stale, departure: sample.proposedItinerary, parking: sample.parkedCard)
++        let date = stale ? now.addingTimeInterval(-1800) : now
++        state.parking?.parkedAt = .measured(date, at: date)
++        state.telemetry.speedMPH = .measured(0, at: date)
++        state.telemetry.stateOfChargePercent = .measured(72, at: date)
++        state.telemetry.batteryVoltage = .measured(39.4, at: date)
++        state.telemetry.isLocked = .measured(true, at: date)
++        state.telemetry.isHeadlightOn = .measured(true, at: date)
++        state.telemetry.rideMode = .measured(.drive, at: date)
++        state.telemetry.underglow = .measured(.init(red: 52, green: 211, blue: 153), at: date)
++        state.range = .estimated(.init(optimistic: 17, realistic: 14.2, conservative: 11), confidence: 0.8, sampleCount: 19)
++        state.reserve = .estimated(15, confidence: 0.8, sampleCount: 19)
++        state.errand = .estimated("Pick up your notebook after tomorrow’s lab.", confidence: 0.7, sampleCount: 3)
++        if charging {
++            state.charging = .init(
++                pluggedIn: .measured(true, at: now), watts: .measured(68, at: now),
++                eighty: .estimated(now.addingTimeInterval(1500), confidence: 0.8, sampleCount: 5),
++                full: .estimated(now.addingTimeInterval(5700), confidence: 0.7, sampleCount: 5),
++                guardEnabled: true, tonight: .estimated("Early class tomorrow", confidence: 1, sampleCount: 1)
++            )
++        }
++        _data = State(initialValue: state)
++    }
++
++    var body: some View {
++        ParkedDashboardView(data: data, send: { action in
++            switch action {
++            case .lock(let value): data.telemetry.isLocked = .measured(value, at: .now)
++            case .headlight(let value): data.telemetry.isHeadlightOn = .measured(value, at: .now)
++            case .mode(let mode): data.telemetry.rideMode = .measured(mode, at: .now)
++            case .chargeGuard(let value): data.charging?.guardEnabled = value
++            case .chooseRGB: data.telemetry.underglow = .measured(.init(red: 90, green: 120, blue: 255), at: .now)
++            case .release: data.connected = false
++            default: message = "Preview only"
++            }
++        }).preferredColorScheme(.dark).alert("Preview", isPresented: Binding(
++            get: { message != nil }, set: { if !$0 { message = nil } }
++        )) { Button("OK") {} } message: { Text(message ?? "") }
++    }
++}
++
++#Preview("Connected") { ParkedPreview() }
++#Preview("Charging") { ParkedPreview(charging: true) }
++#Preview("Disconnected / Stale") { ParkedPreview(stale: true) }
++#endif
+diff --git a/E3Cockpit/Views/ParkedDashboardView.swift b/E3Cockpit/Views/ParkedDashboardView.swift
+index 4c5537d..d21a7ab 100644
+--- a/E3Cockpit/Views/ParkedDashboardView.swift
++++ b/E3Cockpit/Views/ParkedDashboardView.swift
+@@ -68,9 +68,10 @@ struct ParkedDashboardView: View {
+                 }
+             }
+             .overlay(alignment: .bottomTrailing) {
+-                if data.activeCharge != nil {
++                if let charge = data.activeCharge {
+                     Image(systemName: "bolt.fill").foregroundStyle(P.regen)
+                         .symbolEffect(.pulse, isActive: !reduceMotion).accessibilityLabel("Charging")
++                        .provenancePill(for: charge.pluggedIn)
+                 }
+             }
+         }
+@@ -140,17 +141,19 @@ struct ParkedDashboardView: View {
+         let mode = data.connected ? t.rideMode.live : nil
+         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: S.xs), count: count)) {
+             control(locked == true ? "Unlock" : "Lock", locked == true ? "lock.open" : "lock",
+-                    locked.map { .lock(!$0) })
+-            control("Headlight", "headlight.high.beam", light.map { .headlight(!$0) }, active: light == true)
++                    locked.map { .lock(!$0) }, t.isLocked.displayed(connected: data.connected).provenance)
++            control("Headlight", "headlight.high.beam", light.map { .headlight(!$0) },
++                    t.isHeadlightOn.displayed(connected: data.connected).provenance, active: light == true)
+             control(mode?.rawValue.capitalized ?? "Mode", "speedometer", mode.map {
+                 .mode($0 == .eco ? .drive : $0 == .drive ? .sport : .eco)
+-            })
+-            control("RGB", "lightbulb", .chooseRGB)
++            }, t.rideMode.displayed(connected: data.connected).provenance)
++            control("RGB", "lightbulb", .chooseRGB, t.underglow.displayed(connected: data.connected).provenance)
+         }
+         .disabled(!data.stopped || send == nil)
+     }
+ 
+-    private func control(_ title: String, _ icon: String, _ intent: ParkedAction?, active: Bool = false) -> some View {
++    private func control(_ title: String, _ icon: String, _ intent: ParkedAction?,
++                         _ source: DataProvenance, active: Bool = false) -> some View {
+         Button {
+             guard let intent, data.stopped, let send else { return }
+             taps += 1
+@@ -159,6 +162,7 @@ struct ParkedDashboardView: View {
+             VStack(spacing: S.xs) {
+                 Image(systemName: icon).font(F.reading).foregroundStyle(active ? P.powerDrawAccent : P.textPrimary)
+                 Text(title).font(F.pill)
++                Text(source.hudLabel).font(F.pill).foregroundStyle(source.tint)
+             }
+             .frame(maxWidth: .infinity).gloveTapTarget().padding(.vertical, S.sm)
+             .background(P.surface2, in: RoundedRectangle(cornerRadius: M.controlRadius))
+@@ -194,56 +198,3 @@ struct ParkedDashboardView: View {
+         }.accessibilityLabel("Copilot").disabled(data.moving || (openCopilot == nil && send == nil))
+     }
+ }
+-#if DEBUG
+-private struct ParkedPreview: View {
+-    @State var data: ParkedSnapshot
+-    @State private var message: String?
+-
+-    init(charging: Bool = false, stale: Bool = false) {
+-        let now = Date.now
+-        let sample = CockpitPreviewState.sample(referenceDate: now)
+-        var state = ParkedSnapshot(connected: !stale, departure: sample.proposedItinerary, parking: sample.parkedCard)
+-        let date = stale ? now.addingTimeInterval(-1800) : now
+-        state.parking?.parkedAt = .measured(date, at: date)
+-        state.telemetry.speedMPH = .measured(0, at: date)
+-        state.telemetry.stateOfChargePercent = .measured(72, at: date)
+-        state.telemetry.batteryVoltage = .measured(39.4, at: date)
+-        state.telemetry.isLocked = .measured(true, at: date)
+-        state.telemetry.isHeadlightOn = .measured(true, at: date)
+-        state.telemetry.rideMode = .measured(.drive, at: date)
+-        state.telemetry.underglow = .measured(.init(red: 52, green: 211, blue: 153), at: date)
+-        state.range = .estimated(.init(optimistic: 17, realistic: 14.2, conservative: 11), confidence: 0.8, sampleCount: 19)
+-        state.reserve = .estimated(15, confidence: 0.8, sampleCount: 19)
+-        state.errand = .estimated("Pick up your notebook after tomorrow’s lab.", confidence: 0.7, sampleCount: 3)
+-        if charging {
+-            state.charging = .init(
+-                pluggedIn: .measured(true, at: now), watts: .measured(68, at: now),
+-                eighty: .estimated(now.addingTimeInterval(1500), confidence: 0.8, sampleCount: 5),
+-                full: .estimated(now.addingTimeInterval(5700), confidence: 0.7, sampleCount: 5),
+-                guardEnabled: true, tonight: .estimated("Early class tomorrow", confidence: 1, sampleCount: 1)
+-            )
+-        }
+-        _data = State(initialValue: state)
+-    }
+-
+-    var body: some View {
+-        ParkedDashboardView(data: data, send: { action in
+-            switch action {
+-            case .lock(let value): data.telemetry.isLocked = .measured(value, at: .now)
+-            case .headlight(let value): data.telemetry.isHeadlightOn = .measured(value, at: .now)
+-            case .mode(let mode): data.telemetry.rideMode = .measured(mode, at: .now)
+-            case .chargeGuard(let value): data.charging?.guardEnabled = value
+-            case .chooseRGB: data.telemetry.underglow = .measured(.init(red: 90, green: 120, blue: 255), at: .now)
+-            case .release: data.connected = false
+-            default: message = "Preview only"
+-            }
+-        }).preferredColorScheme(.dark).alert("Preview", isPresented: Binding(
+-            get: { message != nil }, set: { if !$0 { message = nil } }
+-        )) { Button("OK") {} } message: { Text(message ?? "") }
+-    }
+-}
+-
+-#Preview("Connected") { ParkedPreview() }
+-#Preview("Charging") { ParkedPreview(charging: true) }
+-#Preview("Disconnected / Stale") { ParkedPreview(stale: true) }
+-#endif
+diff --git a/E3Cockpit/Views/PlannerFallbackMap.swift b/E3Cockpit/Views/PlannerFallbackMap.swift
+deleted file mode 100644
+index b2421dd..0000000
+--- a/E3Cockpit/Views/PlannerFallbackMap.swift
++++ /dev/null
+@@ -1,65 +0,0 @@
+-import MapKit
+-import SwiftUI
+-
+-extension ReachabilityEnvelope {
+-    var dashed: Bool {
+-        switch boundary.provenance {
+-        case .estimated(let confidence, _): confidence < 0.6
+-        case .stale: true
+-        default: false
+-        }
+-    }
+-}
+-
+-struct PlannerFallbackMap: View {
+-    private typealias P = DesignSystem.Palette
+-    private typealias D = DesignSystem.Dashboard
+-    let camera: GoogleMapBridgeView.Camera
+-    let layers: GoogleMapBridgeView.Layers
+-    let select: (UUID) -> Void
+-
+-    var body: some View {
+-        Map(initialPosition: .camera(MapCamera(centerCoordinate: camera.target.plannerPoint,
+-                                               distance: DesignSystem.MapStyle.overviewMeters))) {
+-            ForEach(layers.envelopes.indices, id: \.self) { index in
+-                let band = layers.envelopes[index]
+-                if let points = band.boundary.value, points.count >= 3, points.allSatisfy(\.isValid) {
+-                    let ring = points.map(\.plannerPoint)
+-                    MapPolygon(coordinates: ring).foregroundStyle(D.reachFill)
+-                    MapPolyline(coordinates: ring + ring.prefix(1))
+-                        .stroke(band.boundary.provenance.isStale ? P.stale : P.powerDrawAccent,
+-                                style: StrokeStyle(lineWidth: D.edgeWidth,
+-                                                   dash: band.dashed ? DesignSystem.MapStyle.dash : []))
+-                }
+-            }
+-            ForEach(layers.segments.indices, id: \.self) { index in
+-                let segment = layers.segments[index]
+-                if segment.points.count > 1 && segment.points.allSatisfy(\.isValid) {
+-                    MapPolyline(coordinates: segment.points.map(\.plannerPoint))
+-                        .stroke(GoogleMapBridgeView.gradeColor(segment.gradePercent), lineWidth: D.routeWidth)
+-                }
+-            }
+-            ForEach(layers.racks.indices, id: \.self) { index in
+-                let pin = layers.racks[index]
+-                if let id = pin.optionID {
+-                    Annotation(pin.title, coordinate: pin.coordinate.plannerPoint) {
+-                        Button { select(id) } label: {
+-                            Image(systemName: pin.isRack ? "bicycle.circle.fill" : "mappin.circle.fill")
+-                                .font(DesignSystem.Typography.reading)
+-                                .foregroundStyle(pin.isRack ? P.regen : P.powerDraw)
+-                                .background(P.surface1, in: Circle()).gloveTapTarget()
+-                        }.accessibilityLabel(pin.title)
+-                    }
+-                }
+-            }
+-        }
+-        .mapStyle(.standard(pointsOfInterest: .excludingAll))
+-        .mapControlVisibility(.hidden)
+-    }
+-}
+-
+-private extension GeoCoordinate {
+-    var plannerPoint: CLLocationCoordinate2D {
+-        .init(latitude: latitude, longitude: longitude)
+-    }
+-}
+diff --git a/E3Cockpit/Views/PowerRegenBar.swift b/E3Cockpit/Views/PowerRegenBar.swift
+index 8c22dbd..e18299d 100644
+--- a/E3Cockpit/Views/PowerRegenBar.swift
++++ b/E3Cockpit/Views/PowerRegenBar.swift
+@@ -18,7 +18,7 @@ struct PowerRegenBar: View {
+                 let half = proxy.size.width / 2
+                 let width = half * CGFloat(min(abs(value ?? 0) / H.gaugeLimitWatts, 1))
+                 ZStack {
+-                    Capsule().fill(P.surface2)
++                    DesignSystem.Metrics.capsule.fill(P.surface2)
+                     Rectangle().fill(color).frame(width: width)
+                         .offset(x: (draw ? width : -width) / 2)
+                     Rectangle().fill(P.textPrimary).frame(width: H.centerWidth)
+diff --git a/E3Cockpit/Views/ScooterMapView.swift b/E3Cockpit/Views/ScooterMapView.swift
+index d4e4bd7..584666c 100644
+--- a/E3Cockpit/Views/ScooterMapView.swift
++++ b/E3Cockpit/Views/ScooterMapView.swift
+@@ -45,6 +45,7 @@ struct ScooterMapView: View {
+                 if !ride.data.moving {
+                     VStack(spacing: S.sm) {
+                         toolbar
++                        MapSources(camera: ride.camera.provenance, segments: layers.segments)
+                         Spacer(minLength: S.xs)
+                         VStack(spacing: S.sm) {
+                             if let option = options.first(where: { $0.id == selection }) {
+@@ -76,15 +77,10 @@ struct ScooterMapView: View {
+     @ViewBuilder private var map: some View {
+         let camera = GoogleMapBridgeView.Camera(target: ride.trackingCamera.target,
+                                                  zoom: DesignSystem.MapStyle.zoom, tilt: 0)
+-        if GoogleMapBridgeView.configured {
+-            GoogleMapBridgeView(camera: camera, tracking: false, layers: layers,
+-                                interactive: !ride.data.moving, riding: ride.data.moving,
+-                                bottomInset: inset + S.xl, showPosition: ride.showPosition,
+-                                onSelect: { selection = $0 })
+-        } else {
+-            PlannerFallbackMap(camera: camera, layers: layers) { selection = $0 }
+-                .allowsHitTesting(!ride.data.moving)
+-        }
++        GoogleMapBridgeView(camera: camera, tracking: false, layers: layers,
++                            interactive: !ride.data.moving, riding: ride.data.moving,
++                            bottomInset: inset + S.xl, showPosition: ride.showPosition,
++                            onSelect: { selection = $0 })
+     }
+ 
+     private var toolbar: some View {

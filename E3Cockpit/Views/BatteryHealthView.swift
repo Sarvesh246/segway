@@ -1,0 +1,122 @@
+import Charts
+import SwiftData
+import SwiftUI
+
+struct BatteryHealthView: View {
+    private typealias P = DesignSystem.Palette
+    private typealias F = DesignSystem.Typography
+    let ride: CockpitRide
+    @Query private var profiles: [IntelligenceProfile]
+    private var data: ParkedSnapshot { ride.data }
+    private var log: BatteryLog { ride.batteryLog }
+
+    var body: some View {
+        DrawerLayout(title: "Battery & Charging", moving: data.moving) {
+            Section("Pack") {
+                LabeledContent("Voltage") {
+                    TelemetryReadout(reading: data.telemetry.batteryVoltage.displayed(connected: data.connected)) {
+                        Text("\($0, specifier: "%.2f") V")
+                    }
+                }
+                LabeledContent("Charge cycles") {
+                    TelemetryReadout(reading: data.telemetry.chargeCycles.displayed(connected: data.connected)) {
+                        Text($0.formatted())
+                    }
+                }
+            }.drawerRows()
+            Section("Voltage sag under load") { sag }.drawerRows()
+            Section("Cell groups") { groups }.drawerRows()
+            Section("Battery aging adaptation") { capacity }.drawerRows()
+            Section("Charging habits") {
+                TelemetryReadout(reading: log.habit, font: F.detail) { Text($0) }
+                if log.peaks.isEmpty {
+                    Text("Keep the app connected through unplugging to record a session peak.").drawerNote()
+                }
+            }.drawerRows()
+            ChargingSettings(ride: ride)
+        }
+    }
+
+    @ViewBuilder private var sag: some View {
+        if let last = log.samples.last {
+            VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let fresh = data.connected && context.date.timeIntervalSince(last.id) < 3
+                    TelemetryReadout(reading: last.drop.displayed(connected: fresh)) {
+                        Text("\($0, specifier: "%.2f") V")
+                    }
+                    TelemetryReadout(reading: last.load.displayed(connected: fresh), font: F.pill) {
+                        Text("Load · \($0, specifier: "%.0f") W")
+                    }
+                }
+                Chart(log.samples) { point in
+                    if let volts = point.drop.value {
+                        LineMark(x: .value("Time", point.id), y: .value("Drop (V)", volts))
+                            .foregroundStyle(P.powerDrawAccent)
+                        if point.id == last.id {
+                            PointMark(x: .value("Time", point.id), y: .value("Drop (V)", volts))
+                                .foregroundStyle(P.powerDraw)
+                        }
+                    }
+                }.drawerPlot()
+                Text("Drop from the latest idle voltage within 60 seconds.").drawerNote()
+            }
+        } else {
+            Text("Waiting for idle voltage followed by a measured power draw.")
+                .provenancePill(for: DataProvenance.unavailable(reason: "No load samples"))
+        }
+    }
+
+    private var groups: some View {
+        let cells = data.telemetry.cellGroupVoltages.displayed(connected: data.connected)
+        let deltas = BatteryLog.deltas(cells)
+        return VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
+            TelemetryReadout(reading: deltas.map { $0.max() ?? 0 }) {
+                Text("\($0, specifier: "%.1f") mV spread")
+            }
+            if let values = deltas.value {
+                Chart(values.indices, id: \.self) { index in
+                    BarMark(x: .value("Group", String(index + 1)),
+                            y: .value("Delta (mV)", values[index]))
+                        .foregroundStyle(deltas.provenance.isStale ? P.stale : P.powerDrawAccent)
+                }.drawerPlot()
+                Text("Millivolts above the lowest group, in BMS order.").drawerNote()
+            }
+        }
+    }
+
+    private var capacity: some View {
+        let profile = profiles.first
+        let estimate = profile?.usableCapacityWh ?? .unavailable(reason: "No model")
+        let history = (profile?.capacityHistory ?? []).filter {
+            if case .estimated = $0.usableWh.provenance { return true }
+            return false
+        }.sorted { $0.recordedAt < $1.recordedAt }
+        return VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
+            TelemetryReadout(reading: estimate) { Text("\($0, specifier: "%.1f") Wh usable") }
+            if case .estimated(let confidence, let count) = estimate.provenance {
+                Text("\(confidence.formatted(.percent.precision(.fractionLength(0)))) confidence · \(count) samples")
+                    .drawerNote().padding(DesignSystem.Spacing.sm)
+                    .background(P.surface2, in: DesignSystem.Metrics.capsule)
+            }
+            if let last = history.last {
+                Text("Usable Wh over time").drawerNote().provenancePill(for: last.usableWh)
+                Chart(history) { observation in
+                    if let wh = observation.usableWh.value {
+                        LineMark(x: .value("Date", observation.recordedAt), y: .value("Wh", wh))
+                            .symbol(.circle).foregroundStyle(P.regen)
+                    }
+                }
+                .chartYScale(domain: .automatic(includesZero: false))
+                .drawerPlot()
+            } else {
+                Text("Capacity estimates will appear as the model learns from rides.").drawerNote()
+            }
+        }
+    }
+}
+
+#Preview("Battery offline") {
+    BatteryHealthView(ride: CockpitRide())
+        .modelContainer(for: IntelligenceProfile.self, inMemory: true)
+}
