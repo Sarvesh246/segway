@@ -205,11 +205,11 @@ extension CoreBluetoothGATTLink: CBPeripheralDelegate {
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: (any Error)?) {
         let pBox = Box(value: peripheral)
-        let uuid = characteristic.uuid
+        let uuid = characteristic.uuid.uuidString
         let notifying = characteristic.isNotifying
         let ok = error == nil
         MainActor.assumeIsolated {
-            guard let session = activeSession, uuid == notifyChar?.uuid else { return }
+            guard let session = activeSession, uuid == notifyChar?.uuid.uuidString else { return }
             guard ok, notifying else { emit(session, .failed(.unavailable)); return }
             let type: CBCharacteristicWriteType = writeWithResponse ? .withResponse : .withoutResponse
             let maxBytes = max(20, pBox.value.maximumWriteValueLength(for: type))
