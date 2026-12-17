@@ -20,7 +20,7 @@ final class SegmentPerformanceStoreTests: XCTestCase {
     }
 
     func testDismountInvariantAndRepeatedDeviationMemory() async throws {
-        try await MainActor.run {
+        try await MainActor.run { [tz] in
             let container = try ModelContainer(for: SegmentStat.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
             let store = SegmentPerformanceStore(modelContext: container.mainContext)
             let now = Date()
