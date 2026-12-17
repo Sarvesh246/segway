@@ -55,13 +55,13 @@ struct ItineraryLocalCosts: LocalCosts {
                     id: fwdID, tail: tail, head: head, reverseID: revID,
                     points: [fromPoint, target],
                     meters: est(segMeters), seconds: est(segMeters / speedMPS),
-                    meanWh: wh, sigmaWh: wh.map { $0 * 0.15 }
+                    meanWh: wh, sigmaWh: wh.map { $0 * 0.15 }, samples: 1
                 ))
                 arcs.append(PathArc(
                     id: revID, tail: head, head: tail, reverseID: fwdID,
                     points: [target, fromPoint],
                     meters: est(segMeters), seconds: est(segMeters / speedMPS),
-                    meanWh: wh, sigmaWh: wh.map { $0 * 0.15 }
+                    meanWh: wh, sigmaWh: wh.map { $0 * 0.15 }, samples: 1
                 ))
             }
         }
