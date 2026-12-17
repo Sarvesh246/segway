@@ -10,6 +10,9 @@ enum E3Reference {
         case ("odometer", "0x20B7", "38380000"): true
         case ("ambient_eco", "0x208A", "0100"): true
         case ("ambient_sport", "0x208C", "0300"): true
+        case ("charge_cycles", "0x0759", "0000"): true
+        case ("controller_temp", "0x203E", "c800"): true
+        case ("battery_temp", "0x0796", "13001300"): true
         default: false
         }
     }

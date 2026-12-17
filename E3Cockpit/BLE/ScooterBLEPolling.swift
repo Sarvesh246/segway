@@ -68,6 +68,21 @@ extension ScooterBLEActor {
         let sportEffect = await read(.ambientSport, session: id, fast: false)
         guard session == id else { return }
         latest.ambient.sport = sportEffect
+        let tailLight = await read(.tailLightMode, session: id, fast: false)
+        guard session == id else { return }
+        latest.tailLightMode = tailLight
+        let guardMode = await read(.guardModeEnabled, session: id, fast: false)
+        guard session == id else { return }
+        latest.guardModeEnabled = guardMode
+        let cycles = await read(.cycles, session: id, fast: false)
+        guard session == id else { return }
+        latest.chargeCycles = cycles
+        let controllerTemp = await read(.controllerCelsius, session: id, fast: false)
+        guard session == id else { return }
+        latest.controllerTemperatureCelsius = controllerTemp
+        let batteryTemp = await read(.batteryCelsius, session: id, fast: false)
+        guard session == id else { return }
+        latest.batteryTemperatureCelsius = batteryTemp
     }
 
     private func poll(every interval: Duration, _ work: @escaping @Sendable (ScooterBLEActor) async -> Void) {

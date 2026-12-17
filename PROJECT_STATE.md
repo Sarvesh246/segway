@@ -9,6 +9,7 @@
 - Poll speed from rest, publish charge, voltage, odometer, cell groups, ambient lighting state and all four modes. Authenticated
   notifications advance the counter. Fully sent reads get one retry with a new counter.
 - Scoped Drive ambient effect WRITE_NR (0x208B) validates fresh zero speed, master enabled, no duplicates, and a persisted 30-second cooldown, then verifies via 350ms readback.
+- Hardware A/B verification on the parked E3 Pro confirmed Eco/Drive/Sport ride modes (0x2075: 3/1/2), Master ambient (0x208D: 0/1), Eco ambient (0x208A: Breathing=1, Flowing=2), Sport ambient (0x208C: Breathing=1, Rainbow=3), Tail Light Mode (0x207A: Flashing=0, Always On=1), Guard Mode (0x20B2 bit 0x0002), charge cycles (0x0759), controller temperature (0x203E), and dual BMS temperatures (0x0796).
 
 ## Branding
 - Segway + uses the silver road emblem with a central plus in Assets.xcassets/AppIcon.

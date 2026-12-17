@@ -49,6 +49,16 @@ struct AmbientEffectsSection: View {
                     Text($0.label)
                 }
             }
+            LabeledContent("Tail light") {
+                TelemetryReadout(reading: ride.data.telemetry.tailLightMode.displayed(connected: connected), font: F.detail) {
+                    Text($0.label)
+                }
+            }
+            LabeledContent("Guard mode") {
+                TelemetryReadout(reading: ride.data.telemetry.guardModeEnabled.displayed(connected: connected), font: F.detail) {
+                    Text($0 ? "On" : "Off")
+                }
+            }
             Picker("Drive effect", selection: $selectedEffect) {
                 ForEach(AmbientEffect.allCases, id: \.self) { effect in
                     Text(effect.label).tag(effect)

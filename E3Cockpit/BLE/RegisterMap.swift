@@ -53,7 +53,11 @@ extension RegisterKey where T == Bool {
 }
 
 extension RegisterKey where T == Int {
-    static var cycles: Self { Self(metric: "charge_cycles") }
+    static var cycles: Self {
+        Self(metric: "charge_cycles", expected: .init(board: 7, register: 0x59, length: 2)) {
+            Int(word($0))
+        }
+    }
 }
 
 extension RegisterKey where T == [Double] {

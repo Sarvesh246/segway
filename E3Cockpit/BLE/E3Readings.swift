@@ -71,8 +71,22 @@ extension RegisterKey where T == Double {
 
     static var currentAmps: Self { Self(metric: "current") }
     static var powerWatts: Self { Self(metric: "power_watts") }
-    static var batteryCelsius: Self { Self(metric: "temps") }
-    static var controllerCelsius: Self { Self(metric: "temps") }
+    static var batteryCelsius: Self {
+        Self(metric: "battery_temp", expected: .init(board: 7, register: 0x96, length: 4)) {
+            let s1 = Double(Int16(bitPattern: word($0)))
+            let s2 = Double(Int16(bitPattern: word($0.dropFirst(2))))
+            let avg = (s1 + s2) / 2
+            guard (-40...100).contains(avg) else { throw RegisterError.invalidValue }
+            return avg
+        }
+    }
+    static var controllerCelsius: Self {
+        Self(metric: "controller_temp", expected: .init(board: 32, register: 0x3E, length: 2)) {
+            let celsius = Double(Int16(bitPattern: word($0))) / 10
+            guard (-40...120).contains(celsius) else { throw RegisterError.invalidValue }
+            return celsius
+        }
+    }
 }
 
 extension RegisterKey where T == Bool {
@@ -81,6 +95,21 @@ extension RegisterKey where T == Bool {
             let value = word($0)
             guard value == 0 || value == 1 else { throw RegisterError.invalidValue }
             return value == 1
+        }
+    }
+
+    static var guardModeEnabled: Self {
+        Self(metric: "guard_mode", expected: .init(board: 32, register: 0xB2, length: 2)) {
+            (word($0) & 0x0002) != 0
+        }
+    }
+}
+
+extension RegisterKey where T == TailLightMode {
+    static var tailLightMode: Self {
+        Self(metric: "tail_light_mode", expected: .init(board: 32, register: 0x7A, length: 2)) {
+            guard let mode = TailLightMode(rawValue: word($0)) else { throw RegisterError.invalidValue }
+            return mode
         }
     }
 }

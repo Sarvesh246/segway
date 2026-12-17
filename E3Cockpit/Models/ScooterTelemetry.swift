@@ -24,6 +24,18 @@ enum AmbientEffect: UInt16, Codable, CaseIterable, Sendable {
     }
 }
 
+enum TailLightMode: UInt16, Codable, CaseIterable, Sendable {
+    case flashing = 0
+    case alwaysOn = 1
+
+    var label: String {
+        switch self {
+        case .flashing: "Flashing"
+        case .alwaysOn: "Always On"
+        }
+    }
+}
+
 struct AmbientLighting: Codable, Equatable, Sendable {
     var enabled: ProvenancedValue<Bool>
     var eco: ProvenancedValue<AmbientEffect>
@@ -72,7 +84,9 @@ struct ScooterTelemetry: Codable, Equatable, Sendable {
         return rideMode.map { $0.rawValue.capitalized }
     }
     var isLocked: ProvenancedValue<Bool>
+    var guardModeEnabled: ProvenancedValue<Bool> = .unavailable(reason: "Unavailable")
     var isHeadlightOn: ProvenancedValue<Bool>
+    var tailLightMode: ProvenancedValue<TailLightMode> = .unavailable(reason: "Unavailable")
     var underglow: ProvenancedValue<RGBUnderglow>
     var ambient: AmbientLighting = .unavailable(reason: "Unavailable")
     var odometerMiles: ProvenancedValue<Double>
@@ -91,7 +105,9 @@ struct ScooterTelemetry: Codable, Equatable, Sendable {
             batteryTemperatureCelsius: .unavailable(reason: reason),
             rideMode: .unavailable(reason: reason),
             isLocked: .unavailable(reason: reason),
+            guardModeEnabled: .unavailable(reason: reason),
             isHeadlightOn: .unavailable(reason: reason),
+            tailLightMode: .unavailable(reason: reason),
             underglow: .unavailable(reason: reason),
             ambient: .unavailable(reason: reason),
             odometerMiles: .unavailable(reason: reason),

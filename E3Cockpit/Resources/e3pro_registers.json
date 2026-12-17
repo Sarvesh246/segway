@@ -115,10 +115,10 @@
       "register": 138,
       "length": 2,
       "verification": {
-        "method": "hardware-reference",
-        "observed": "Eco ambient effect Breathing (0100) observed while Drive was isolated.",
+        "method": "owner-confirmed-single-variable-diff",
+        "observed": "Owner changed Eco ambient effect from Breathing (0100) to Flowing (0200) in Segway Mobility.",
         "before_hex": "0100",
-        "after_hex": "0100"
+        "after_hex": "0200"
       }
     },
     {
@@ -145,10 +145,85 @@
       "register": 140,
       "length": 2,
       "verification": {
-        "method": "hardware-reference",
-        "observed": "Sport ambient effect Rainbow (0300) observed while Drive was isolated.",
+        "method": "owner-confirmed-single-variable-diff",
+        "observed": "Owner changed Sport ambient effect from Rainbow (0300) to Breathing (0100) in Segway Mobility.",
         "before_hex": "0300",
-        "after_hex": "0300"
+        "after_hex": "0100"
+      }
+    },
+    {
+      "metric": "tail_light_mode",
+      "address": "0x207A",
+      "access": "read",
+      "provenance": "measured",
+      "board": 32,
+      "register": 122,
+      "length": 2,
+      "verification": {
+        "method": "owner-confirmed-single-variable-diff",
+        "observed": "Owner changed tail light setting from Flashing (0000) to Always On (0100) in Segway Mobility.",
+        "before_hex": "0000",
+        "after_hex": "0100"
+      }
+    },
+    {
+      "metric": "guard_mode",
+      "address": "0x20B2",
+      "access": "read",
+      "provenance": "measured",
+      "board": 32,
+      "register": 178,
+      "length": 2,
+      "verification": {
+        "method": "owner-confirmed-single-variable-diff",
+        "observed": "Owner enabled Guard Mode in Segway Mobility; bit 1 (0x0002) toggled from 0008 to 0208.",
+        "before_hex": "0008",
+        "after_hex": "0208"
+      }
+    },
+    {
+      "metric": "charge_cycles",
+      "address": "0x0759",
+      "access": "read",
+      "provenance": "measured",
+      "board": 7,
+      "register": 89,
+      "length": 2,
+      "verification": {
+        "method": "hardware-reference",
+        "observed": "0 charge cycles read from BMS on parked E3 Pro.",
+        "before_hex": "0000",
+        "after_hex": "0000"
+      }
+    },
+    {
+      "metric": "controller_temp",
+      "address": "0x203E",
+      "access": "read",
+      "provenance": "measured",
+      "board": 32,
+      "register": 62,
+      "length": 2,
+      "verification": {
+        "method": "hardware-reference",
+        "observed": "20.0 C controller temperature (c800) read from MCU on parked E3 Pro.",
+        "before_hex": "c800",
+        "after_hex": "c800"
+      }
+    },
+    {
+      "metric": "battery_temp",
+      "address": "0x0796",
+      "access": "read",
+      "provenance": "measured",
+      "board": 7,
+      "register": 150,
+      "length": 4,
+      "verification": {
+        "method": "hardware-reference",
+        "observed": "19 C dual BMS temperature sensors (13001300) read on parked E3 Pro.",
+        "before_hex": "13001300",
+        "after_hex": "13001300"
       }
     }
   ]
