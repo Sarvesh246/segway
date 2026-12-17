@@ -19,28 +19,27 @@ final class SegmentPerformanceStoreTests: XCTestCase {
         XCTAssertEqual(TimeRegime.classify(date: weekend, timeZone: tz), .weekend)
     }
 
+    @MainActor
     func testDismountInvariantAndRepeatedDeviationMemory() async throws {
-        try await MainActor.run {
-            let container = try ModelContainer(for: SegmentStat.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-            let store = SegmentPerformanceStore(modelContext: container.mainContext)
-            let now = Date()
+        let container = try ModelContainer(for: SegmentStat.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let store = SegmentPerformanceStore(modelContext: container.mainContext)
+        let now = Date()
 
-            store.applyZoneRule(.dismount, for: "quad_walk", at: now, timeZone: tz)
-            for _ in 0..<5 {
-                _ = store.observe(segmentHash: "quad_walk", at: now, timeZone: tz, observedSpeedMPH: 18.0, observedWhPerMile: 20.0)
-            }
-            let est = store.estimateOnMain(segmentHash: "quad_walk", at: now, timeZone: tz, fallbackSpeedMPH: 15.0, fallbackWhPerMile: 15.0)
-            XCTAssertTrue(est.requiresDismount)
-            XCTAssertLessThanOrEqual(est.speedMPH.value ?? 99, SegmentPerformanceStore.walkingSpeedMPH)
-            XCTAssertEqual(est.confidenceTier, .medium)
-
-            for _ in 0..<3 {
-                store.recordDeviation(avoidedHash: "slow_path", chosenHash: "bike_lane", at: now, timeZone: tz)
-            }
-            let avoided = store.estimateOnMain(segmentHash: "slow_path", at: now, timeZone: tz, fallbackSpeedMPH: 15, fallbackWhPerMile: 15)
-            let preferred = store.estimateOnMain(segmentHash: "bike_lane", at: now, timeZone: tz, fallbackSpeedMPH: 15, fallbackWhPerMile: 15)
-            XCTAssertEqual(avoided.preferenceMultiplier, 1.35, accuracy: 0.001)
-            XCTAssertEqual(preferred.preferenceMultiplier, 0.85, accuracy: 0.001)
+        store.applyZoneRule(.dismount, for: "quad_walk", at: now, timeZone: tz)
+        for _ in 0..<5 {
+            _ = store.observe(segmentHash: "quad_walk", at: now, timeZone: tz, observedSpeedMPH: 18.0, observedWhPerMile: 20.0)
         }
+        let est = store.estimateOnMain(segmentHash: "quad_walk", at: now, timeZone: tz, fallbackSpeedMPH: 15.0, fallbackWhPerMile: 15.0)
+        XCTAssertTrue(est.requiresDismount)
+        XCTAssertLessThanOrEqual(est.speedMPH.value ?? 99, SegmentPerformanceStore.walkingSpeedMPH)
+        XCTAssertEqual(est.confidenceTier, .medium)
+
+        for _ in 0..<3 {
+            store.recordDeviation(avoidedHash: "slow_path", chosenHash: "bike_lane", at: now, timeZone: tz)
+        }
+        let avoided = store.estimateOnMain(segmentHash: "slow_path", at: now, timeZone: tz, fallbackSpeedMPH: 15, fallbackWhPerMile: 15)
+        let preferred = store.estimateOnMain(segmentHash: "bike_lane", at: now, timeZone: tz, fallbackSpeedMPH: 15, fallbackWhPerMile: 15)
+        XCTAssertEqual(avoided.preferenceMultiplier, 1.35, accuracy: 0.001)
+        XCTAssertEqual(preferred.preferenceMultiplier, 0.85, accuracy: 0.001)
     }
 }
