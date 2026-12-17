@@ -198,7 +198,7 @@ final class BLEPhase1ActorTests: XCTestCase, @unchecked Sendable {
         link.openAccWakesPayload = Data([0x5F, 0x00])
         let actor = ScooterBLEActor(link: link, registers: try .bundled())
         try await actor.connect(device: UUID(), pairing: BLETestData.pairing)
-        for _ in 0..<250 {
+        for _ in 0..<400 {
             let sample = await actor.snapshot().3
             if sample.isScooterAwake.live == false { break }
             try await Task.sleep(for: .milliseconds(25))

@@ -23,6 +23,11 @@ extension ScooterBLEActor {
         }
     }
 
+    func stopPolling() {
+        pollTasks.forEach { $0.cancel() }
+        pollTasks.removeAll()
+    }
+
     private func sampleCells(_ id: UUID) async {
         guard latest.isScooterAwake.live != false else { return }
         let cells = await read(.cellsVolts, session: id, fast: false)
@@ -46,10 +51,17 @@ extension ScooterBLEActor {
     }
 
     private func sampleDashboard(_ id: UUID) async {
-        let charge = await read(.socPercent, session: id, fast: false)
+        let hasSOC = (try? registers.resolve(.socPercent)) != nil
+        let hasGear = (try? registers.resolve(.gear)) != nil
+        guard hasSOC || hasGear else { return }
+        let charge: ProvenancedValue<Int> = hasSOC ? await read(.socPercent, session: id, fast: false) : .unavailable(reason: "Unmapped")
         guard session == id else { return }
         if charge.live != nil { latest.stateOfChargePercent = charge }
-        let gear = await read(.gear, session: id, fast: false)
+        if hasSOC && charge.live == nil {
+            await sampleStandby(id)
+            return
+        }
+        let gear: ProvenancedValue<ScooterGear> = hasGear ? await read(.gear, session: id, fast: false) : .unavailable(reason: "Unmapped")
         guard session == id else { return }
         if gear.live != nil {
             latest.walkMode = gear.map { $0 == .walk }

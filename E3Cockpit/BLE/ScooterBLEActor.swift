@@ -82,7 +82,7 @@ actor ScooterBLEActor {
         let pending = queue.removeFirst()
         if pending.request.opcode == .writeNR || pending.request.opcode == .openAcc {
             let bleCommand = pending.request.destination == ScooterBLEConstants.ble
-            let standbySafe = bleCommand && latest.isScooterAwake.live == false && isRiding != true
+            let standbySafe = bleCommand && (pending.request.opcode == .openAcc || latest.isScooterAwake.live == false) && isRiding != true
             guard handshake.state == .ready, (hasFreshZeroSpeed || standbySafe) else {
                 pending.wait.resume(throwing: AmbientDispatchError.movingOrStaleSpeed)
                 pumpQueue(); return

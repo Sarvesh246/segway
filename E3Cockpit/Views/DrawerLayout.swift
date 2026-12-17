@@ -20,6 +20,7 @@ struct DrawerLayout<Content: View>: View {
             .foregroundStyle(DesignSystem.Palette.textPrimary)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }

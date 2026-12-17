@@ -144,6 +144,7 @@ final class AmbientEffectsTests: XCTestCase {
     func testMotionBetweenQueueAndDispatchBlocksWrite() async throws {
         let suite = makeSuite()
         let (actor, link) = try await connectedActor(suite: suite, drive: 2, enabled: 1)
+        await actor.stopPolling()
         link.holdReplies = true
         let readTask = Task { await actor.read(.socPercent) }
         try await Task.sleep(for: .milliseconds(15))
