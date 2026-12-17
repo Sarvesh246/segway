@@ -14,8 +14,8 @@ final class AppStateTests: XCTestCase {
 
         appState.applyLiveTelemetry(telemetry, tx: 4, rx: 3, rttMs: 18.5)
         XCTAssertTrue(appState.isBLEConnected)
-        XCTAssertEqual(appState.txCounter, 4)
-        XCTAssertEqual(appState.rxCounter, 3)
+        XCTAssertEqual(appState.txCounter.value, 4)
+        XCTAssertEqual(appState.rxCounter.value, 3)
 
         appState.handleBLEDisconnected(at: measuredAt.addingTimeInterval(10), reason: "Link lost")
         XCTAssertFalse(appState.isBLEConnected)
