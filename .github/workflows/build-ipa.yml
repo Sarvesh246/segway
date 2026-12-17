@@ -25,9 +25,11 @@ jobs:
             -destination "id=$DEVICE" -resultBundlePath TestResults.xcresult CODE_SIGNING_ALLOWED=NO
 
       - name: Export phone layout previews
+        if: always() && hashFiles('TestResults.xcresult/Info.plist') != ''
         run: xcrun xcresulttool export attachments --path TestResults.xcresult --output-path previews
 
       - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('previews/*.png') != ''
         with:
           name: phone-layouts
           path: previews/*.png

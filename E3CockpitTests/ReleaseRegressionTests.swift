@@ -46,29 +46,46 @@ final class ReleaseRegressionTests: XCTestCase {
         XCTAssertNil(ride.planning.maps[.oneWay]?.bands)
     }
 
-    func testPhoneLayouts() throws {
+    func testPhoneLayouts() async throws {
         let ride = CockpitRide()
         for width in [320, 390, 430] {
             let size = CGSize(width: width, height: width == 320 ? 548 : 760)
-            try render(ParkedDashboardView(send: { _ in }, openCockpit: {}), size, "Parked")
-            try render(CockpitHUDView(ride: ride, exit: {}), size, "Cockpit")
+            try await render(ParkedDashboardView(send: { _ in }, openCockpit: {}), size, "Parked")
+            try await render(CockpitHUDView(ride: ride, exit: {}), size, "Cockpit")
         }
         ride.data.connected = true
+        ride.data.telemetry.rideMode = .measured(.drive, at: .now)
+        ride.data.telemetry.powerWatts = .measured(420, at: .now)
+        ride.positiveMeansDraw = true
+        ride.thermal = .measured(.normal, at: .now)
+        ride.data.reserve = .estimated(15, confidence: 0.5, sampleCount: 0)
         ride.data.telemetry.speedMPH = .measured(12, at: .now)
         ride.data.telemetry.stateOfChargePercent = .measured(70, at: .now)
-        try render(CockpitHUDView(ride: ride, exit: {}), CGSize(width: 390, height: 760), "Moving")
-        try render(CockpitHUDView(ride: ride, exit: {}), CGSize(width: 760, height: 320), "Landscape")
+        try await render(CockpitHUDView(ride: ride, exit: {}), CGSize(width: 390, height: 760), "Moving")
+        try await render(CockpitHUDView(ride: ride, exit: {}), CGSize(width: 760, height: 320), "Landscape")
     }
 
-    private func render(_ content: some View, _ size: CGSize, _ title: String) throws {
-        let host = UIHostingController(rootView: content.preferredColorScheme(.dark))
+    private func render(_ content: some View, _ size: CGSize, _ title: String) async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let parent = UIViewController()
+        window.rootViewController = parent
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let host = UIHostingController(rootView: content.environment(\.colorScheme, .dark))
+        host.safeAreaRegions = []
+        parent.addChild(host)
+        parent.view.addSubview(host.view)
         host.view.frame = CGRect(origin: .zero, size: size)
+        host.didMove(toParent: parent)
+        try await Task.sleep(for: .milliseconds(180))
         host.view.layoutIfNeeded()
-        let image = UIGraphicsImageRenderer(size: size).image { context in
-            host.view.layer.render(in: context.cgContext)
+        let image = UIGraphicsImageRenderer(size: size).image { _ in
+            host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
         }
         let data = try XCTUnwrap(image.pngData())
-        XCTAssertGreaterThan(data.count, 1000)
+        // Uniform backgrounds compress to a small fraction of the pixel count.
+        XCTAssertGreaterThan(data.count, Int(image.size.width * image.size.height * image.scale * image.scale / 65))
         let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.png")
         attachment.name = "\(title)-\(Int(size.width)).png"
         attachment.lifetime = .keepAlways

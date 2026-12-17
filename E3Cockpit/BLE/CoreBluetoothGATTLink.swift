@@ -174,7 +174,7 @@ extension CoreBluetoothGATTLink: CBPeripheralDelegate {
         MainActor.assumeIsolated {
             let p = box.value
             guard p === activePeripheral else { return }
-            guard ok, activeSession != nil, let services = p.services, !services.isEmpty else {
+            guard ok, let session = activeSession, let services = p.services, !services.isEmpty else {
                 if let session = activeSession { emit(session, .failed(.unavailable)) }
                 return
             }

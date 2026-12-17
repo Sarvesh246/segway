@@ -26,6 +26,8 @@ targets:
     info:
       path: E3Cockpit/Info.plist
       properties:
+        CFBundleShortVersionString: "1.1.0"
+        CFBundleVersion: "2"
         GoogleMapsAPIKey: $(GOOGLE_MAPS_API_KEY)
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
@@ -39,6 +41,7 @@ targets:
         NSRemindersFullAccessUsageDescription: Copilot reads incomplete reminders and locations to plan errands due this week.
     settings:
       base:
+        TARGETED_DEVICE_FAMILY: "1"
         PRODUCT_BUNDLE_IDENTIFIER: com.e3cockpit.app
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
   E3CockpitTests:
