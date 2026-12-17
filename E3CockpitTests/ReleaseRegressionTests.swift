@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 import XCTest
 @testable import E3Cockpit
 
@@ -48,11 +49,18 @@ final class ReleaseRegressionTests: XCTestCase {
 
     func testPhoneLayouts() async throws {
         let ride = CockpitRide()
+        ride.send = { _ in }
         for width in [320, 390, 430] {
             let size = CGSize(width: width, height: width == 320 ? 548 : 760)
             try await render(ParkedDashboardView(send: { _ in }, openCockpit: {}), size, "Parked")
             try await render(CockpitHUDView(ride: ride, exit: {}), size, "Cockpit")
         }
+        let store = try ModelContainer(for: IntelligenceProfile.self, TripTemplate.self,
+                                       configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let phone = CGSize(width: 390, height: 760)
+        try await render(BatteryHealthView(ride: ride).modelContainer(store), phone, "Battery")
+        try await render(ControlsPresetsSheet(ride: ride), phone, "Controls")
+        try await render(ScooterMapView(ride: ride).modelContainer(store), phone, "Map")
         ride.data.connected = true
         ride.data.telemetry.rideMode = .measured(.drive, at: .now)
         ride.data.telemetry.powerWatts = .measured(420, at: .now)

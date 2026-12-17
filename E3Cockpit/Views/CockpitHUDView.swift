@@ -17,18 +17,21 @@ struct CockpitHUDView: View {
             let maps = GoogleMapBridgeView.configured
             VStack(spacing: S.sm) {
                 banner
-                if wide && maps {
+                if !maps && ride.stop == nil && ride.data.telemetry.speedMPH.value == nil {
+                    CockpitStandby(ride: ride, wide: wide, exit: exit)
+                } else if wide && maps {
                     HStack(spacing: S.sm) {
                         CockpitInstruments(ride: ride, expanded: true)
                             .frame(width: bounds.size.width * DesignSystem.HUD.stripFraction)
                         navigationMap
                     }
                 } else {
-                    CockpitInstruments(ride: ride, expanded: !maps && !wide)
+                    CockpitInstruments(ride: ride, expanded: !maps && !wide && ride.stop == nil)
                     if maps || ride.stop != nil { navigationMap }
                 }
                 if !ride.data.moving && (ride.stop != nil || ride.headlight != nil || maps) { controls }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .padding(.horizontal, S.md).padding(.bottom, S.sm)
         }
         .foregroundStyle(P.textPrimary).font(F.detail).monospacedDigit()

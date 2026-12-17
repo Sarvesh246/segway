@@ -75,7 +75,8 @@ enum DesignSystem {
         static let fit: CGFloat = 0.45
         static let gaugeLimitWatts = 1_000.0 // Display scale only.
         static let centerWidth = Metrics.hairlineWidth * 2
-        static let controlRowWidth = Metrics.minimumTouchTarget * 4 + Spacing.xs * 3
+        static let arcFraction: CGFloat = 0.75
+        static let speedScaleMPH = 25.0 // Dial scale only. The numeric reading is never capped.
     }
 
     enum Typography {

@@ -68,7 +68,7 @@ struct ParkedStatus: View {
                 if data.connected {
                     Button { send?(.release) } label: {
                         Text("Release to Segway App").foregroundStyle(P.powerDrawAccent).gloveTapTarget()
-                    }.disabled(!data.stopped || send == nil)
+                    }.disabled(data.moving || send == nil)
                 } else {
                     Button { send?(.connectBLE) } label: {
                         Text(connecting ? "Connecting…" : "Connect").foregroundStyle(P.powerDrawAccent).gloveTapTarget()

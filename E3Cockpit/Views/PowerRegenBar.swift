@@ -47,34 +47,27 @@ struct CockpitInstruments: View {
         let charge = data.telemetry.stateOfChargePercent.displayed(connected: data.connected)
         let layout = expanded ? AnyLayout(VStackLayout(spacing: S.lg)) : AnyLayout(HStackLayout(spacing: S.md))
         layout {
-            VStack(spacing: S.xs) {
-                Text(speed.value.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—")
-                    .font(expanded ? DesignSystem.HUD.speed : DesignSystem.HUD.compactSpeed)
-                    .foregroundStyle(speed.provenance.isStale ? P.staleText : P.textPrimary)
-                Text("MPH · \(speed.provenance.hudLabel)").foregroundStyle(speed.provenance.tint)
-            }
-            .frame(maxWidth: .infinity).accessibilityElement(children: .combine)
-            if expanded && !data.connected && speed.value == nil {
-                Image("e3pro_base").resizable().scaledToFit()
-                    .frame(maxHeight: DesignSystem.Dashboard.heroHeight).accessibilityHidden(true)
-            }
+            SpeedInstrument(speed: speed, expanded: expanded)
             VStack(alignment: .leading, spacing: S.sm) {
-                if let percent = charge.value {
-                    Label("\(percent, format: .number.precision(.fractionLength(0)))% · \(charge.provenance.hudLabel)",
-                          systemImage: "battery.75percent").font(F.detail).foregroundStyle(charge.provenance.tint)
-                }
-                if let modeName = mode.value?.rawValue {
-                    Text("\(modeName.capitalized) · \(mode.provenance.hudLabel)").foregroundStyle(mode.provenance.tint)
+                let row = expanded ? AnyLayout(HStackLayout(spacing: S.sm)) : AnyLayout(VStackLayout(alignment: .leading, spacing: S.xs))
+                row {
+                    if let percent = charge.value {
+                        Label("\(percent, format: .number.precision(.fractionLength(0)))% · \(charge.provenance.hudLabel)",
+                              systemImage: "battery.75percent").font(F.detail).foregroundStyle(charge.provenance.tint)
+                    }
+                    if expanded { Spacer(minLength: 0) }
+                    if let modeName = mode.value?.rawValue {
+                        Text("\(modeName.capitalized) · \(mode.provenance.hudLabel)").foregroundStyle(mode.provenance.tint)
+                    }
                 }
                 if ride.watts.value != nil { PowerRegenBar(watts: ride.watts) }
-                if data.reserve.value != nil { reserve }
-                if ride.thermal.value != nil { thermal }
+                row {
+                    if data.reserve.value != nil { reserve }
+                    if ride.thermal.value != nil { thermal }
+                }
                 if charge.value == nil && mode.value == nil && ride.watts.value == nil {
                     Label(data.connected ? "Awaiting telemetry" : "Telemetry offline", systemImage: "antenna.radiowaves.left.and.right")
                         .font(F.detail).foregroundStyle(P.textSecondary)
-                    if expanded && !data.connected {
-                        Text("Exit free ride to connect your E3 Pro.").foregroundStyle(P.textSecondary)
-                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: expanded ? .center : .leading)
@@ -117,6 +110,42 @@ struct CockpitInstruments: View {
             Text(source.hudLabel).foregroundStyle(source.tint)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct SpeedInstrument: View {
+    private typealias P = DesignSystem.Palette
+    private typealias H = DesignSystem.HUD
+    @AppStorage("controls.metric") private var metric = false
+    let speed: ProvenancedValue<Double>
+    let expanded: Bool
+
+    var body: some View {
+        let reading = speed.map { metric ? $0 * 1.609344 : $0 }
+        ZStack {
+            if expanded {
+                let stroke = StrokeStyle(lineWidth: DesignSystem.Spacing.sm, lineCap: .round)
+                ZStack {
+                    Circle().trim(from: 0, to: H.arcFraction).stroke(P.surface2, style: stroke)
+                    if let value = speed.value, value.isFinite, value > 0 {
+                        Circle().trim(from: 0, to: H.arcFraction * CGFloat(min(1, value / H.speedScaleMPH)))
+                            .stroke(speed.provenance.isStale ? P.stale : P.powerDrawAccent, style: stroke)
+                    }
+                }
+                .rotationEffect(.degrees(135))
+                .padding(DesignSystem.Spacing.sm)
+                .accessibilityHidden(true)
+            }
+            VStack(spacing: DesignSystem.Spacing.xs) {
+                Text(reading.value.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—")
+                    .font(expanded ? H.speed : H.compactSpeed)
+                    .foregroundStyle(speed.provenance.isStale ? P.staleText : P.textPrimary)
+                Text((metric ? "KM/H" : "MPH") + " · " + speed.provenance.hudLabel)
+                    .foregroundStyle(speed.provenance.tint)
+            }
+        }
+        .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
     }
 }
