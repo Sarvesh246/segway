@@ -19,6 +19,14 @@ struct RideMap: View {
     @State private var position: MapCameraPosition = .automatic
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    static func walkBack(to rack: ParkedCardItem) {
+        guard rack.coordinate.isValid else { return }
+        let item = MKMapItem(location: .init(latitude: rack.coordinate.latitude, longitude: rack.coordinate.longitude),
+                             address: nil)
+        item.name = rack.title
+        item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
+    }
+
     static func distance(for zoom: Float) -> Double {
         zoom >= 16 ? 440 : 2_000
     }
@@ -58,7 +66,7 @@ struct RideMap: View {
                                 .foregroundStyle(P.canvas).padding(DesignSystem.Spacing.sm)
                                 .background(pin.isRack ? P.regen : P.powerDraw, in: Circle())
                         }.disabled(pin.optionID == nil || onSelect == nil)
-                    }
+                    }.annotationTitles(layers.racks.count > 3 ? .hidden : .visible)
                 }
                 if showPosition {
                     Annotation("Your location", coordinate: camera.target.mapPoint) {

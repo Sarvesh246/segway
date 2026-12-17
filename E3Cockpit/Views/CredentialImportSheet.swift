@@ -59,7 +59,7 @@ struct CredentialImportSheet: View {
         VStack(alignment: .leading, spacing: S.sm) {
             Text("Scan Pairing QR Code")
                 .font(F.reading)
-            Text("Scan your scooter pairing QR code once. After pairing, Segway + connects automatically whenever you open the app.")
+            Text("Pair first in Segway Mobility, then close it. Scan a pairing code containing your serial and pairing password, or paste the private link below. A serial label alone won’t work.")
                 .font(F.pill)
                 .foregroundStyle(P.textSecondary)
             if cameraAuthorized && scannerActive {
@@ -78,7 +78,7 @@ struct CredentialImportSheet: View {
                 HStack {
                     Image(systemName: "qrcode.viewfinder")
                         .foregroundStyle(P.textSecondary)
-                    Text(cameraAuthorized ? "QR captured" : "Camera access unavailable — paste payload below")
+                    Text(cameraAuthorized ? "QR captured" : "Camera unavailable. Paste your link below.")
                         .font(F.pill)
                         .foregroundStyle(P.textSecondary)
                     Spacer()
@@ -99,7 +99,7 @@ struct CredentialImportSheet: View {
         VStack(alignment: .leading, spacing: S.sm) {
             Text("Pairing link")
                 .font(F.reading)
-            SecureField("Paste link, JSON or serial:password", text: $rawPayload)
+            SecureField("Paste private pairing link", text: $rawPayload)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .font(F.detail.monospacedDigit())
@@ -131,7 +131,7 @@ struct CredentialImportSheet: View {
             onImported?(parsed)
         } catch {
             isError = true
-            statusMessage = "Invalid QR payload: \(error)"
+            statusMessage = "Couldn’t save this pairing. Check that the code contains both the serial and password, then try again."
         }
     }
 }

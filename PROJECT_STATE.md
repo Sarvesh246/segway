@@ -1,55 +1,40 @@
-# E3Cockpit Project State
+# E3Cockpit project state
 
-**Updated** 2026-12-17 · Segway + for iPhone 1.1.6 (7)
+**Updated 2026-12-17 · Segway + 1.2.0 (8)**
 
-## Pairing
-- Import a serial and password link using the secure field. The serial is the fallback BLE name.
-- Discovery checks connected peripherals and cached bonded UUIDs immediately before scanning. Uncertain matches need selection.
-- Auto-connect on app launch/foreground (and transient reconnect on drop) pairs automatically with saved credentials unless paused for Segway Mobility.
-- Standby polling keeps the BLE session alive on `BLE 0x21` (`0x4D` `rAccState`, `0x1C` `rLock`) when the scooter controller (`0x20`) is asleep, and `openAcc` (`0x6A`) wakes the scooter.
-- Confirmed serial match and stored-password authentication on the parked E3 Pro from Windows.
-- Poll speed from rest, publish charge, voltage, odometer, cell groups, ambient lighting state and all four modes. Authenticated
-  notifications advance the counter. Fully sent reads get one retry with a new counter.
-- Stationary-only `WRITE_NR` controls with 350ms readback cover ride mode (`0x2075`/`0x2077`), ambient master (`0x208D`), Eco/Drive/Sport ambient effects (`0x208A`/`0x208B`/`0x208C`, 30s cooldown), tail light mode (`0x207A`), lock/unlock (`0x2070`/`0x2071`/`0x211C`), and ride preferences (`0x207F`/`0x2076`/`0x20F3`).
-- Hardware A/B verification on the parked E3 Pro confirmed Eco/Drive/Sport ride modes (0x2075: 3/1/2), Master ambient (0x208D: 0/1), Eco ambient (0x208A: Breathing=1, Flowing=2), Sport ambient (0x208C: Breathing=1, Rainbow=3), Tail Light Mode (0x207A: Flashing=0, Always On=1), Guard Mode (0x20B2 bit 0x0002), charge cycles (0x0759), controller temperature (0x203E), and dual BMS temperatures (0x0796).
+## Release
+- One iOS 26 app, com.e3cockpit.app, Swift 6, existing Keychain services and SwiftData schema.
+- Use python scripts/preflight_check.py and the exact main build-ipa run. Check phone-layouts,
+  the arm64 E3Cockpit-unsigned-ipa package, then publish Segway-Plus-unsigned.ipa for personal signing.
+- Intermediate CI 50139834181 passed the BLE changes. 50140534333 passed map and search changes.
+  The simulator suite skips hardware parity because the private phase 0 capture is absent.
 
-## Branding
-- Segway + uses the silver road emblem with a central plus in Assets.xcassets/AppIcon.
-- Keep the E3Cockpit target, com.e3cockpit.app bundle ID and Keychain services stable across upgrades.
+## Home and controls
+- Home has an unframed scooter, power state, battery, lock, mode and deck lights.
+  Swipe inward from the left for Cockpit and the right for Maps. Settings controls each gesture.
+- Import a private serial/password pairing link or QR. Standby checks BLE 0x214D before polling
+  controller and BMS. Lock checks 0x211C. Wake uses openAcc. Power off uses 0x2079.
+- Confirm zero speed before controller writes. Acknowledged fallback is limited to mode and power.
+  Eco/Drive/Sport readback is 3/1/2 at 0x2075. Walk uses 0x2077.
+- Deck master uses 0x208D. Per-mode 0x208A/B/C effects are change-only with a 30s cooldown.
+  Tail light mode is 0x207A. No confirmed front lamp command. Use the handlebar power button.
+- Reconnect after a drop no longer cancels itself. Dismissing settings drains in-flight reads.
+- A five-minute release pause lets Segway Mobility connect. Force Re-Pair still requires two confirmations.
 
-## Release checks
-- Single iOS 26 app and XCTest bundle. XcodeGen and build-ipa run on GitHub macOS runners.
-- Run python scripts/preflight_check.py locally. Verify the exact main SHA, test counts,
-  phone-layouts previews and E3Cockpit-unsigned-ipa artifact on GitHub before publishing.
-- The IPA requires personal signing for sideloading. Keep credentials out of source and releases.
-
-Previous release validation run 50106051420 (v1.1.5) passed 166 tests with one missing hardware capture skipped.
-The arm64 IPA passed package checks. No profile validation failures appeared in the run log.
-
-## Maintenance pass
-- Adaptive cockpit, parked action bar, hidden scroll indicators and clearer offline states.
-- Maps setup stores the key in Keychain. Restart for the SDK and route clients to use the new key.
-- Database startup retry preserves the store. Empty reserve and weight groups are optional.
-- Scanner lifecycle is serialized. BLE reconnects wait for close and use the peripheral name.
-- Missing live charge clears range bands. Duplicate stops no longer trap during rule construction.
-- Hardware commands require confirmed zero speed. RGB attempts reserve a 30-second window.
-- Simulator coverage includes preference resets, missing readings, duplicate stops and phone layouts.
-
-## Existing features
-- The shared planning engines provide trip scheduling, reachability and energy estimates.
-- SwiftData stores parking, templates, history, segment statistics, rider profiles and venue bindings.
-- The parking repository imports bundled campus racks and Overpass data.
-- Previous portable tests cover navigation and BLE with synthetic inputs.
-
-- Keychain pairing import, CoreBluetooth GATT bridge, ride tracking, charging guard, planning,
-  intelligence, Datebook and Copilot modules are present. Consult docs/contracts for phase scope.
+## Maps and history
+- Apple Maps is the default phone map and cycling search provider. Google SDK planning, Places
+  and Routes remain optional. Save keys in Settings. Restart after replacing an active SDK key.
+- The former phase 3 provider restriction is superseded for RideMap and DestinationSearch only.
+  TripEngine and RouteGuidance serve direct routes, itinerary previews and Copilot.
+- Location expires after 30 seconds. Map settings persist. Nearby rack recommendations come
+  from ParkingRepository. Walk Back opens Apple Maps walking directions.
+- Exiting a free ride or ending navigation saves qualifying GPS rides of at least 50 m locally.
+  Disconnected and unavailable measurements cannot supply live battery estimates.
 
 ## Still needs device or provider evidence
-- Verify upgrading the existing SwiftData store, QR scanning, GPS, idle timer, dynamic type,
-  live map credentials, EventKit, Datebook sync, charge webhook and BLE disconnect/reconnect.
-- Collect an iPhone crash report if instability recurs. Simulator checks cannot establish the phone crash cause.
-- Verify nonzero speed scale on a real trip, replay private schema 2 TX/RX vectors and verify
-  lock, lamp, ride mode and Eco/Sport/master ambient commands before sending them. The light mode field
-  stayed zero with the lamp both on and off. Keep credentials and session material private.
-- Validate campus routing and quotas, weather and elevation providers, and replace approximate
-  itinerary costs with the offline OSM graph. Verify ride history against real trips.
+- Test upgrade and signing, QR acquisition, standby wake/off, physical lock, lights, gear changes,
+  nonzero speed scale, reconnection and Command readback on a parked paired E3 Pro.
+- Verify precise GPS, cycling coverage, route progress, ride history, Google credentials and quotas,
+  VoiceOver, gestures, charging webhook, Datebook and EventKit on an iPhone.
+- Earlier hardware A/B checks established several register readings, not end-to-end iPhone writes.
+  Keep credentials, identifiers, session material and private hardware fixtures out of releases.

@@ -29,6 +29,7 @@ final class LiveTripTracker {
 
     private weak var ride: CockpitRide?
     private let location: any TripPositioning
+    var locationDenied: Bool { (location as? TripLocation)?.isDenied == true }
     private var usableCapacityWh: Double
     private var capacityProvenance: DataProvenance
     private var plannedRouteWh: Double?

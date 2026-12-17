@@ -68,6 +68,17 @@ final class MapsLiveSessionTests: XCTestCase {
     }
 
     @MainActor
+    func testLocationExpiresAndDoesNotNeedBLE() {
+        let ride = CockpitRide()
+        let camera = GoogleMapBridgeView.Camera(target: .init(latitude: 30, longitude: -96))
+        ride.camera = .measured(camera, at: Date().addingTimeInterval(-45))
+        XCTAssertFalse(ride.showPosition)
+        ride.camera = .measured(camera, at: .now)
+        XCTAssertFalse(ride.data.connected)
+        XCTAssertTrue(ride.showPosition)
+    }
+
+    @MainActor
     func testModeFallbackKeepsAuthenticatedSession() async throws {
         let link = BLETestLink()
         link.boardPayloads[0x20B5] = Data([0, 0])

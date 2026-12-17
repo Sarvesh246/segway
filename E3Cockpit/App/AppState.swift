@@ -27,6 +27,7 @@ final class AppState {
     private(set) var lastRTTMilliseconds: ProvenancedValue<Double> = .unavailable(reason: "BLE offline")
     private(set) var lastBLEError: String?
     var controlBusy = false
+    @ObservationIgnored var controlExpiry: Task<Void, Never>?
     var controlMessage: String?
     var controlMessageIsError = false
 

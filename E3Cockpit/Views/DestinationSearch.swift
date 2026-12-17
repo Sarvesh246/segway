@@ -56,6 +56,9 @@ struct DestinationSearch: View {
             selected = destination.map { [$0] } ?? itinerary
             focused = selected.isEmpty
         }
+        .onChange(of: ride.showPosition) { _, available in
+            if available && !selected.isEmpty && stages.isEmpty && !loading { retry += 1 }
+        }
         .task(id: "\(query)|\(selected.first?.id.uuidString ?? "")|\(includeReturn)|\(retry)") {
             await refresh()
         }
@@ -109,16 +112,17 @@ struct DestinationSearch: View {
                 Spacer()
                 TelemetryReadout(reading: minutes) { Text("\(Int(ceil($0))) min") }
             }
-            Text("Cycling directions · Check scooter access along the route. Times exclude stops. Battery range may be unavailable.")
+            Text(ride.showPosition ? "Cycling directions · Check scooter access. Times exclude stops. Battery range may be unavailable." : "Waiting for a current GPS fix…")
                 .font(F.pill).foregroundStyle(P.textSecondary)
             Button {
-                guard !ride.data.moving, let start = ride.planning.startCycling else { return }
+                guard !ride.data.moving, ride.showPosition, let start = ride.planning.startCycling else { return }
                 message = start(origin, stages)
                 if message == nil { dismiss() }
             } label: {
                 Label("Start ride", systemImage: "location.fill").frame(maxWidth: .infinity).gloveTapTarget()
                     .foregroundStyle(P.canvas).background(P.regen, in: Capsule())
-            }.disabled(ride.data.moving || ride.planning.startCycling == nil)
+            }.disabled(ride.data.moving || !ride.showPosition || ride.planning.startCycling == nil || ride.guidanceID != nil)
+            if ride.guidanceID != nil { Text("End the current route in Cockpit first.").drawerNote() }
         }
     }
 

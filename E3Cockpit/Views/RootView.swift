@@ -48,8 +48,8 @@ struct RootView: View {
                 ParkedDashboardView(
                     data: ride.data,
                     send: ride.send,
-                    openPlanner: { appState.isPlannerPresented = true },
-                    openDrawer: { appState.activeDrawer = $0 },
+                    openPlanner: { appState.handle(.open(.planner)) },
+                    openDrawer: { appState.handle(.open($0)) },
                     openCopilot: { appState.isCopilotPresented = !ride.data.moving },
                     proximity: ride.proximity,
                     onAttachRackPhoto: { photoData in
@@ -62,7 +62,8 @@ struct RootView: View {
                     connectionMessage: appState.lastBLEError,
                     controlMessage: appState.controlMessage,
                     controlMessageIsError: appState.controlMessageIsError,
-                    busy: appState.controlBusy
+                    busy: appState.controlBusy,
+                    navigating: ride.guidanceID != nil
                 )
                 .modifier(ScooterPicker(appState: appState, inLab: false))
                 .sheet(isPresented: $appState.isCopilotPresented) {

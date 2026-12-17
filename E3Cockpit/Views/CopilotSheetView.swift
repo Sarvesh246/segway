@@ -104,6 +104,8 @@ struct CopilotSheetView: View {
                 )
                 .frame(height: DesignSystem.Dashboard.heroHeight)
                 .clipShape(RoundedRectangle(cornerRadius: M.controlRadius))
+                Button("Walk back in Apple Maps") { ride.send?(.walkBack(spot)) }
+                    .gloveTapTarget().disabled(ride.data.moving)
                 TelemetryReadout(reading: spot.parkedAt, font: F.detail) {
                     Text($0.formatted(date: .abbreviated, time: .shortened))
                 }

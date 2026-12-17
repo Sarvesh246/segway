@@ -19,7 +19,7 @@ struct ScooterPicker: ViewModifier {
     }
 }
 
-private struct NearbyScooters: View {
+struct NearbyScooters: View {
     private typealias P = DesignSystem.Palette
     private typealias F = DesignSystem.Typography
     let appState: AppState

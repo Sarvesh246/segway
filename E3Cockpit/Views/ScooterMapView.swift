@@ -7,6 +7,7 @@ struct ScooterMapView: View {
     private typealias F = DesignSystem.Typography
     private typealias M = DesignSystem.Metrics
     let ride: CockpitRide
+    @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Query(sort: \TripTemplate.name) private var templates: [TripTemplate]
@@ -41,10 +42,13 @@ struct ScooterMapView: View {
         snapshot.options.filter { $0.candidate.stop.coordinate.isValid && ($0.isRack ? racks : corridor && useGoogle) }
     }
     private var layers: GoogleMapBridgeView.Layers {
-        .init(
+        let pins: [GoogleMapBridgeView.Rack] = racks ? liveSession.nearbyRacks.map {
+            .init(title: $0.title, coordinate: $0.coordinate, optionID: $0.id)
+        } : []
+        return .init(
             segments: (corridor ? snapshot.corridor : []) + (grades ? snapshot.steepGrades : []),
-            envelopes: range ? snapshot.bands?.outerFirst ?? [] : [],
-            racks: options.map {
+            envelopes: range && ride.showPosition ? snapshot.bands?.outerFirst ?? [] : [],
+            racks: pins + options.map {
                 let stop = $0.candidate.stop
                 return .init(title: stop.title, coordinate: stop.coordinate, optionID: $0.id, isRack: $0.isRack)
             }
@@ -98,7 +102,7 @@ struct ScooterMapView: View {
         .foregroundStyle(P.textPrimary).preferredColorScheme(.dark)
         .sheet(isPresented: $preferences) {
             DrawerLayout(title: "Map settings", moving: ride.data.moving) {
-                MapPreferences()
+                MapPreferences(hasGrades: !snapshot.steepGrades.isEmpty)
             }.presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $search) { DestinationSearch(ride: ride) }
@@ -108,7 +112,8 @@ struct ScooterMapView: View {
         .onChange(of: ride.data.moving) { _, moving in
             if moving { planner = false; selection = nil; copilot = false }
         }
-        .task(id: liveSession.refreshToken(ride: ride, templates: templates, sdkActive: mapsState.isSDKActive)) {
+        .task(id: liveSession.refreshToken(ride: ride, templates: templates, sdkActive: mapsState.isSDKActive) + String(racks)) {
+            liveSession.loadRacks(near: racks && ride.showPosition ? ride.camera.live?.target : nil, container: context.container)
             await liveSession.syncReachability(host: host, ride: ride, templates: templates,
                                              profile: profiles.first, sdkActive: mapsState.isSDKActive)
         }
@@ -137,7 +142,11 @@ struct ScooterMapView: View {
                             interactive: !ride.data.moving, riding: ride.data.moving,
                             recenter: liveSession.recenterCount,
                             bottomInset: inset + S.xl, showPosition: ride.showPosition,
-                            onSelect: { selection = $0 }, useGoogle: useGoogle)
+                            onSelect: { id in
+                                if let rack = liveSession.nearbyRacks.first(where: { $0.id == id }) {
+                                    destination = rack
+                                } else { selection = id }
+                            }, useGoogle: useGoogle)
     }
 
     private var toolbar: some View {
@@ -152,7 +161,7 @@ struct ScooterMapView: View {
                         .padding(.horizontal, S.lg).gloveTapTarget().background(P.surface1, in: Capsule())
                 }
             }
-            if range && ride.showPosition {
+            if range && ride.showPosition && ride.data.telemetry.stateOfChargePercent.live != nil {
                 RangeReachabilityBanner(ride: ride, bands: snapshot.bands)
             }
         }
@@ -165,6 +174,9 @@ struct ScooterMapView: View {
                     .background(P.surface1, in: Circle())
             }.accessibilityLabel("Center on my location")
             VStack(spacing: S.xs) {
+                if range && ride.data.telemetry.stateOfChargePercent.live == nil {
+                    Text("Turn on and connect the scooter for battery range.").font(F.pill).foregroundStyle(P.textSecondary)
+                }
                 Button { search = true } label: {
                     HStack {
                         Label("Where to?", systemImage: "magnifyingglass")

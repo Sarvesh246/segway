@@ -131,25 +131,25 @@ struct ControlsPresetsSheet: View {
                 .accessibilityValue(speedLabel)
             }
             if loaded?.tractionControl != nil {
-            Toggle("Traction control (TCS)", isOn: Binding(
-                get: { traction },
-                set: { on in
-                    traction = on
-                    writePref(index: 0xF3, value: on ? 1 : 0, label: "TCS")
-                }
-            ))
+                Toggle("Traction control (TCS)", isOn: Binding(
+                    get: { traction },
+                    set: { on in
+                        traction = on
+                        writePref(index: 0xF3, value: on ? 1 : 0, label: "TCS")
+                    }
+                ))
             }
             if loaded?.recoveryLevel != nil {
-            Picker("Energy recovery", selection: Binding(
-                get: { recovery },
-                set: { level in
-                    recovery = level
-                    let val: UInt16 = level == "Low" ? 0 : (level == "High" ? 2 : 1)
-                    writePref(index: 0x76, value: val, label: "Energy recovery")
+                Picker("Energy recovery", selection: Binding(
+                    get: { recovery },
+                    set: { level in
+                        recovery = level
+                        let val: UInt16 = level == "Low" ? 0 : (level == "High" ? 2 : 1)
+                        writePref(index: 0x76, value: val, label: "Energy recovery")
+                    }
+                )) {
+                    ForEach(["Low", "Medium", "High"], id: \.self) { Text($0) }
                 }
-            )) {
-                ForEach(["Low", "Medium", "High"], id: \.self) { Text($0) }
-            }
             }
             if loaded?.kickStartMPH == nil || loaded?.tractionControl == nil || loaded?.recoveryLevel == nil {
                 Button("Refresh scooter settings") { Task { await reload() } }
@@ -172,7 +172,7 @@ struct ControlsPresetsSheet: View {
             case .readbackMismatch(let msg): modeStatus = msg
             case .blockedMovingOrStaleSpeed: modeStatus = "Park at 0 mph before changing mode."
             case .blockedDisconnected: modeStatus = "Connect scooter first."
-            case .skippedDuplicate: break
+            case .skippedDuplicate: modeStatus = "Another change is in progress."
             case .writeFailed: modeStatus = "Couldn't switch mode. Try again."
             }
         }
@@ -189,7 +189,7 @@ struct ControlsPresetsSheet: View {
             case .blockedMovingOrStaleSpeed: prefStatus = "Park at 0 mph to change settings."
             case .blockedDisconnected: prefStatus = "Connect scooter first."
             case .writeFailed: prefStatus = "Couldn't update \(label)."
-            case .skippedDuplicate: break
+            case .skippedDuplicate: prefStatus = "Another change is in progress."
             }
             await reload()
             saving = false

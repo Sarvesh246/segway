@@ -140,6 +140,16 @@ protocol ScooterRouting: Sendable {
 
 enum NavigationFailure: Error, Equatable, Sendable {
     case invalidInput, missingKey, quota, offline, denied, malformed, noRoute
+
+    var riderMessage: String {
+        switch self {
+        case .missingKey, .denied: "Check Google Places access in Settings or use Where to? for Apple Maps."
+        case .quota: "Google’s request limit was reached. Try Where to? instead."
+        case .offline: "Check your internet connection and try again."
+        case .invalidInput, .noRoute: "Plan a route before searching for stops along it."
+        case .malformed: "No usable results. Try another category."
+        }
+    }
 }
 
 struct NavigationHTTPResponse: Sendable {

@@ -40,65 +40,63 @@ struct AmbientEffectsSection: View {
         Section("Underglow & tail light") {
             if connected {
                 if ambient.enabled.live != nil {
-                Toggle("Deck lights", isOn: Binding(
-                    get: { masterOn },
-                    set: { toggleMaster($0) }
-                ))
-                .disabled(ride.data.moving || isTogglingMaster || isApplying || applyAmbientEnabled == nil)
+                    Toggle("Deck lights", isOn: Binding(
+                        get: { masterOn },
+                        set: { toggleMaster($0) }
+                    ))
+                    .disabled(ride.data.moving || isTogglingMaster || isApplying || applyAmbientEnabled == nil)
                 } else {
                     Text("Reading deck lights…").drawerNote()
                 }
                 if isTogglingMaster || isTogglingTail { ProgressView("Checking lights…") }
                 if let controlNote { Text(controlNote).drawerNote() }
                 if ride.data.telemetry.tailLightMode.live != nil {
-
-                Picker("Tail light", selection: Binding<TailLightMode>(
-                    get: { ride.data.telemetry.tailLightMode.live ?? .flashing },
-                    set: { setTailLight($0) }
-                )) {
-                    ForEach(TailLightMode.allCases, id: \.self) { Text($0.label).tag($0) }
-                }
-                .disabled(ride.data.moving || isTogglingTail || applyTailLightMode == nil)
-
+                    Picker("Tail light", selection: Binding<TailLightMode>(
+                        get: { ride.data.telemetry.tailLightMode.live ?? .flashing },
+                        set: { setTailLight($0) }
+                    )) {
+                        ForEach(TailLightMode.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .disabled(ride.data.moving || isTogglingTail || applyTailLightMode == nil)
                 }
                 if masterOn {
-                Text("Choose a ride mode, then its deck effect. The effect appears when you ride in that mode.").drawerNote()
-                Picker("Mode light", selection: $selectedMode) {
-                    ForEach(RideMode.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .disabled(isApplying)
-                .onChange(of: selectedMode) {
-                    outcome = nil
-                    editing = false
-                    syncSelectionFromLive()
-                }
-
-                Picker("Effect", selection: Binding(get: { selectedEffect }, set: {
-                    editing = true
-                    selectedEffect = $0
-                    outcome = nil
-                })) {
-                    ForEach(AmbientEffect.allCases, id: \.self) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .disabled(isApplying || currentModeEffect == nil)
-
-                Button { apply() } label: {
-                    HStack(spacing: S.sm) {
-                        if isApplying { ProgressView().tint(P.canvas) }
-                        Text(buttonTitle).font(F.detail)
+                    Text("Choose a ride mode, then its deck effect. The effect appears when you ride in that mode.").drawerNote()
+                    Picker("Mode light", selection: $selectedMode) {
+                        ForEach(RideMode.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
                     }
-                    .frame(maxWidth: .infinity).gloveTapTarget()
-                    .foregroundStyle(canApply ? P.canvas : P.textSecondary)
-                    .background(canApply ? P.powerDraw : P.surface2, in: RoundedRectangle(cornerRadius: M.controlRadius))
-                }
-                .buttonStyle(.plain)
-                .disabled(!canApply)
+                    .pickerStyle(.segmented)
+                    .disabled(isApplying)
+                    .onChange(of: selectedMode) {
+                        outcome = nil
+                        editing = false
+                        syncSelectionFromLive()
+                    }
 
-                if let message = outcomeMessage {
-                    Text(message.text).font(F.pill).foregroundStyle(message.tint)
-                }
+                    Picker("Effect", selection: Binding(get: { selectedEffect }, set: {
+                        editing = true
+                        selectedEffect = $0
+                        outcome = nil
+                    })) {
+                        ForEach(AmbientEffect.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(isApplying || currentModeEffect == nil)
+
+                    Button { apply() } label: {
+                        HStack(spacing: S.sm) {
+                            if isApplying { ProgressView().tint(P.canvas) }
+                            Text(buttonTitle).font(F.detail)
+                        }
+                        .frame(maxWidth: .infinity).gloveTapTarget()
+                        .foregroundStyle(canApply ? P.canvas : P.textSecondary)
+                        .background(canApply ? P.powerDraw : P.surface2, in: RoundedRectangle(cornerRadius: M.controlRadius))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canApply)
+
+                    if let message = outcomeMessage {
+                        Text(message.text).font(F.pill).foregroundStyle(message.tint)
+                    }
                 } else if ambient.enabled.live == false {
                     Text("Switch on deck lights to customize each ride mode.").drawerNote()
                 }
@@ -120,7 +118,6 @@ struct AmbientEffectsSection: View {
         if isApplying { return "Applying…" }
         if remainingCooldown > 0 { return "Wait \(Int(ceil(remainingCooldown)))s" }
         if currentModeEffect == nil { return "Reading this mode…" }
-        if !masterOn { return "Turn on deck lights above" }
         if unchanged { return "\(selectedMode.rawValue.capitalized) is \(selectedEffect.label)" }
         return "Set \(selectedMode.rawValue.capitalized) to \(selectedEffect.label)"
     }

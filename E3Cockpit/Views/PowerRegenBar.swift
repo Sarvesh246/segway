@@ -45,9 +45,10 @@ struct CockpitInstruments: View {
         let speed = data.telemetry.speedMPH.displayed(connected: data.connected)
         let mode = data.telemetry.modeLabel.displayed(connected: data.connected)
         let charge = data.telemetry.stateOfChargePercent.displayed(connected: data.connected)
-        let layout = expanded ? AnyLayout(VStackLayout(spacing: S.lg)) : AnyLayout(HStackLayout(spacing: S.md))
+        let layout = expanded ? AnyLayout(VStackLayout(spacing: S.sm)) : AnyLayout(HStackLayout(spacing: S.md))
         layout {
             SpeedInstrument(speed: speed, expanded: expanded)
+                .layoutPriority(1)
             VStack(alignment: .leading, spacing: S.sm) {
                 let row = expanded ? AnyLayout(HStackLayout(spacing: S.sm)) : AnyLayout(VStackLayout(alignment: .leading, spacing: S.xs))
                 row {
@@ -139,7 +140,7 @@ private struct SpeedInstrument: View {
             }
             VStack(spacing: DesignSystem.Spacing.xs) {
                 Text(reading.value.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—")
-                    .font(expanded ? H.speed : H.compactSpeed)
+                    .font(H.compactSpeed)
                     .foregroundStyle(speed.provenance.isStale ? P.staleText : P.textPrimary)
                 Text((metric ? "KM/H" : "MPH") + " · " + speed.provenance.hudLabel)
                     .foregroundStyle(speed.provenance.tint)

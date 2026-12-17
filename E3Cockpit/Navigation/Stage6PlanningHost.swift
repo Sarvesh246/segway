@@ -1,6 +1,5 @@
 import Foundation
 import Observation
-
 @MainActor
 @Observable
 final class Stage6PlanningHost {
@@ -8,7 +7,6 @@ final class Stage6PlanningHost {
     private let planner: any MultiStopPlanning
     private let solver: any FeasibilitySolving
     private let detourPlacesKey: String?
-
     private var activeStops: [StopNode] = []
     private var activeMode: RideMode?
     private var activeStart: Date?
@@ -16,7 +14,6 @@ final class Stage6PlanningHost {
     private var hasLaunched = false
     private(set) var isRecalculating = false
     private(set) var lastDetourError: String?
-
     init(
         reachability: any ReachabilityComputing = ReachabilityEngine(),
         planner: any MultiStopPlanning = MultiStopPlanner(),
@@ -71,13 +68,14 @@ final class Stage6PlanningHost {
                     batterySavingsPercent: savings, durationBandMinutes: band
                 )
             }
+            if options.isEmpty { lastDetourError = "No matching stops along this route." }
             for mode in ReachMode.allCases {
                 var snap = ride.planning.maps[mode] ?? TripMapSnapshot()
                 snap.options = options
                 ride.planning.maps[mode] = snap
             }
         } catch {
-            lastDetourError = error.localizedDescription
+            lastDetourError = (error as? NavigationFailure)?.riderMessage ?? "Couldn’t find a detour. Check your route and connection."
         }
     }
 

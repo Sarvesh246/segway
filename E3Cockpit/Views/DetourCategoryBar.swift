@@ -33,6 +33,7 @@ struct DetourCategoryBar: View {
                     }
                 }
             }
+            if isLoading { ProgressView("Looking for stops…").font(F.pill) }
             if let error {
                 Text(error).font(F.pill).foregroundStyle(P.caution)
             }

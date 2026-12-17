@@ -12,6 +12,8 @@ struct CockpitHUDView: View {
     @Environment(\.modelContext) private var context
     @State private var recenter = 0
     @State private var tracker: LiveTripTracker?
+    @Environment(\.scenePhase) private var phase
+    @State private var locationDenied = false
 
     var body: some View {
         GeometryReader { bounds in
@@ -20,7 +22,7 @@ struct CockpitHUDView: View {
                 banner
                 if wide {
                     HStack(spacing: S.sm) {
-                        CockpitInstruments(ride: ride, expanded: true)
+                        CockpitInstruments(ride: ride, expanded: bounds.size.height >= 360)
                             .frame(width: bounds.size.width * DesignSystem.HUD.stripFraction)
                         navigationMap
                     }
@@ -35,8 +37,12 @@ struct CockpitHUDView: View {
         }
         .foregroundStyle(P.textPrimary).font(F.detail).monospacedDigit()
         .background(P.canvas.ignoresSafeArea()).buttonStyle(.plain)
-        .onAppear { syncTracker() }
-        .onChange(of: ride.stop != nil) { _, _ in syncTracker() }
+        .onAppear { syncTracker(); locationDenied = tracker?.locationDenied == true }
+        .onChange(of: phase) { _, active in
+            if active == .active { locationDenied = tracker?.locationDenied == true }
+        }
+        .onChange(of: ride.camera.provenance) { locationDenied = tracker?.locationDenied == true }
+        .onChange(of: ride.stop != nil) { _, active in if active { syncTracker() } }
         .onDisappear {
             if ride.stop == nil { ride.finishRecording(in: context.container) }
         }
@@ -46,7 +52,8 @@ struct CockpitHUDView: View {
         CockpitMap(ride: ride, recenter: recenter)
             .clipShape(RoundedRectangle(cornerRadius: M.cardRadius))
             .overlay(alignment: .topLeading) {
-                MapSources(camera: ride.camera.provenance, segments: ride.stop?.leg.segments ?? [])
+                MapSources(camera: ride.camera.provenance, segments: ride.stop?.leg.segments ?? [],
+                           locationDenied: locationDenied && !ride.data.moving)
                     .padding(S.sm)
             }
     }
@@ -93,11 +100,13 @@ struct CockpitHUDView: View {
     private var controls: some View {
         let route = ride.stop != nil && ride.navigate != nil
         return HStack(spacing: S.xs) {
-            if route { control("End route", "xmark.octagon.fill", route, P.critical) {
-                ride.finishRecording(in: context.container)
-                ride.navigate?(.end)
-                exit()
-            } }
+            if route {
+                control("End route", "xmark.octagon.fill", route, P.critical) {
+                    ride.finishRecording(in: context.container)
+                    ride.navigate?(.end)
+                    exit()
+                }
+            }
             control("Recenter", "location.fill", ride.showPosition, P.powerDraw) { recenter += 1 }
             if route && ride.hasNext {
                 control("Next stop", "forward.end.fill", route && ride.hasNext, P.textPrimary) {
@@ -139,11 +148,11 @@ private struct CockpitMap: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             RideMap(camera: ride.trackingCamera,
-                                tracking: !ride.camera.provenance.isStale,
-                                layers: ride.stop?.layers ?? .init(),
-                                interactive: !ride.data.moving, riding: true, recenter: recenter,
-                                bottomInset: ride.stop == nil ? 0 : inset,
-                                showPosition: ride.showPosition, useGoogle: ride.stop != nil && !ride.nativeRoute)
+                    tracking: !ride.camera.provenance.isStale,
+                    layers: ride.stop?.layers ?? .init(),
+                    interactive: !ride.data.moving, riding: true, recenter: recenter,
+                    bottomInset: ride.stop == nil ? 0 : inset,
+                    showPosition: ride.showPosition, useGoogle: ride.stop != nil && !ride.nativeRoute)
                 .allowsHitTesting(!ride.data.moving)
             if let stop = ride.stop {
                 trip(stop).padding(S.xs).allowsHitTesting(false)
@@ -163,16 +172,18 @@ private struct CockpitMap: View {
                 metric("Leg", stop.leg.distanceMiles.map { metric ? $0 * 1.609344 : $0 }) {
                     $0.formatted(.number.precision(.fractionLength(1...2))) + (metric ? " km" : " mi")
                 }
-                metric("Arrival", stop.arrivalPercent, percent)
-                metric(stop.roundTrip ? "Return" : "Final", stop.finalPercent, percent)
+                if stop.arrivalPercent.value != nil { metric("Arrival", stop.arrivalPercent, percent) }
+                if stop.roundTrip && stop.finalPercent.value != nil { metric("Return", stop.finalPercent, percent) }
             }
             HStack(spacing: S.sm) {
-                Text(buffer.value.map {
-                    $0 == 0 ? "On time" : ($0 > 0 ? "+\($0) min early" : "\($0.magnitude) min late")
-                } ?? "Buffer —")
-                .foregroundStyle(buffer.provenance.isStale || buffer.value == nil
-                                 ? P.staleText : ((buffer.value ?? 0) < 0 ? P.critical : P.regen))
-                Text(buffer.provenance.hudLabel).font(F.pill).foregroundStyle(buffer.provenance.tint)
+                if buffer.value != nil {
+                    Text(buffer.value.map {
+                        $0 == 0 ? "On time" : ($0 > 0 ? "+\($0) min early" : "\($0.magnitude) min late")
+                    } ?? "Buffer —")
+                    .foregroundStyle(buffer.provenance.isStale || buffer.value == nil
+                                     ? P.staleText : ((buffer.value ?? 0) < 0 ? P.critical : P.regen))
+                    Text(buffer.provenance.hudLabel).font(F.pill).foregroundStyle(buffer.provenance.tint)
+                }
                 if let tracker = ride.liveTracker, tracker.recalibration.completedSegments > 0,
                    let wh = tracker.recalibration.measuredWhUsed.live {
                     Text("· \(wh, format: .number.precision(.fractionLength(1))) Wh (\(tracker.recalibration.completedSegments * 200)m)")

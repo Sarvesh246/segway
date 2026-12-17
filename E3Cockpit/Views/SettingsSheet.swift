@@ -24,6 +24,7 @@ struct SettingsSheet: View {
                 Toggle("Swipe from left for Cockpit", isOn: $left)
                 Toggle("Swipe from right for Maps", isOn: $right)
                 Toggle("Animate transitions", isOn: $motion)
+                Text("Start at the edge of the home screen and swipe inward.").drawerNote()
             }.drawerRows()
             Section("Cockpit") {
                 Toggle("Keep screen awake", isOn: $keepAwake)
@@ -59,7 +60,8 @@ struct SettingsSheet: View {
                     .foregroundStyle(P.powerDrawAccent)
                 } else {
                     Button(appState.bleManager.isConnecting ? "Connecting…" : "Connect to scooter") {
-                        Task { await appState.connectBLE() }
+                        if hasPairing { Task { await appState.connectBLE() } }
+                        else { showImport = true }
                     }
                     .foregroundStyle(P.powerDrawAccent)
                     .disabled(appState.bleManager.isConnecting)
@@ -89,6 +91,11 @@ struct SettingsSheet: View {
                 }
             }.drawerRows()
         }
+        .sheet(isPresented: Binding(
+            get: { appState.bleManager.showingChoices }, set: { appState.bleManager.showingChoices = $0 }
+        )) {
+            NearbyScooters(appState: appState)
+        }
         .sheet(isPresented: $showImport) {
             CredentialImportSheet { _ in
                 showImport = false
@@ -106,6 +113,7 @@ struct SettingsSheet: View {
 }
 
 struct MapPreferences: View {
+    var hasGrades = false
     @AppStorage("maps.mode") private var mode = ReachMode.roundTrip
     @AppStorage("maps.range") private var range = false
     @AppStorage("maps.corridor") private var corridor = false
@@ -129,8 +137,8 @@ struct MapPreferences: View {
         }.drawerRows()
         Section("Map layers") {
             Toggle("Bike racks", isOn: $racks)
-            Toggle("Steep grades", isOn: $grades)
-            Text("Pins and grades appear when available for a planned ride.").drawerNote()
+            if hasGrades { Toggle("Steep grades", isOn: $grades) }
+            Text("Shows nearby racks from saved locations and the Texas A&M campus map.").drawerNote()
             if MapsState.shared.hasSavedKey {
                 Toggle("Google map for planning", isOn: $google)
                 if google {

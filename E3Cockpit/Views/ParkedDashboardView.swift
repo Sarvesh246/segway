@@ -20,6 +20,7 @@ struct ParkedDashboardView: View {
     var controlMessage: String? = nil
     var controlMessageIsError = false
     var busy = false
+    var navigating = false
     @AppStorage("home.left") private var swipeCockpit = true
     @AppStorage("home.right") private var swipeMaps = true
     @AppStorage("home.motion") private var motion = true
@@ -72,7 +73,7 @@ struct ParkedDashboardView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack(spacing: S.md) {
                 Button { openCockpit?() } label: {
-                    Label("Cockpit", systemImage: "speedometer")
+                    Label(navigating ? "Resume route" : "Cockpit", systemImage: navigating ? "location.fill" : "speedometer")
                         .frame(maxWidth: .infinity).gloveTapTarget()
                         .foregroundStyle(P.canvas).background(P.powerDraw, in: M.capsule)
                 }.disabled(openCockpit == nil)
@@ -87,42 +88,53 @@ struct ParkedDashboardView: View {
     }
 
     private var hero: some View {
-            ZStack {
-                Image(t.isHeadlightOn.live == true && data.connected ? "e3pro_headlight" : "e3pro_base")
-                    .resizable().scaledToFit()
-                if data.connected, let rgb = t.underglow.live {
-                    // Compare with the unlit base so RGB affects the ground independently of the beam.
-                    ZStack {
-                        Image("e3pro_base").resizable().scaledToFit()
-                        Image("e3pro_underglow").resizable().scaledToFit().blendMode(.difference)
-                    }
-                    .compositingGroup().colorMultiply(P.underglow(rgb)).blendMode(.plusLighter)
+        ZStack {
+            Image(t.isHeadlightOn.live == true && data.connected ? "e3pro_headlight" : "e3pro_base")
+                .resizable().scaledToFit()
+            if data.connected, let rgb = t.underglow.live {
+                // Compare with the unlit base so RGB affects the ground independently of the beam.
+                ZStack {
+                    Image("e3pro_base").resizable().scaledToFit()
+                    Image("e3pro_underglow").resizable().scaledToFit().blendMode(.difference)
                 }
+                .compositingGroup().colorMultiply(P.underglow(rgb)).blendMode(.plusLighter)
             }
-            .compositingGroup()
-            .frame(height: DesignSystem.Dashboard.scooterHeight)
-            .mask(RadialGradient(colors: [P.textPrimary, P.textPrimary, DesignSystem.Dashboard.transparent],
-                                 center: .center, startRadius: 0, endRadius: DesignSystem.Dashboard.scooterHeight * 0.57))
-            .accessibilityHidden(true)
-            .frame(maxWidth: .infinity)
-            .overlay(alignment: .topLeading) {
-                if let level = soc.value, !size.isAccessibilitySize {
-                    Button { openDrawer?(.battery) } label: {
-                        VStack(alignment: .leading, spacing: S.xs) {
-                            Image(systemName: data.activeCharge == nil ? "battery.75percent" : "battery.100percent.bolt")
-                                .foregroundStyle(soc.live == nil ? P.stale : P.regen)
-                            Text("\(level, format: .number.precision(.fractionLength(0)))%").font(F.reading)
-                            Text(soc.provenance.hudLabel).font(F.pill).foregroundStyle(P.textSecondary)
-                        }.gloveTapTarget()
-                    }.accessibilityLabel("Battery, \(Int(level)) percent, \(soc.provenance.hudLabel)")
-                }
+        }
+        .compositingGroup()
+        .frame(height: DesignSystem.Dashboard.scooterHeight)
+        .scaleEffect(1.09)
+        .mask(RadialGradient(colors: [P.textPrimary, P.textPrimary, DesignSystem.Dashboard.transparent],
+                             center: .center, startRadius: 0, endRadius: DesignSystem.Dashboard.scooterHeight * 0.57))
+        .accessibilityHidden(true)
+        .frame(maxWidth: .infinity)
+        .background {
+            RadialGradient(colors: [P.surface2.opacity(0.52), DesignSystem.Dashboard.transparent],
+                           center: .center, startRadius: 0, endRadius: DesignSystem.Dashboard.scooterHeight * 0.65)
+                .mask(Ellipse().fill(.linearGradient(colors: [DesignSystem.Dashboard.transparent, P.textPrimary,
+                                                               DesignSystem.Dashboard.transparent],
+                                                     startPoint: .top, endPoint: .bottom)))
+        }
+        .overlay(alignment: .topLeading) {
+            if let level = soc.value, !size.isAccessibilitySize {
+                Button { openDrawer?(.battery) } label: {
+                    VStack(alignment: .leading, spacing: S.xs) {
+                        Image(systemName: data.activeCharge == nil ? "battery.\(Int((level / 25).rounded()) * 25)percent" : "battery.100percent.bolt")
+                            .foregroundStyle(soc.live == nil ? P.stale : P.regen)
+                        Text("\(level, format: .number.precision(.fractionLength(0)))%").font(F.reading)
+                        Text(soc.provenance.hudLabel).font(F.pill).foregroundStyle(P.textSecondary)
+                    }.gloveTapTarget()
+                }.accessibilityLabel("Battery, \(Int(level)) percent, \(soc.provenance.hudLabel)")
             }
-            .overlay(alignment: .bottomTrailing) {
-                if awake == true, t.ambient.enabled.live == true, !size.isAccessibilitySize {
-                    Label("Deck on", systemImage: "sparkles").font(F.pill).foregroundStyle(P.powerDrawAccent)
-                }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if awake == true, t.ambient.enabled.live == true, !size.isAccessibilitySize {
+                let effect = t.rideMode.live.flatMap { t.ambient.effect(for: $0).live }
+                Label(effect?.label ?? "Deck on", systemImage: "sparkles")
+                    .font(F.pill).foregroundStyle(P.powerDrawAccent)
             }
-            .opacity(awake == false ? 0.72 : 1)
+        }
+        .opacity(awake == false ? 0.72 : 1)
+        .accessibilityElement(children: .contain)
     }
 
     private var controls: some View {
@@ -137,9 +149,11 @@ struct ParkedDashboardView: View {
                 if let awake { send?(awake ? .powerOff : .wake) }
             }.disabled(awake == nil)
             modeControl.disabled(awake != true)
-            control("Deck", "lightbulb", t.ambient.enabled.live == true ? P.regen : P.textPrimary) {
-                openDrawer?(.controls)
-            }.accessibilityHint("Open light styles and tail light controls")
+            control("Deck lights", "sparkles", t.ambient.enabled.live == true ? P.regen : P.textPrimary) {
+                if let enabled = t.ambient.enabled.live { send?(.deckLights(!enabled)) }
+            }
+            .disabled(awake != true || t.ambient.enabled.live == nil)
+            .accessibilityValue(t.ambient.enabled.live.map { $0 ? "On" : "Off" } ?? "Unavailable")
         }
         .disabled(data.moving || send == nil || busy)
     }

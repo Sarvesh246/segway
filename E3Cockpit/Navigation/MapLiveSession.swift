@@ -1,6 +1,7 @@
 import CoreLocation
 import Foundation
 import Observation
+import SwiftData
 
 @MainActor
 @Observable
@@ -10,12 +11,41 @@ final class MapLiveSession {
     private var hasCenteredOnGPS = false
     private var lastRefreshKey: String?
 
+    private var loadedSeed = false
+    private var lastRackOrigin: GeoCoordinate?
+    private(set) var nearbyRacks: [StopNode] = []
+
+    func loadRacks(near point: GeoCoordinate?, container: ModelContainer) {
+        guard let point else { nearbyRacks = []; lastRackOrigin = nil; return }
+        if let lastRackOrigin, lastRackOrigin.distance(to: point) < 60 { return }
+        lastRackOrigin = point
+        let repository = ParkingRepository(container: container)
+        if !loadedSeed { loadedSeed = (try? repository.importBundledSeed()) != nil }
+        let nearby = (try? repository.recommendRacks(near: point)) ?? []
+        let eligible = nearby.filter {
+            $0.spot.zoneRule != .noRide && $0.spot.parkingRestriction != .conditional
+        }
+        var pins: [StopNode] = []
+        for rack in eligible {
+            guard !pins.contains(where: { $0.coordinate.distance(to: rack.spot.coordinate) < 90 }) else { continue }
+            let title = rack.spot.name ?? "Bike rack"
+            let label = rack.spot.zoneRule == .dismount ? title + " · Dismount" : title
+            pins.append(StopNode(title: label, coordinate: rack.spot.coordinate))
+            if pins.count == 6 { break }
+        }
+        nearbyRacks = pins
+    }
+
     private(set) var recenterCount = 0
     private(set) var locationDenied = false
 
     func start(ride: CockpitRide) {
         locationDenied = location.isDenied
         guard ride.guidanceID == nil, ride.liveTracker?.isTracking != true else { return }
+        if !isTracking {
+            hasCenteredOnGPS = false
+            ride.camera = ride.camera.displayed(connected: false)
+        }
         isTracking = true
         location.track({ [weak self, weak ride] here, date, course, _ in
             guard let self, let ride else { return }
@@ -28,7 +58,8 @@ final class MapLiveSession {
         }, failure: { [weak self, weak ride] in
             guard let self, let ride else { return }
             self.locationDenied = self.location.isDenied
-            if ride.camera.live == nil {
+            ride.camera = ride.camera.displayed(connected: false)
+            if ride.camera.value == nil || self.locationDenied {
                 ride.camera = .unavailable(reason: self.locationDenied ? "Location access off" : "Waiting for GPS fix")
             }
         })
@@ -41,13 +72,14 @@ final class MapLiveSession {
     }
 
     func recenter(ride: CockpitRide) {
-        if !isTracking { start(ride: ride) }
+        if !ride.showPosition || !isTracking { start(ride: ride) }
         recenterCount += 1
     }
 
     func refreshPermission(ride: CockpitRide) {
         locationDenied = location.isDenied
-        if !locationDenied { start(ride: ride) }
+        if locationDenied { ride.camera = .unavailable(reason: "Location access off") }
+        else { start(ride: ride) }
     }
 
     func refreshToken(ride: CockpitRide, templates: [TripTemplate], sdkActive: Bool) -> String {

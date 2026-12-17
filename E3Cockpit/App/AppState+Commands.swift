@@ -74,6 +74,13 @@ extension AppState {
         case .powerOff:
             guard isBLEConnected, !ride.data.moving else { return }
             performControl { await self.powerOffScooter() }
+        case .deckLights(let enabled):
+            guard isBLEConnected, ride.data.telemetry.isScooterAwake.live == true, !ride.data.moving else { return }
+            performControl {
+                let result = await self.setAmbientEnabled(enabled)
+                if case .confirmed = result { self.controlMessage = enabled ? "Deck lights on" : "Deck lights off" }
+                return result
+            }
         case .headlight:
             guard !isWriteLocked else { return }
             controlMessage = "Use the handlebar button for the front headlight."
@@ -95,8 +102,9 @@ extension AppState {
                 )
             }
             isPlannerPresented = true
-        case .walkBack:
-            break
+        case .walkBack(let rack):
+            guard !ride.data.moving else { return }
+            RideMap.walkBack(to: rack)
         }
     }
 
@@ -107,9 +115,6 @@ extension AppState {
         Task {
             _ = await operation()
             controlBusy = false
-            let original = controlMessage
-            try? await Task.sleep(for: .seconds(5))
-            if controlMessage == original { controlMessage = nil }
         }
     }
 
@@ -211,6 +216,11 @@ extension AppState {
             controlMessageIsError = true
         case .skippedDuplicate:
             break
+        }
+        controlExpiry?.cancel()
+        controlExpiry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            self?.controlMessage = nil
         }
         return outcome
     }

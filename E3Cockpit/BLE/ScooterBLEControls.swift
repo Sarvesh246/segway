@@ -87,7 +87,8 @@ extension ScooterBLEActor {
         let readback = await read(.ambientEnabled, session: expectedSession, fast: false)
         latest.ambient.enabled = readback
         if readback.live == enabled { return .confirmed(enabled ? "On" : "Off", at: Date()) }
-        return .readbackMismatch("Ambient lights remained \(readback.live == true ? "On" : "Off").")
+        guard let actual = readback.live else { return .readbackMismatch("Deck light change unconfirmed.") }
+        return .readbackMismatch("Deck lights remained \(actual ? "on" : "off").")
     }
 
     func setTailLightMode(
@@ -138,16 +139,15 @@ extension ScooterBLEActor {
         }
         try? await Task.sleep(for: readbackDelay)
         guard session == expectedSession else { return .blockedDisconnected }
-        await sampleLockCheck(expectedSession)
-        if latest.isLocked.live == locked {
+        if await sampleLockCheck(expectedSession) == locked {
             return .confirmed(locked ? "Locked" : "Unlocked", at: Date())
         }
-        return .sent(locked ? "Lock sent" : "Unlock sent", at: Date())
+        return .readbackMismatch("Lock change unconfirmed. Check the scooter before leaving.")
     }
 
     func wakeScooter(readbackDelay: Duration = .milliseconds(600)) async -> ControlWriteOutcome {
         guard let expectedSession = session, handshake.state == .ready else { return .blockedDisconnected }
-        guard isRiding != true else { return .blockedMovingOrStaleSpeed }
+        guard isRiding != true, latest.isScooterAwake.live == false else { return .blockedMovingOrStaleSpeed }
         let frame = Frame(
             source: ScooterBLEConstants.app, destination: ScooterBLEConstants.ble,
             opcode: .openAcc, index: 0x01, payload: Data()
@@ -209,9 +209,10 @@ extension ScooterBLEActor {
         _ = try? await enqueue(frame)
     }
 
-    private func sampleLockCheck(_ id: UUID) async {
-        guard let val = await readBLEWord(index: 0x1C, session: id) else { return }
-        if val == 0 || val == 1 { latest.isLocked = .measured(val == 1, at: Date()) }
+    private func sampleLockCheck(_ id: UUID) async -> Bool? {
+        guard let val = await readBLEWord(index: 0x1C, session: id), val <= 1 else { return nil }
+        latest.isLocked = .measured(val == 1, at: Date())
+        return val == 1
     }
 }
 

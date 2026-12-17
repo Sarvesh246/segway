@@ -112,6 +112,7 @@ extension ScooterBLEActor {
         let tailLight = await read(.tailLightMode, session: id, fast: false)
         guard session == id, latest.isScooterAwake.live != false else { return }
         if tailLight.live != nil { latest.tailLightMode = tailLight }
+        await sampleLockState(id)
         guard full || latest.ambient.drive.live == nil else { return }
         let distance = await read(.odometerMiles, session: id, fast: false)
         guard session == id, latest.isScooterAwake.live != false else { return }
@@ -143,13 +144,15 @@ extension ScooterBLEActor {
     func sampleStandby(_ id: UUID) async -> Bool? {
         guard session == id, let acc = await readBLEWord(index: 0x4D, session: id) else { return nil }
         if acc == 0 {
+            // Never let a contradictory power response clear the moving interlock.
+            guard isRiding != true else { return nil }
             if latest.isScooterAwake.live != false {
                 latest = .unavailable(reason: "Scooter in standby")
             }
             isRiding = false
         }
         latest.isScooterAwake = .measured(acc != 0, at: Date())
-        await sampleLockState(id)
+        if acc == 0 || latest.isLocked.live == nil { await sampleLockState(id) }
         return acc != 0
     }
 

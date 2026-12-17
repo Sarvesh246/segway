@@ -21,7 +21,7 @@ struct ParkedStatus: View {
         VStack(alignment: .leading, spacing: S.sm) {
             HStack(spacing: S.sm) {
                 VStack(alignment: .leading, spacing: S.xs) {
-                    Text("Segway E3 Pro").font(F.reading.bold())
+                    Text("Segway E3 Pro").font(F.reading.bold()).lineLimit(1).minimumScaleFactor(0.72)
                     HStack(spacing: S.sm) {
                         Circle().fill(data.connected ? P.regen : P.stale)
                             .frame(width: S.sm, height: S.sm)

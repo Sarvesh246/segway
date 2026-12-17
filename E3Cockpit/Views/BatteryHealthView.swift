@@ -12,8 +12,18 @@ struct BatteryHealthView: View {
 
     var body: some View {
         DrawerLayout(title: "Battery & Charging", moving: data.moving) {
-            if data.connected || data.telemetry.batteryVoltage.value != nil || data.telemetry.chargeCycles.value != nil {
+            if data.connected && data.telemetry.isScooterAwake.live == false {
+                Section("Standby") {
+                    Text("Turn on your scooter to see its battery level and cell health.").drawerNote()
+                    Button("Turn on scooter") { ride.send?(.wake) }
+                }.drawerRows()
+            } else if data.connected || data.telemetry.batteryVoltage.value != nil || data.telemetry.chargeCycles.value != nil {
                 Section("Pack") {
+                    LabeledContent("Battery level") {
+                        TelemetryReadout(reading: data.telemetry.stateOfChargePercent.displayed(connected: data.connected)) {
+                            Text("\($0, specifier: "%.0f")%")
+                        }
+                    }
                     LabeledContent("Voltage") {
                         TelemetryReadout(reading: data.telemetry.batteryVoltage.displayed(connected: data.connected)) {
                             Text("\($0, specifier: "%.2f") V")
@@ -44,7 +54,7 @@ struct BatteryHealthView: View {
             if data.connected || !log.samples.isEmpty {
                 Section("Voltage sag under load") { sag }.drawerRows()
             }
-            if data.connected || data.telemetry.cellGroupVoltages.value != nil {
+            if data.telemetry.cellGroupVoltages.value != nil {
                 Section("Cell balance") { groups }.drawerRows()
             }
             Section("Battery health & habits") {

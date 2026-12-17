@@ -92,7 +92,8 @@ final class CockpitRide {
     var headlight: Bool? { data.connected ? data.telemetry.isHeadlightOn.live : nil }
 
     var showPosition: Bool {
-        camera.value?.target.isValid == true && !camera.provenance.isStale
+        guard case .measured(let stamp) = camera.provenance else { return false }
+        return camera.value?.target.isValid == true && abs(stamp.timeIntervalSinceNow) < 30
     }
 
     var trackingCamera: GoogleMapBridgeView.Camera {

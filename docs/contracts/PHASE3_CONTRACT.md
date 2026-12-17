@@ -1,7 +1,9 @@
 # Phase 3 · E3Cockpit navigation and energy contract
 
 Design lock for iOS 26+, Swift 6, one app target. Each file stays below 250 lines.
-Google Maps SDK for iOS renders the map. No WeatherKit, MapKit directions or Apple routing fallback.
+Provider update for 1.2.0. Google Maps SDK remains available for Google planning.
+RideMap and DestinationSearch can use MapKit for independent phone maps and cycling directions.
+WeatherKit stays out of scope.
 Extract codecs, stores and geometry into small helpers.
 TripEngine owns schedules and reserve decisions. Copilot, planner, HUD and reachability consume the same solve.
 

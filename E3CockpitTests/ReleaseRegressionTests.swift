@@ -55,7 +55,7 @@ final class ReleaseRegressionTests: XCTestCase {
             try await render(ParkedDashboardView(send: { _ in }, openCockpit: {}), size, "Parked")
             try await render(CockpitHUDView(ride: ride, exit: {}), size, "Cockpit")
         }
-        let store = try ModelContainer(for: IntelligenceProfile.self, TripTemplate.self,
+        let store = try ModelContainer(for: IntelligenceProfile.self, TripTemplate.self, ParkingSpot.self,
                                        configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let phone = CGSize(width: 390, height: 760)
         try await render(BatteryHealthView(ride: ride).modelContainer(store), phone, "Battery")
@@ -64,6 +64,11 @@ final class ReleaseRegressionTests: XCTestCase {
         try await render(ControlsPresetsSheet(ride: ride).environment(\.colorScheme, .light), phone, "Controls-Light")
         try await render(SettingsSheet(appState: AppState()), phone, "Settings")
         try await render(ScooterMapView(ride: ride).modelContainer(store), phone, "Map")
+        let mapPreview = CockpitRide()
+        mapPreview.guidanceID = UUID() // Simulate the route owning location updates.
+        mapPreview.camera = .measured(.init(target: .init(latitude: 30.6151563, longitude: -96.3428973)), at: .now)
+        try await render(ScooterMapView(ride: mapPreview).modelContainer(store), phone, "Campus")
+        try await render(DestinationSearch(ride: mapPreview), phone, "Search")
         ride.data.connected = true
         ride.data.telemetry.rideMode = .measured(.drive, at: .now)
         ride.data.telemetry.powerWatts = .measured(420, at: .now)
@@ -76,7 +81,15 @@ final class ReleaseRegressionTests: XCTestCase {
         ride.data.telemetry.ambient.enabled = .measured(true, at: .now)
         ride.data.telemetry.ambient.drive = .measured(.rainbow, at: .now)
         ride.data.telemetry.stateOfChargePercent = .measured(70, at: .now)
-        try await render(ParkedDashboardView(data: ride.data, send: { _ in }, openCockpit: {}), phone, "Connected")
+        for width in [320, 390, 430] {
+            try await render(ParkedDashboardView(data: ride.data, send: { _ in }, openCockpit: {}),
+                             CGSize(width: width, height: width == 320 ? 548 : 760), "Connected")
+        }
+        var standby = ParkedSnapshot()
+        standby.connected = true
+        standby.telemetry.isScooterAwake = .measured(false, at: .now)
+        standby.telemetry.isLocked = .measured(true, at: .now)
+        try await render(ParkedDashboardView(data: standby, send: { _ in }, openCockpit: {}), phone, "Standby")
         try await render(ControlsPresetsSheet(ride: ride), phone, "Lights")
         ride.data.telemetry.speedMPH = .measured(12, at: .now)
         ride.data.telemetry.stateOfChargePercent = .measured(70, at: .now)
@@ -97,7 +110,7 @@ final class ReleaseRegressionTests: XCTestCase {
         parent.view.addSubview(host.view)
         host.view.frame = CGRect(origin: .zero, size: size)
         host.didMove(toParent: parent)
-        try await Task.sleep(for: .milliseconds(180))
+        try await Task.sleep(for: .milliseconds(title == "Campus" ? 3500 : 250))
         host.view.layoutIfNeeded()
         let image = UIGraphicsImageRenderer(size: size).image { _ in
             host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)

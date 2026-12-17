@@ -13,6 +13,7 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
     private var update: ((GeoCoordinate, Date, Double, Double) -> Void)?
     private var failure: (() -> Void)?
     private var pending: CheckedContinuation<GeoCoordinate, Error>?
+    private var expiry: Task<Void, Never>?
     private var timeout: Task<Void, Never>?
 
     var authorizationStatus: CLAuthorizationStatus { location.authorizationStatus }
@@ -47,6 +48,7 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
             if let update {
                 if let fix = manager.location, Self.valid(fix) {
                     update(point(fix), fix.timestamp, fix.course, fix.horizontalAccuracy)
+                    expire(after: fix.timestamp)
                 }
                 manager.startUpdatingLocation()
             } else if pending != nil {
@@ -82,9 +84,21 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
         pending?.resume(returning: here)
         pending = nil
         update?(here, fix.timestamp, fix.course, fix.horizontalAccuracy)
+        expire(after: fix.timestamp)
+    }
+
+    private func expire(after stamp: Date) {
+        expiry?.cancel()
+        guard update != nil else { return }
+        expiry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(max(0, 30 + stamp.timeIntervalSinceNow))) }
+            catch { return }
+            self?.failure?()
+        }
     }
 
     func track(_ update: ((GeoCoordinate, Date, Double, Double) -> Void)?, failure: (() -> Void)?) {
+        expiry?.cancel()
         self.update = update
         self.failure = failure
         if update == nil { location.stopUpdatingLocation() }
