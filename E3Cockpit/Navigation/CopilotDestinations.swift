@@ -53,6 +53,7 @@ extension CopilotProvider {
             let ordered = stops.compactMap { stop in items.first { $0.stop.id == stop.id } }
             return ("Weekly errands", "One loop for this week’s incomplete reminders, nearest first within each due day. Assumes 10 minutes per stop.", ordered)
         case .parking: throw TripSources.Missing("Use the saved parking lookup.")
+        case .range: throw TripSources.Missing("Use the local range estimate.")
         }
     }
 
