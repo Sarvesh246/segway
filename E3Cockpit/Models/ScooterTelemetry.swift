@@ -10,6 +10,52 @@ struct RGBUnderglow: Codable, Equatable, Sendable {
     var blue: UInt8
 }
 
+enum AmbientEffect: UInt16, Codable, CaseIterable, Sendable {
+    case breathing = 1
+    case flowing = 2
+    case rainbow = 3
+
+    var label: String {
+        switch self {
+        case .breathing: "Breathing"
+        case .flowing: "Flowing"
+        case .rainbow: "Rainbow"
+        }
+    }
+}
+
+struct AmbientLighting: Codable, Equatable, Sendable {
+    var enabled: ProvenancedValue<Bool>
+    var eco: ProvenancedValue<AmbientEffect>
+    var drive: ProvenancedValue<AmbientEffect>
+    var sport: ProvenancedValue<AmbientEffect>
+
+    static func unavailable(reason: String) -> Self {
+        Self(
+            enabled: .unavailable(reason: reason),
+            eco: .unavailable(reason: reason),
+            drive: .unavailable(reason: reason),
+            sport: .unavailable(reason: reason)
+        )
+    }
+
+    func effect(for mode: RideMode) -> ProvenancedValue<AmbientEffect> {
+        switch mode {
+        case .eco: eco
+        case .drive: drive
+        case .sport: sport
+        }
+    }
+
+    mutating func setEffect(_ value: ProvenancedValue<AmbientEffect>, for mode: RideMode) {
+        switch mode {
+        case .eco: eco = value
+        case .drive: drive = value
+        case .sport: sport = value
+        }
+    }
+}
+
 struct ScooterTelemetry: Codable, Equatable, Sendable {
     var speedMPH: ProvenancedValue<Double>
     var batteryVoltage: ProvenancedValue<Double>
@@ -28,6 +74,7 @@ struct ScooterTelemetry: Codable, Equatable, Sendable {
     var isLocked: ProvenancedValue<Bool>
     var isHeadlightOn: ProvenancedValue<Bool>
     var underglow: ProvenancedValue<RGBUnderglow>
+    var ambient: AmbientLighting = .unavailable(reason: "Unavailable")
     var odometerMiles: ProvenancedValue<Double>
     var chargeCycles: ProvenancedValue<Int>
     /// Values are in volts and ordered by BMS cell-group index.
@@ -46,6 +93,7 @@ struct ScooterTelemetry: Codable, Equatable, Sendable {
             isLocked: .unavailable(reason: reason),
             isHeadlightOn: .unavailable(reason: reason),
             underglow: .unavailable(reason: reason),
+            ambient: .unavailable(reason: reason),
             odometerMiles: .unavailable(reason: reason),
             chargeCycles: .unavailable(reason: reason),
             cellGroupVoltages: .unavailable(reason: reason)

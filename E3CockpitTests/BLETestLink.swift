@@ -17,9 +17,11 @@ import Foundation
     var useSharedCounter = false
     var dropNextRead = false
     var payloads: [UInt8: Data] = [:]
+    var boardPayloads: [UInt16: Data] = [:]
     var holdReplies = false
     var holdReady = false
     var holdClose = false
+    var ignoreNextWriteNR = false
     var acknowledgeWrites = true
     var withResponse = true
     var canWrite = true
@@ -30,6 +32,7 @@ import Foundation
     private(set) var connections: [UUID] = []
     private(set) var disconnects: [UUID] = []
     private(set) var frames: [Frame] = []
+    private(set) var writeNRFrames: [Frame] = []
     private(set) var counters: [UInt16] = []
     private(set) var chunkSizes: [Int] = []
 
@@ -109,9 +112,20 @@ import Foundation
                                index: 0, payload: Data(repeating: 0, count: 4)), session: session)
                 return
             }
+            let key = (UInt16(request.destination) << 8) | UInt16(request.index)
+            let replyPayload = boardPayloads[key] ?? payloads[request.index] ?? Data(repeating: 7, count: Int(length))
             pendingReply = Frame(source: request.destination, destination: request.source, opcode: .readACK,
-                                 index: request.index, payload: payloads[request.index] ?? Data(repeating: 7, count: Int(length)))
+                                 index: request.index, payload: replyPayload)
             if !holdReplies { try flushReply() }
+        case .writeNR:
+            writeNRFrames.append(request)
+            if ignoreNextWriteNR {
+                ignoreNextWriteNR = false
+            } else if request.destination == ScooterBLEConstants.controller,
+                      request.index == 0x8B, request.payload.count == 2 {
+                boardPayloads[0x208B] = request.payload
+                payloads[0x8B] = request.payload
+            }
         default: throw FrameError.unexpectedReply
         }
     }

@@ -108,7 +108,7 @@ struct RegisterMap: Sendable {
         var addresses: Set<UInt16> = []
 
         for row in doc.registers {
-            guard row.access == "read", row.provenance == "measured" else {
+            guard row.access == "read" || row.access == "read-write", row.provenance == "measured" else {
                 throw RegisterError.unverified
             }
             guard row.length >= 1, Int(row.length) <= ScooterBLEConstants.maxPayloadLength else {

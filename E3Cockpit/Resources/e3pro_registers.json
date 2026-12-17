@@ -75,6 +75,81 @@
         "before_hex": "1a10171014101710141016101410171014101510000000000000",
         "after_hex": "1a10171014101710141016101410171014101510000000000000"
       }
+    },
+    {
+      "metric": "odometer",
+      "address": "0x20B7",
+      "access": "read",
+      "provenance": "measured",
+      "board": 32,
+      "register": 183,
+      "length": 4,
+      "verification": {
+        "method": "hardware-reference",
+        "observed": "14392 meters matches 8.9 miles reported by owner in Segway Mobility.",
+        "before_hex": "38380000",
+        "after_hex": "38380000"
+      }
+    },
+    {
+      "metric": "ambient_enabled",
+      "address": "0x208D",
+      "access": "read",
+      "provenance": "measured",
+      "board": 32,
+      "register": 141,
+      "length": 2,
+      "verification": {
+        "method": "owner-confirmed-single-variable-diff",
+        "observed": "0000 with all lights off, 0100 with ambient lighting enabled in Segway Mobility.",
+        "before_hex": "0000",
+        "after_hex": "0100"
+      }
+    },
+    {
+      "metric": "ambient_eco",
+      "address": "0x208A",
+      "access": "read",
+      "provenance": "measured",
+      "board": 32,
+      "register": 138,
+      "length": 2,
+      "verification": {
+        "method": "hardware-reference",
+        "observed": "Eco ambient effect Breathing (0100) observed while Drive was isolated.",
+        "before_hex": "0100",
+        "after_hex": "0100"
+      }
+    },
+    {
+      "metric": "ambient_drive",
+      "address": "0x208B",
+      "access": "read-write",
+      "provenance": "measured",
+      "board": 32,
+      "register": 139,
+      "length": 2,
+      "verification": {
+        "method": "owner-confirmed-single-variable-diff",
+        "observed": "Owner changed Drive ambient effect to Flowing (0200), then authorized one WRITE_NR restoration to Rainbow (0300) confirmed by readback.",
+        "before_hex": "0200",
+        "after_hex": "0300"
+      }
+    },
+    {
+      "metric": "ambient_sport",
+      "address": "0x208C",
+      "access": "read",
+      "provenance": "measured",
+      "board": 32,
+      "register": 140,
+      "length": 2,
+      "verification": {
+        "method": "hardware-reference",
+        "observed": "Sport ambient effect Rainbow (0300) observed while Drive was isolated.",
+        "before_hex": "0300",
+        "after_hex": "0300"
+      }
     }
   ]
 }

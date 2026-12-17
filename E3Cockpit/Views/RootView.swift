@@ -69,7 +69,12 @@ struct RootView: View {
                 }
                 .sheet(item: $appState.activeDrawer) { item in
                     switch item {
-                    case .controls: ControlsPresetsSheet(ride: ride)
+                    case .controls:
+                        ControlsPresetsSheet(
+                            ride: ride,
+                            applyDriveEffect: { await appState.applyDriveAmbientEffect($0) },
+                            cooldownRemaining: { await appState.ambientCooldownRemaining() }
+                        )
                     case .battery: BatteryHealthView(ride: ride)
                     case .history: IntelligenceDashboardView(ride: ride)
                     case .planner: MultiStopPlannerSheet(ride: ride)

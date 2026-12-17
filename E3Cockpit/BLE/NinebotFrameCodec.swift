@@ -16,6 +16,16 @@ struct Frame: Sendable, Equatable {
         default: return false
         }
     }
+
+    var isConfirmedDriveAmbientWrite: Bool {
+        opcode == .writeNR &&
+            source == ScooterBLEConstants.app &&
+            destination == ScooterBLEConstants.controller &&
+            index == 0x8B &&
+            payload.count == 2 &&
+            payload[payload.startIndex + 1] == 0x00 &&
+            (1...3).contains(payload[payload.startIndex])
+    }
 }
 
 enum FrameError: Error, Sendable, Equatable {

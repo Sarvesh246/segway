@@ -9,6 +9,11 @@
     "soc": "6100",
     "speed": "0000",
     "voltage": "1610",
-    "cell_group_voltages": "1a10171014101710141016101410171014101510000000000000"
+    "cell_group_voltages": "1a10171014101710141016101410171014101510000000000000",
+    "odometer": "38380000",
+    "ambient_enabled": "0100",
+    "ambient_eco": "0100",
+    "ambient_drive": "0300",
+    "ambient_sport": "0300"
   }
 }

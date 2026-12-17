@@ -74,3 +74,26 @@ extension RegisterKey where T == Double {
     static var batteryCelsius: Self { Self(metric: "temps") }
     static var controllerCelsius: Self { Self(metric: "temps") }
 }
+
+extension RegisterKey where T == Bool {
+    static var ambientEnabled: Self {
+        Self(metric: "ambient_enabled", expected: .init(board: 32, register: 0x8D, length: 2)) {
+            let value = word($0)
+            guard value == 0 || value == 1 else { throw RegisterError.invalidValue }
+            return value == 1
+        }
+    }
+}
+
+extension RegisterKey where T == AmbientEffect {
+    static var ambientEco: Self { ambientEffect(metric: "ambient_eco", register: 0x8A) }
+    static var ambientDrive: Self { ambientEffect(metric: "ambient_drive", register: 0x8B) }
+    static var ambientSport: Self { ambientEffect(metric: "ambient_sport", register: 0x8C) }
+
+    private static func ambientEffect(metric: String, register: UInt8) -> Self {
+        Self(metric: metric, expected: .init(board: 32, register: register, length: 2)) {
+            guard let effect = AmbientEffect(rawValue: word($0)) else { throw RegisterError.invalidValue }
+            return effect
+        }
+    }
+}

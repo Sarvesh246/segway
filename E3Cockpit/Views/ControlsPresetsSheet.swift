@@ -1,34 +1,31 @@
 import SwiftUI
 
 struct ControlsPresetsSheet: View {
-    private enum Glow: String, CaseIterable {
-        case gauge = "Battery Gauge · parked"
-        case night = "High-Visibility · night"
-        case custom = "Custom Static"
-    }
-
     @Environment(\.dynamicTypeSize) private var typeSize
     let ride: CockpitRide
+    var applyDriveEffect: ((AmbientEffect) async -> AmbientWriteOutcome)? = nil
+    var cooldownRemaining: (() async -> TimeInterval)? = nil
     @AppStorage("controls.startMPH") private var start = 2.0
     @AppStorage("controls.traction") private var traction = true
     @AppStorage("controls.recovery") private var recovery = "Medium"
     @AppStorage("controls.metric") private var metric = false
-    @AppStorage("controls.glow") private var glow = Glow.gauge
-    @AppStorage("controls.red") private var red = 128.0
-    @AppStorage("controls.green") private var green = 128.0
-    @AppStorage("controls.blue") private var blue = 128.0
     @AppStorage("controls.proximity") private var proximity = false
     @AppStorage("controls.radius") private var radius = 1.0
     @State private var lastPreset = ""
 
     var body: some View {
-        DrawerLayout(title: "Controls & Presets", moving: ride.data.moving) {
+        DrawerLayout(title: "Controls & Effects", moving: ride.data.moving) {
             if let mode = ride.data.telemetry.modeLabel.live, ride.data.connected {
                 Section("Ride mode") {
                     LabeledContent("Current mode", value: mode)
                     Text("Change modes on the scooter. The live reading updates automatically.").drawerNote()
                 }.drawerRows()
             }
+            AmbientEffectsSection(
+                ride: ride,
+                applyDriveEffect: applyDriveEffect,
+                cooldownRemaining: cooldownRemaining
+            )
             Section {
                 let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: DesignSystem.Spacing.md))
                 layout {
@@ -38,14 +35,14 @@ struct ControlsPresetsSheet: View {
                 if let presetStatus {
                     Text(presetStatus).drawerNote()
                 } else {
-                    Text("Presets are saved on this phone. Scooter changes require verified Bluetooth support.")
+                    Text("Presets are saved on this phone. Scooter ride-mode writes are unverified.")
                         .drawerNote()
                 }
             } header: {
                 Text("Local presets")
             }.drawerRows()
 
-            Section("Ride preferences") {
+            Section("Ride preferences (phone only)") {
                 VStack(alignment: .leading) {
                     LabeledContent("Start speed", value: speedLabel)
                     Slider(value: $start, in: 1...5, step: 0.5) { Text("Start speed") }
@@ -59,31 +56,6 @@ struct ControlsPresetsSheet: View {
                     Text("Imperial").tag(false)
                     Text("Metric").tag(true)
                 }
-            }.drawerRows()
-
-            Section("Underglow preview") {
-                Picker("Mode", selection: $glow) {
-                    ForEach(Glow.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.inline)
-                if glow == .custom {
-                    HStack {
-                        Circle().fill(DesignSystem.Palette.underglow(rgb))
-                            .frame(width: DesignSystem.Metrics.minimumTouchTarget)
-                            .accessibilityHidden(true)
-                        VStack {
-                            channel("R", $red)
-                            channel("G", $green)
-                            channel("B", $blue)
-                        }
-                    }
-                }
-                if let targetUnderglow {
-                    RoundedRectangle(cornerRadius: DesignSystem.Metrics.controlRadius)
-                        .fill(DesignSystem.Palette.underglow(targetUnderglow))
-                        .frame(height: DesignSystem.Metrics.minimumTouchTarget)
-                        .accessibilityLabel("Color preview")
-                } else { Text("Battery gauge needs a live charge reading.").drawerNote() }
-                Text("Colors are saved on this phone. Use Segway Mobility to change the scooter lights.").drawerNote()
             }.drawerRows()
 
             Section("Smart RSSI proximity unlock") {
@@ -126,20 +98,6 @@ struct ControlsPresetsSheet: View {
             + (metric ? " m" : " ft")
     }
 
-    private var rgb: RGBUnderglow {
-        func component(_ value: Double) -> UInt8 { value.isFinite ? UInt8(min(255, max(0, value))) : 0 }
-        return RGBUnderglow(red: component(red), green: component(green), blue: component(blue))
-    }
-
-    private var targetUnderglow: RGBUnderglow? {
-        let mode: VehicleAutomationService.UnderglowMode = switch glow {
-        case .gauge: .batteryGauge
-        case .night: .highVisibility
-        case .custom: .customStatic
-        }
-        return VehicleAutomationService.targetRGB(for: mode, telemetry: ride.data.telemetry, custom: rgb)
-    }
-
     private var presetStatus: String? {
         switch ride.automation.lastPresetOutcome {
         case .verified(let preset, _): "\(preset.rawValue) preset verified via BLE readback."
@@ -148,14 +106,6 @@ struct ControlsPresetsSheet: View {
         case .blockedDisconnected: "Saved locally. Connect scooter to write preset."
         case .readbackMismatch(let message): message
         case nil: nil
-        }
-    }
-
-    private func channel(_ name: String, _ value: Binding<Double>) -> some View {
-        HStack {
-            Text(name)
-            Slider(value: value, in: 0...255, step: 1) { Text(name) }
-            Text(value.wrappedValue.formatted(.number.precision(.fractionLength(0)))).drawerNote()
         }
     }
 

@@ -23,6 +23,7 @@ final class E3LiveTests: XCTestCase {
         XCTAssertEqual(try value(.speedMPH, "speed"), 0)
         XCTAssertEqual(try value(.socPercent, "soc"), 97)
         XCTAssertEqual(try value(.voltage, "voltage"), 41.18, accuracy: 0.001)
+        XCTAssertEqual(try value(.odometerMiles, "odometer"), 8.94, accuracy: 0.01)
         let cells = try value(.cellsVolts, "cell_group_voltages")
         XCTAssertEqual(cells.count, 10)
         XCTAssertEqual(cells.reduce(0, +), 41.18, accuracy: 0.05)
@@ -30,6 +31,14 @@ final class E3LiveTests: XCTestCase {
         XCTAssertEqual(try value(.gear, "sport"), .sport)
         XCTAssertEqual(try value(.gear, "walk"), .walk)
         XCTAssertEqual(try value(.gear, "eco"), .eco)
+        XCTAssertEqual(try value(.ambientEnabled, "ambient_enabled"), true)
+        XCTAssertEqual(try value(.ambientEco, "ambient_eco"), .breathing)
+        XCTAssertEqual(try value(.ambientDrive, "ambient_drive"), .rainbow)
+        XCTAssertEqual(try value(.ambientSport, "ambient_sport"), .rainbow)
+        XCTAssertNil(map.decode(RegisterKey<AmbientEffect>.ambientDrive, row: try map.resolve(.ambientDrive),
+                                payload: Data([4, 0]), at: .now).live)
+        XCTAssertNil(map.decode(RegisterKey<Bool>.ambientEnabled, row: try map.resolve(.ambientEnabled),
+                                payload: Data([2, 0]), at: .now).live)
         XCTAssertNil(map.decode(RegisterKey<E3Gear>.gear, row: try map.resolve(.gear),
                                 payload: Data([4, 0]), at: .now).live)
         XCTAssertNil(map.decode(RegisterKey<Double>.socPercent, row: try map.resolve(.socPercent),

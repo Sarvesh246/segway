@@ -7,6 +7,9 @@ enum E3Reference {
         case ("speed", "0x20B5", "0000"): true
         case ("voltage", "0x078C", "1610"): true
         case ("cell_group_voltages", "0x07A0", "1a10171014101710141016101410171014101510000000000000"): true
+        case ("odometer", "0x20B7", "38380000"): true
+        case ("ambient_eco", "0x208A", "0100"): true
+        case ("ambient_sport", "0x208C", "0300"): true
         default: false
         }
     }

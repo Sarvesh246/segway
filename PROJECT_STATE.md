@@ -6,8 +6,9 @@
 - Import a serial and password link using the secure field. The serial is the fallback BLE name.
 - Discovery checks connected peripherals and both Bluetooth names. Uncertain matches need selection.
 - Confirmed serial match and stored-password authentication on the parked E3 Pro from Windows.
-- Poll speed from rest, publish charge, voltage, cell groups and all four modes. Authenticated
+- Poll speed from rest, publish charge, voltage, odometer, cell groups, ambient lighting state and all four modes. Authenticated
   notifications advance the counter. Fully sent reads get one retry with a new counter.
+- Scoped Drive ambient effect WRITE_NR (0x208B) validates fresh zero speed, master enabled, no duplicates, and a persisted 30-second cooldown, then verifies via 350ms readback.
 
 ## Branding
 - Segway + uses the silver road emblem with a central plus in Assets.xcassets/AppIcon.
@@ -45,7 +46,7 @@ The arm64 IPA passed package checks. No profile validation failures appeared in 
   live map credentials, EventKit, Datebook sync, charge webhook and BLE disconnect/reconnect.
 - Collect an iPhone crash report if instability recurs. Simulator checks cannot establish the phone crash cause.
 - Verify nonzero speed scale on a real trip, replay private schema 2 TX/RX vectors and verify
-  lock, lamp, ride mode and underglow commands before sending them. The light mode field
+  lock, lamp, ride mode and Eco/Sport/master ambient commands before sending them. The light mode field
   stayed zero with the lamp both on and off. Keep credentials and session material private.
 - Validate campus routing and quotas, weather and elevation providers, and replace approximate
   itinerary costs with the offline OSM graph. Verify ride history against real trips.

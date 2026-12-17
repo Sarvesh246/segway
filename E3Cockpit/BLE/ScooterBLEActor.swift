@@ -1,26 +1,6 @@
 import Foundation
 
 actor ScooterBLEActor {
-    private struct Pending {
-        let id: UUID
-        let request: Frame
-        let fast: Bool
-        var retried = false
-        let continuation: CheckedContinuation<Opened, any Error>
-    }
-
-    private struct InFlight {
-        let pending: Pending
-        let deadline: ContinuousClock.Instant
-        let timer: Task<Void, Never>
-        var chunks: ArraySlice<Data> = []
-        var dispatching = false
-        var awaitingACK = false
-        var blocked = false
-        var earlyWake = false
-        var reply: Opened?
-    }
-
     let link: any GATTLink
     let registers: RegisterMap
     var latest = ScooterTelemetry.unavailable(reason: "Waiting for scooter")
@@ -31,6 +11,7 @@ actor ScooterBLEActor {
     private var assembler = FrameAssembler()
     let now: @Sendable () -> ContinuousClock.Instant
     let fastSpeedKey: RegisterKey<Double>
+    let ambientCooldown: AmbientCooldownStore
     var session: UUID?
     var gate: BLECommandGate?
     var closing: UUID?
@@ -49,16 +30,18 @@ actor ScooterBLEActor {
     private var writeWithResponse = true
     private var nonceDomains: Set<Data> = []
     private var currentNonceDomain: Data?
-    private var queue: [Pending] = []
-    private var inFlight: InFlight?
+    var queue: [BLEPendingRequest] = []
+    var inFlight: BLEInFlightRequest?
 
     init(link: any GATTLink, registers: RegisterMap,
          now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
-         fastSpeedKey: RegisterKey<Double> = .speedMPH) {
+         fastSpeedKey: RegisterKey<Double> = .speedMPH,
+         ambientCooldown: AmbientCooldownStore = AmbientCooldownStore()) {
         self.link = link
         self.registers = registers
         self.now = now
         self.fastSpeedKey = fastSpeedKey
+        self.ambientCooldown = ambientCooldown
     }
 
     func authenticate(_ initial: Frame, session: UUID) async throws {
@@ -81,7 +64,7 @@ actor ScooterBLEActor {
         } else {
             let dropped = queue.filter(\.fast)
             queue.removeAll(where: \.fast)
-            dropped.forEach { $0.continuation.resume(throwing: CancellationError()) }
+            dropped.forEach { $0.wait.resume(throwing: CancellationError()) }
         }
     }
 
@@ -89,27 +72,29 @@ actor ScooterBLEActor {
         inFlight?.pending.request == request || queue.contains { $0.request == request }
     }
 
-    func enqueue(_ request: Frame, fast: Bool = false) async throws -> Opened {
-        let id = UUID()
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                guard !Task.isCancelled else { continuation.resume(throwing: CancellationError()); return }
-                guard session != nil else { continuation.resume(throwing: BLEError.disconnected); return }
-                queue.append(Pending(id: id, request: request, fast: fast, continuation: continuation))
-                pumpQueue()
-            }
-        } onCancel: { Task { await self.cancelRequest(id) } }
+    var hasPendingWriteNR: Bool {
+        inFlight?.pending.request.opcode == .writeNR || queue.contains { $0.request.opcode == .writeNR }
     }
 
-    private func pumpQueue() {
+    func pumpQueue() {
         guard inFlight == nil, !queue.isEmpty, let session else { return }
         let pending = queue.removeFirst()
+        if pending.request.opcode == .writeNR {
+            guard handshake.state == .ready, hasFreshZeroSpeed else {
+                pending.wait.resume(throwing: AmbientDispatchError.movingOrStaleSpeed)
+                pumpQueue(); return
+            }
+            guard latest.ambient.enabled.live == true else {
+                pending.wait.resume(throwing: AmbientDispatchError.masterDisabled)
+                pumpQueue(); return
+            }
+        }
         let deadline = ContinuousClock.now + .milliseconds(1500)
         let timer = Task { [weak self] in
             do { try await ContinuousClock().sleep(until: deadline) } catch { return }
             await self?.expireRequest(pending.id)
         }
-        inFlight = InFlight(pending: pending, deadline: deadline, timer: timer)
+        inFlight = BLEInFlightRequest(pending: pending, deadline: deadline, timer: timer)
         do {
             if pending.request.opcode == .setPwd {
                 guard repair.isActive, isRiding == false else { throw BLEError.invalidApproval }
@@ -131,7 +116,8 @@ actor ScooterBLEActor {
               !current.dispatching, !current.awaitingACK, !current.blocked else { return }
         guard ContinuousClock.now < current.deadline else { invalidateSession(BLEError.timeout); return }
         guard let chunk = current.chunks.first else {
-            if let reply = current.reply { completeRequest(reply) }
+            if case .writeOnly = current.pending.wait { completeWriteOnly() }
+            else if let reply = current.reply { completeRequest(reply) }
             return
         }
         inFlight?.dispatching = true
@@ -207,9 +193,15 @@ actor ScooterBLEActor {
 
     private func completeRequest(_ reply: Opened) {
         guard let current = inFlight else { return }
-        inFlight = nil
-        current.timer.cancel()
-        current.pending.continuation.resume(returning: reply)
+        inFlight = nil; current.timer.cancel()
+        if case .opened(let c) = current.pending.wait { c.resume(returning: reply) }
+        if handshake.state == .ready { pumpQueue() }
+    }
+
+    private func completeWriteOnly() {
+        guard let current = inFlight else { return }
+        inFlight = nil; current.timer.cancel()
+        if case .writeOnly(let c) = current.pending.wait { c.resume() }
         if handshake.state == .ready { pumpQueue() }
     }
 
@@ -227,23 +219,13 @@ actor ScooterBLEActor {
         } else { invalidateSession(BLEError.timeout) }
     }
 
-    private func cancelRequest(_ id: UUID) {
-        if let index = queue.firstIndex(where: { $0.id == id }) {
-            queue.remove(at: index).continuation.resume(throwing: CancellationError())
-        } else if inFlight?.pending.id == id { invalidateSession(CancellationError()) }
-    }
-
     func drainRequests(_ error: any Error) {
         latest = .unavailable(reason: "Disconnected")
-        roundTripMs = nil
-        assembler.reset()
-        currentNonceDomain = nil
-        let current = inFlight
-        let pending = queue
-        inFlight = nil
-        queue.removeAll()
+        roundTripMs = nil; assembler.reset(); currentNonceDomain = nil
+        let current = inFlight; let pending = queue
+        inFlight = nil; queue.removeAll()
         current?.timer.cancel()
-        current?.pending.continuation.resume(throwing: error)
-        pending.forEach { $0.continuation.resume(throwing: error) }
+        current?.pending.wait.resume(throwing: error)
+        pending.forEach { $0.wait.resume(throwing: error) }
     }
 }

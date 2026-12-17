@@ -36,3 +36,35 @@ final class BLECommandGate: Sendable {
         }
     }
 }
+
+enum ReplyWait {
+    case opened(CheckedContinuation<Opened, any Error>)
+    case writeOnly(CheckedContinuation<Void, any Error>)
+
+    func resume(throwing error: any Error) {
+        switch self {
+        case .opened(let continuation): continuation.resume(throwing: error)
+        case .writeOnly(let continuation): continuation.resume(throwing: error)
+        }
+    }
+}
+
+struct BLEPendingRequest {
+    let id: UUID
+    let request: Frame
+    let fast: Bool
+    var retried = false
+    let wait: ReplyWait
+}
+
+struct BLEInFlightRequest {
+    let pending: BLEPendingRequest
+    let deadline: ContinuousClock.Instant
+    let timer: Task<Void, Never>
+    var chunks: ArraySlice<Data> = []
+    var dispatching = false
+    var awaitingACK = false
+    var blocked = false
+    var earlyWake = false
+    var reply: Opened?
+}

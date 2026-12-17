@@ -6,6 +6,7 @@ enum ScooterBLEConstants {
     static let rx = "6e400004-0000-0000-006e-696e65626f74"
     static let app: UInt8 = 0x3E
     static let ble: UInt8 = 0x21
+    static let controller: UInt8 = 0x20
 
     static let sync0: UInt8 = 0x5A
     static let sync1: UInt8 = 0xA5

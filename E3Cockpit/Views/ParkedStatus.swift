@@ -36,6 +36,14 @@ struct ParkedStatus: View {
                         }
                     }
                     if !stacked { Spacer(minLength: S.xs) }
+                    if data.range.value == nil, t.odometerMiles.value != nil {
+                        VStack(alignment: .trailing, spacing: S.xs) {
+                            Text("Odometer").font(F.pill).foregroundStyle(P.textSecondary)
+                            TelemetryReadout(reading: t.odometerMiles.displayed(connected: data.connected), font: F.reading) {
+                                Text("\($0, format: .number.precision(.fractionLength(1))) mi")
+                            }
+                        }
+                    } else {
                     Button { expanded.toggle() } label: {
                         VStack(alignment: .trailing, spacing: S.xs) {
                             Label("Realistic", systemImage: expanded ? "chevron.up" : "chevron.down")
@@ -43,6 +51,7 @@ struct ParkedStatus: View {
                             miles(data.range.map(\.realistic))
                         }.gloveTapTarget()
                     }.disabled(data.moving || data.range.value == nil)
+                    }
                 }
                 if expanded && !data.moving {
                     band("Optimistic", \.optimistic)

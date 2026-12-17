@@ -24,6 +24,10 @@ struct ParkedDashboardView: View {
     @Environment(\.dynamicTypeSize) private var size
     private var t: ScooterTelemetry { data.telemetry }
     private var soc: ProvenancedValue<Double> { t.stateOfChargePercent.displayed(connected: data.connected) }
+    private var effectsDetail: String {
+        if t.ambient.enabled.live == false { return "Off" }
+        return t.ambient.drive.live?.label ?? "Reading…"
+    }
 
     var body: some View {
         ScrollView {
@@ -109,7 +113,7 @@ struct ParkedDashboardView: View {
             control(t.modeLabel.live ?? "Mode", "speedometer", t.modeLabel.live == nil ? "Reading…" : "Live") {
                 if let openDrawer { openDrawer(.controls) } else { send?(.open(.controls)) }
             }
-            control("RGB", "lightbulb", "Preview") {
+            control("Effects", "sparkles", effectsDetail) {
                 if let openDrawer { openDrawer(.controls) } else { send?(.chooseRGB) }
             }
         }

@@ -176,6 +176,21 @@ final class AppState {
         ride.automation.canWriteRGB(rgb, now: now)
     }
 
+    func applyDriveAmbientEffect(_ effect: AmbientEffect) async -> AmbientWriteOutcome {
+        guard let bleActor else { return .blockedDisconnected }
+        let outcome = await bleActor.setDriveAmbientEffect(effect)
+        let (_, tx, rx, sample, rtt) = await bleActor.snapshot()
+        if isBLEConnected {
+            applyLiveTelemetry(sample, tx: tx, rx: rx, rttMs: rtt)
+        }
+        return outcome
+    }
+
+    func ambientCooldownRemaining() async -> TimeInterval {
+        if let bleActor { return await bleActor.ambientCooldownRemaining() }
+        return AmbientCooldownStore().remaining()
+    }
+
     func handleScenePhase(_ phase: ScenePhase) {
         switch phase {
         case .active:
@@ -216,6 +231,12 @@ final class AppState {
             isLocked: stale(t.isLocked),
             isHeadlightOn: stale(t.isHeadlightOn),
             underglow: stale(t.underglow),
+            ambient: AmbientLighting(
+                enabled: stale(t.ambient.enabled),
+                eco: stale(t.ambient.eco),
+                drive: stale(t.ambient.drive),
+                sport: stale(t.ambient.sport)
+            ),
             odometerMiles: stale(t.odometerMiles),
             chargeCycles: stale(t.chargeCycles),
             cellGroupVoltages: stale(t.cellGroupVoltages)

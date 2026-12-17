@@ -22,4 +22,33 @@ extension ScooterBLEActor {
         return registers.decode(key, row: row, payload: frame.payload, at: Date())
     }
 
+    func enqueue(_ request: Frame, fast: Bool = false) async throws -> Opened {
+        let id = UUID()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                guard !Task.isCancelled else { continuation.resume(throwing: CancellationError()); return }
+                guard session != nil else { continuation.resume(throwing: BLEError.disconnected); return }
+                queue.append(BLEPendingRequest(id: id, request: request, fast: fast, wait: .opened(continuation)))
+                pumpQueue()
+            }
+        } onCancel: { Task { await self.cancelRequest(id) } }
+    }
+
+    func enqueueWriteNR(_ request: Frame) async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                guard !Task.isCancelled else { continuation.resume(throwing: CancellationError()); return }
+                guard session != nil else { continuation.resume(throwing: BLEError.disconnected); return }
+                queue.append(BLEPendingRequest(id: id, request: request, fast: false, wait: .writeOnly(continuation)))
+                pumpQueue()
+            }
+        } onCancel: { Task { await self.cancelRequest(id) } }
+    }
+
+    private func cancelRequest(_ id: UUID) {
+        if let index = queue.firstIndex(where: { $0.id == id }) {
+            queue.remove(at: index).wait.resume(throwing: CancellationError())
+        } else if inFlight?.pending.id == id { invalidateSession(CancellationError()) }
+    }
 }

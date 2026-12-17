@@ -56,6 +56,18 @@ extension ScooterBLEActor {
         let distance = await read(.odometerMiles, session: id, fast: false)
         guard session == id else { return }
         latest.odometerMiles = distance
+        let ambientOn = await read(.ambientEnabled, session: id, fast: false)
+        guard session == id else { return }
+        latest.ambient.enabled = ambientOn
+        let ecoEffect = await read(.ambientEco, session: id, fast: false)
+        guard session == id else { return }
+        latest.ambient.eco = ecoEffect
+        let driveEffect = await read(.ambientDrive, session: id, fast: false)
+        guard session == id else { return }
+        latest.ambient.drive = driveEffect
+        let sportEffect = await read(.ambientSport, session: id, fast: false)
+        guard session == id else { return }
+        latest.ambient.sport = sportEffect
     }
 
     private func poll(every interval: Duration, _ work: @escaping @Sendable (ScooterBLEActor) async -> Void) {
