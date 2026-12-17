@@ -54,14 +54,24 @@ extension ScooterBLEActor {
         let hasSOC = (try? registers.resolve(.socPercent)) != nil
         let hasGear = (try? registers.resolve(.gear)) != nil
         guard hasSOC || hasGear else { return }
-        let charge: ProvenancedValue<Int> = hasSOC ? await read(.socPercent, session: id, fast: false) : .unavailable(reason: "Unmapped")
+        let charge: ProvenancedValue<Double>
+        if hasSOC {
+            charge = await read(.socPercent, session: id, fast: false)
+        } else {
+            charge = .unavailable(reason: "Unmapped")
+        }
         guard session == id else { return }
         if charge.live != nil { latest.stateOfChargePercent = charge }
         if hasSOC && charge.live == nil {
             await sampleStandby(id)
             return
         }
-        let gear: ProvenancedValue<ScooterGear> = hasGear ? await read(.gear, session: id, fast: false) : .unavailable(reason: "Unmapped")
+        let gear: ProvenancedValue<E3Gear>
+        if hasGear {
+            gear = await read(.gear, session: id, fast: false)
+        } else {
+            gear = .unavailable(reason: "Unmapped")
+        }
         guard session == id else { return }
         if gear.live != nil {
             latest.walkMode = gear.map { $0 == .walk }
