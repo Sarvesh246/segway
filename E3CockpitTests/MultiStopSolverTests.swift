@@ -6,16 +6,24 @@ final class MultiStopSolverTests: XCTestCase {
     private typealias F = Phase5Fixture
 
     func testGoogleDetourPlacesFieldMaskExcludesEnterpriseFields() async throws {
-        var capturedMask: String?
+        final class MaskBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _value: String?
+            var value: String? {
+                get { lock.withLock { _value } }
+                set { lock.withLock { _value = newValue } }
+            }
+        }
+        let capturedMask = MaskBox()
         let payload = """
         {"places":[{"id":"p1","displayName":{"text":"Quad Coffee"},"location":{"latitude":30.615,"longitude":-96.342},"types":["coffee_shop"]}]}
         """.data(using: .utf8)!
         let client = GoogleDetourPlacesClient(key: "test-key") { request in
-            capturedMask = request.value(forHTTPHeaderField: "X-Goog-FieldMask")
+            capturedMask.value = request.value(forHTTPHeaderField: "X-Goog-FieldMask")
             return NavigationHTTPResponse(data: payload, statusCode: 200, headers: [:])
         }
         _ = try await client.search(query: DetourQuery(category: .coffee), near: F.origin)
-        let fields = Set((capturedMask ?? "").split(separator: ",").map(String.init))
+        let fields = Set((capturedMask.value ?? "").split(separator: ",").map(String.init))
         XCTAssertEqual(fields, ["places.id", "places.displayName", "places.location", "places.types"])
         for enterprise in ["rating", "userRatingCount", "regularOpeningHours", "priceLevel", "nationalPhoneNumber", "websiteUri"] {
             XCTAssertFalse(fields.contains(enterprise), "Unexpected enterprise field: \(enterprise)")

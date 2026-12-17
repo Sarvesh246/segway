@@ -52,17 +52,25 @@ final class DetourEngineTests: XCTestCase {
     }
 
     func testGoogleDetourPlacesClientUsesEssentialsProFieldMask() async throws {
-        var capturedMask: String?
+        final class MaskBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _value: String?
+            var value: String? {
+                get { lock.withLock { _value } }
+                set { lock.withLock { _value = newValue } }
+            }
+        }
+        let capturedMask = MaskBox()
         let payload = """
         {"places":[{"id":"abc","displayName":{"text":"Quad Coffee"},"location":{"latitude":30.615,"longitude":-96.342},"types":["coffee_shop"]}]}
         """.data(using: .utf8)!
         let client = GoogleDetourPlacesClient(key: "test-key") { request in
-            capturedMask = request.value(forHTTPHeaderField: "X-Goog-FieldMask")
+            capturedMask.value = request.value(forHTTPHeaderField: "X-Goog-FieldMask")
             return NavigationHTTPResponse(data: payload, statusCode: 200, headers: [:])
         }
         let found = try await client.search(query: DetourQuery(category: .coffee),
                                             near: GeoCoordinate(latitude: 30.615, longitude: -96.342))
-        XCTAssertEqual(capturedMask, "places.id,places.displayName,places.location,places.types")
+        XCTAssertEqual(capturedMask.value, "places.id,places.displayName,places.location,places.types")
         XCTAssertEqual(found.first?.name, "Quad Coffee")
         XCTAssertEqual(found.first?.types, ["coffee_shop"])
     }
