@@ -137,7 +137,11 @@ extension AppState {
 
     func setRideMode(_ gear: E3Gear) async -> ControlWriteOutcome {
         guard let bleActor else { return record(.blockedDisconnected) }
-        let outcome = await bleActor.setRideMode(gear)
+        let paired: AmbientEffect? = gear.riding.flatMap { mode in
+            let raw = UserDefaults.standard.object(forKey: "ambient.paired.\(mode.rawValue)") as? Int
+            return raw.flatMap { AmbientEffect(rawValue: UInt16($0)) }
+        }
+        let outcome = await bleActor.setRideMode(gear, pairedEffect: paired)
         await syncFromActor(bleActor)
         return record(outcome)
     }
@@ -206,7 +210,13 @@ extension AppState {
             controlMessage = msg
             controlMessageIsError = true
         case .blockedMovingOrStaleSpeed:
-            controlMessage = "Stop at 0 mph before changing scooter controls."
+            if !isBLEConnected {
+                controlMessage = "Scooter disconnected."
+            } else if ride.data.telemetry.speedMPH.live == nil {
+                controlMessage = "Waiting for scooter…"
+            } else {
+                controlMessage = "Stop at 0 mph before changing scooter controls."
+            }
             controlMessageIsError = true
         case .blockedDisconnected:
             controlMessage = "Connect to your scooter first."

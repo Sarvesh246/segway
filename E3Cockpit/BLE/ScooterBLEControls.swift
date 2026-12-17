@@ -20,13 +20,14 @@ extension ScooterBLEActor {
         latest.speedMPH = speed
         if let mph = speed.live {
             latest.isScooterAwake = .measured(true, at: Date())
-            setRiding(mph > 0)
+            setRiding(mph >= ParkedSnapshot.stationaryDeadbandMPH)
         }
         return hasFreshZeroSpeed
     }
 
     func setRideMode(
         _ target: E3Gear,
+        pairedEffect: AmbientEffect? = nil,
         readbackDelay: Duration = .milliseconds(350)
     ) async -> ControlWriteOutcome {
         guard let expectedSession = session, handshake.state == .ready else { return .blockedDisconnected }
@@ -41,6 +42,9 @@ extension ScooterBLEActor {
             let check = await read(.gear, session: expectedSession, fast: false)
             if check.live == target {
                 updateGearState(check)
+                if let mode = target.riding, let pairedEffect, latest.ambient.enabled.live == true {
+                    _ = await setAmbientEffect(pairedEffect, for: mode, isAutomatic: false, readbackDelay: readbackDelay)
+                }
                 return .confirmed(target.displayLabel, at: Date())
             }
         }
@@ -62,7 +66,12 @@ extension ScooterBLEActor {
             }
             if let gear = readback.live {
                 updateGearState(readback)
-                if gear == target { return .confirmed(gear.displayLabel, at: Date()) }
+                if gear == target {
+                    if let mode = gear.riding, let pairedEffect, latest.ambient.enabled.live == true {
+                        _ = await setAmbientEffect(pairedEffect, for: mode, isAutomatic: false, readbackDelay: readbackDelay)
+                    }
+                    return .confirmed(gear.displayLabel, at: Date())
+                }
                 return .readbackMismatch("Stayed in \(gear.displayLabel) — use the handlebar button for Eco/Drive/Sport.")
             }
         }

@@ -26,7 +26,7 @@ struct MapsSetupCard: View {
                 Text("Saved in Keychain. Google must authorize this app separately for maps, places and routes.")
                     .foregroundStyle(P.textSecondary)
                 if maps.needsRestartForNewKey {
-                    Text("Quit and reopen Segway + to switch to the updated key.")
+                    Text("Key saved — restart app once to activate Google Maps.")
                         .foregroundStyle(P.caution)
                 }
                 HStack(spacing: S.sm) {
@@ -45,7 +45,7 @@ struct MapsSetupCard: View {
                     .foregroundStyle(P.caution)
                 }
             } else {
-                Text("Apple Maps works without a key. For Google planning and Copilot, enable Maps SDK for iOS, Places API (New) and Routes API.")
+                Text("Apple Maps works without a key. For Google planning and Copilot, enable Maps SDK for iOS, Places API (New) and Routes API (Bundle ID: com.e3cockpit.app).")
                     .foregroundStyle(P.textSecondary)
                 SecureField("Google Maps API key (AIza…)", text: $key)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -76,7 +76,7 @@ struct MapsSetupCard: View {
                     }
                 }
                 if saved && maps.needsRestartForNewKey {
-                    Label("Saved. Quit and reopen Segway + to use the new key.", systemImage: "checkmark.circle")
+                    Label("Key saved — restart app once to activate Google Maps.", systemImage: "checkmark.circle")
                         .foregroundStyle(P.regen)
                 } else if saved {
                     Label("Key saved. Check access in Maps.", systemImage: "checkmark.circle")

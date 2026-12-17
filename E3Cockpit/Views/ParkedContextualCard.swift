@@ -26,11 +26,13 @@ struct ParkedSnapshot {
     var errand: ProvenancedValue<String>?
     var errandPairing: CrossDayErrandPairing? = nil
 
+    static let stationaryDeadbandMPH: Double = 0.8
+
     var stopped: Bool {
-        connected && telemetry.speedMPH.live == 0
+        connected && (telemetry.speedMPH.live.map { $0 < Self.stationaryDeadbandMPH } ?? false)
     }
 
-    var moving: Bool { connected && (telemetry.speedMPH.live ?? 0) > 0 }
+    var moving: Bool { connected && (telemetry.speedMPH.live ?? 0) >= Self.stationaryDeadbandMPH }
 
     var activeCharge: Charging? {
         connected && charging?.pluggedIn.live == true ? charging : nil

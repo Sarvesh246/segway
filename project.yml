@@ -32,6 +32,9 @@ targets:
         CFBundleVersion: "9"
         GoogleMapsAPIKey: $(GOOGLE_MAPS_API_KEY)
         UILaunchScreen: {}
+        UIBackgroundModes:
+          - bluetooth-central
+          - location
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft

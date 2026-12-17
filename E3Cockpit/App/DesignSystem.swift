@@ -16,8 +16,8 @@ enum DesignSystem {
         }
 
         static let canvas = rgb(0x090A0D)
-        // Median shadow and upper bevel of the deck across all three E3 Pro renders.
-        static let surface1 = rgb(0x1C1C1E)
+        // Elevated cards with crisp 1pt hairlines over the unified canvas.
+        static let surface1 = rgb(0x12141A)
         static let surface2 = rgb(0x2D2D31)
         // Fork highlight blended to match the matte frame edge over surface1.
         static let hairline = rgb(0x707075).opacity(0.40)
@@ -135,6 +135,19 @@ extension View {
                 )
                 .allowsHitTesting(false)
             }
+    }
+
+    func featheredEdges() -> some View {
+        let clear = DesignSystem.Dashboard.transparent
+        let solid = DesignSystem.Palette.textPrimary
+        let stops: [Gradient.Stop] = [
+            .init(color: clear, location: 0.0), .init(color: solid, location: 0.14),
+            .init(color: solid, location: 0.86), .init(color: clear, location: 1.0)
+        ]
+        return mask {
+            Rectangle().fill(.linearGradient(stops: stops, startPoint: .top, endPoint: .bottom))
+                .mask { Rectangle().fill(.linearGradient(stops: stops, startPoint: .leading, endPoint: .trailing)) }
+        }
     }
 
     /// Apply inside a button label so the entire expanded frame accepts taps.

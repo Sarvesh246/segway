@@ -210,7 +210,7 @@ final class ScooterBLEConnectionManager {
         guard autoConnectEnabled, (appState.releasePauseUntil ?? .distantPast) <= Date(), !appState.ride.data.moving else { return }
         reconnectTask?.cancel()
         reconnectTask = Task { [weak self, weak appState] in
-            for delay in [2, 5, 12, 30] {
+            for delay in [2, 5, 10, 20, 30] {
                 try? await Task.sleep(for: .seconds(delay))
                 guard let self, let appState, !Task.isCancelled, autoConnectEnabled, !appState.isBLEConnected,
                       !isConnecting, (appState.releasePauseUntil ?? .distantPast) <= Date(), !appState.ride.data.moving else { return }

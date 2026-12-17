@@ -1,5 +1,5 @@
-import SwiftUI
 import GoogleMaps
+import SwiftUI
 
 @MainActor
 struct GoogleMapBridgeView: UIViewRepresentable {
@@ -12,6 +12,7 @@ struct GoogleMapBridgeView: UIViewRepresentable {
         var bearing: Double = 0
         var zoom: Float = 17
         var tilt: Double = 50
+        var appleDistance: Double? = nil
     }
 
     struct Segment: Equatable {
@@ -33,12 +34,12 @@ struct GoogleMapBridgeView: UIViewRepresentable {
     struct Layers: Equatable {
         var segments: [Segment] = []
         var routeKind: RouteKind = .standard
-        /// Supply outermost first. Overlapping translucent interiors indicate nesting.
         var envelopes: [ReachabilityEnvelope] = []
         var racks: [Rack] = []
     }
 
     var camera: Camera
+    var cameraController: NavigationCameraController? = nil
     var tracking = true
     var layers = Layers()
     var interactive = true
@@ -48,6 +49,7 @@ struct GoogleMapBridgeView: UIViewRepresentable {
     var showPosition = false
     var fitPins = false
     var onSelect: ((UUID) -> Void)?
+    var onUserGesture: (() -> Void)?
 
     static var configured: Bool {
         MapsState.shared.ensureSDKActivated { GMSServices.provideAPIKey($0) }
@@ -55,6 +57,17 @@ struct GoogleMapBridgeView: UIViewRepresentable {
 
     @MainActor final class Coordinator: NSObject, @preconcurrency GMSMapViewDelegate {
         var select: ((UUID) -> Void)?
+        var onUserGesture: (() -> Void)?
+        var cameraController: NavigationCameraController?
+        var map: GMSMapView?
+        var badge: UIView?
+        var tileErrorPill: UIView?
+        var rider: GMSMarker?
+        var camera: Camera?
+        var recenter = 0
+        var userPanned = false
+        var didFinishTiles = false
+        var layers: Layers?
 
         func mapView(_ mapView: GMSMapView, didTap marker: GMSMarker) -> Bool {
             guard let id = marker.userData as? UUID, let select else { return false }
@@ -63,39 +76,58 @@ struct GoogleMapBridgeView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: GMSMapView, willMove gesture: Bool) {
-            if gesture { userPanned = true }
+            if gesture {
+                userPanned = true
+                cameraController?.pauseAutoFollow()
+                onUserGesture?()
+            }
         }
 
-        var map: GMSMapView?
-        var badge: UIView?
-        var rider: GMSMarker?
-        var camera: Camera?
-        var recenter = 0
-        var userPanned = false
-        var layers: Layers?
+        func mapViewDidFinishTileRendering(_ mapView: GMSMapView) {
+            didFinishTiles = true
+            tileErrorPill?.isHidden = true
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UIView {
-        let host = UIView()
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 320))
         host.backgroundColor = UIColor(P.canvas)
         guard Self.configured else {
-            let message = UIHostingConfiguration {
-                Label("Google Maps key required", systemImage: "map")
-                    .font(DesignSystem.Typography.detail).foregroundStyle(P.textSecondary)
-            }.makeContentView()
-            pin(message, inside: host)
+            let text = MapsState.shared.needsRestartForNewKey
+                ? "Key saved — restart app once to activate Google Maps"
+                : "Google Maps key required — add in Settings"
+            let pill = overlayPill(text, icon: "exclamationmark.triangle", tint: P.caution, in: host)
+            context.coordinator.tileErrorPill = pill
             return host
         }
-        let map = GMSMapView(options: GMSMapViewOptions())
-        if let url = Bundle.main.url(forResource: "google_maps_obsidian", withExtension: "json") {
-            map.mapStyle = try? GMSMapStyle(contentsOfFileURL: url)
+        let map = GMSMapView(frame: host.bounds, options: GMSMapViewOptions())
+        map.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        map.overrideUserInterfaceStyle = .dark
+        if let style = Self.validatedObsidianStyle() {
+            map.mapStyle = style
+        } else {
+            map.mapType = .normal
         }
         map.isBuildingsEnabled = true
+        map.isMyLocationEnabled = true
         map.delegate = context.coordinator
         pin(map, inside: host)
         context.coordinator.map = map
+
+        let diag = overlayPill(
+            "Loading Google tiles · Check Bundle ID if blank",
+            icon: "map", tint: P.textSecondary, in: host
+        )
+        diag.isHidden = true
+        context.coordinator.tileErrorPill = diag
+        let coord = context.coordinator
+        Task { @MainActor [weak diag, weak coord] in
+            try? await Task.sleep(for: .seconds(4))
+            guard let diag, let coord, !coord.didFinishTiles else { return }
+            diag.isHidden = false
+        }
         return host
     }
 
@@ -114,6 +146,8 @@ struct GoogleMapBridgeView: UIViewRepresentable {
         let state = context.coordinator
         guard let map = state.map else { return }
         state.select = interactive && !riding ? onSelect : nil
+        state.onUserGesture = onUserGesture
+        state.cameraController = cameraController
         map.settings.setAllGesturesEnabled(interactive)
         map.settings.compassButton = interactive && !riding
         if map.padding.bottom != bottomInset {
@@ -121,7 +155,8 @@ struct GoogleMapBridgeView: UIViewRepresentable {
         }
         let recentered = state.recenter != recenter
         if recentered { state.userPanned = false }
-        if camera.target.isValid, state.camera == nil || recentered || (tracking && !state.userPanned && state.camera != camera) {
+        let autoFollow = cameraController?.isAutoFollowing ?? !state.userPanned
+        if camera.target.isValid, state.camera == nil || recentered || (tracking && autoFollow && state.camera != camera) {
             state.recenter = recenter
             let position = GMSCameraPosition(
                 target: camera.target.location, zoom: camera.zoom,
@@ -131,24 +166,7 @@ struct GoogleMapBridgeView: UIViewRepresentable {
             else { map.animate(to: position) }
             state.camera = camera
         }
-        // Reattach after map.clear() without rebuilding route geometry on each GPS fix.
-        defer {
-            if showPosition && camera.target.isValid {
-                if state.rider == nil {
-                    let marker = GMSMarker(position: camera.target.location)
-                    marker.icon = UIImage(systemName: "location.north.circle.fill")?
-                        .withTintColor(UIColor(P.powerDrawAccent), renderingMode: .alwaysOriginal)
-                    marker.groundAnchor = CGPoint(x: 0.5, y: 0.5)
-                    marker.isTappable = false
-                    marker.zIndex = 3
-                    state.rider = marker
-                }
-                state.rider?.position = camera.target.location
-                state.rider?.map = map
-            } else {
-                state.rider?.map = nil
-            }
-        }
+        defer { updateRiderMarker(in: state, map: map) }
         guard state.layers != layers else { return }
         state.layers = layers
         map.clear()
@@ -181,68 +199,27 @@ struct GoogleMapBridgeView: UIViewRepresentable {
             map.moveCamera(GMSCameraUpdate.fit(bounds, withPadding: S.xxl))
         }
         if hasRoute && layers.routeKind != .standard {
-            state.badge = caution(in: host)
+            let mode = layers.routeKind == .betaBicycle ? "Cycling" : "Walking"
+            state.badge = overlayPill("\(mode) beta · Check local access",
+                                      icon: "exclamationmark.triangle", tint: P.caution, in: host)
         }
     }
 
-    private func path(_ points: [GeoCoordinate]) -> GMSMutablePath? {
-        guard points.count >= 2, points.allSatisfy(\.isValid) else { return nil }
-        let path = GMSMutablePath()
-        for point in points { path.add(point.location) }
-        return path
-    }
-
-    static func gradeColor(_ grade: ProvenancedValue<Double>) -> Color {
-        guard let value = grade.value, !grade.provenance.isStale else { return P.stale }
-        if value > 12 { return P.caution }
-        return value < 0 ? P.regen : P.powerDrawAccent
-    }
-
-    private func draw(_ envelope: ReachabilityEnvelope, on map: GMSMapView) {
-        guard let points = envelope.boundary.value, points.count >= 3,
-              let first = points.first, let ring = path(points) else { return }
-        if points.last != first { ring.add(first.location) }
-        let area = GMSPolygon(path: ring)
-        area.fillColor = UIColor(D.reachFill)
-        area.strokeWidth = 0
-        area.map = map
-
-        let edge = GMSPolyline(path: ring)
-        let source = envelope.boundary.provenance
-        let color = UIColor(source.isStale ? P.stale : P.powerDrawAccent)
-        edge.strokeWidth = D.edgeWidth
-        edge.strokeColor = color
-        edge.zIndex = 1
-        if envelope.dashed {
-            edge.spans = GMSStyleSpans(
-                ring, [.solidColor(color), .solidColor(UIColor(D.transparent))],
-                D.dashMeters, GMSLengthKind.rhumb
-            )
+    private func updateRiderMarker(in state: Coordinator, map: GMSMapView) {
+        if showPosition && camera.target.isValid {
+            if state.rider == nil {
+                let marker = GMSMarker(position: camera.target.location)
+                marker.icon = UIImage(systemName: "location.north.circle.fill")?
+                    .withTintColor(UIColor(P.powerDrawAccent), renderingMode: .alwaysOriginal)
+                marker.groundAnchor = CGPoint(x: 0.5, y: 0.5)
+                marker.isTappable = false
+                marker.zIndex = 3
+                state.rider = marker
+            }
+            state.rider?.position = camera.target.location
+            state.rider?.map = map
+        } else {
+            state.rider?.map = nil
         }
-        edge.map = map
-    }
-
-    private func caution(in host: UIView) -> UIView {
-        let mode = layers.routeKind == .betaBicycle ? "Cycling" : "Walking"
-        let badge = UIHostingConfiguration {
-            Label("\(mode) beta · Check local access", systemImage: "exclamationmark.triangle")
-                .font(DesignSystem.Typography.pill).foregroundStyle(P.caution)
-                .padding(S.sm).background(P.surface1, in: DesignSystem.Metrics.capsule)
-        }.margins(.all, 0).makeContentView()
-        badge.isUserInteractionEnabled = false
-        badge.translatesAutoresizingMaskIntoConstraints = false
-        host.addSubview(badge)
-        NSLayoutConstraint.activate([
-            badge.topAnchor.constraint(equalTo: host.safeAreaLayoutGuide.topAnchor, constant: S.sm),
-            badge.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: S.sm),
-            badge.trailingAnchor.constraint(lessThanOrEqualTo: host.trailingAnchor, constant: -S.sm)
-        ])
-        return badge
-    }
-}
-
-private extension GeoCoordinate {
-    var location: CLLocationCoordinate2D {
-        CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
     }
 }

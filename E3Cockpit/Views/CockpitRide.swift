@@ -79,6 +79,7 @@ final class CockpitRide {
     var routeEnergyProfile: RouteEnergyProfile?
     var onValidatedFix: ((GeoCoordinate, Date, Double) -> Void)?
     var liveTracker: LiveTripTracker?
+    let cameraController = NavigationCameraController()
     var camera: ProvenancedValue<GoogleMapBridgeView.Camera> = .unavailable(reason: "No location")
     var stop: CockpitStop?
     var nativeRoute = false
@@ -110,9 +111,22 @@ final class CockpitRide {
     }
 
     var trackingCamera: GoogleMapBridgeView.Camera {
-        if var current = camera.value, current.target.isValid {
-            current.tilt = DesignSystem.HUD.tilt
-            return current
+        if let current = camera.value, current.target.isValid {
+            let speed = data.telemetry.speedMPH.live ?? 0
+            let pose = cameraController.pose(
+                rider: current.target,
+                speedMPH: speed,
+                distanceToTurnMeters: nil,
+                isWalkingLeg: stop?.walking == true,
+                isNavigating: stop != nil
+            )
+            return .init(
+                target: pose.center,
+                bearing: pose.bearing,
+                zoom: pose.googleZoom,
+                tilt: pose.pitch,
+                appleDistance: pose.appleDistance
+            )
         }
         // Campus overview only. Never present a fallback coordinate as rider position.
         return .init(target: stop?.rack.coordinate ?? GeoCoordinate(latitude: 30.6151563, longitude: -96.3428973))

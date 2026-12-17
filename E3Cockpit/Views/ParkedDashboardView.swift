@@ -105,18 +105,9 @@ struct ParkedDashboardView: View {
         .compositingGroup()
         .opacity(awake == false ? 0.72 : 1)
         .frame(height: DesignSystem.Dashboard.scooterHeight)
-        .scaleEffect(1.09)
-        .mask(RadialGradient(colors: [P.textPrimary, P.textPrimary, DesignSystem.Dashboard.transparent],
-                             center: .center, startRadius: 0, endRadius: DesignSystem.Dashboard.scooterHeight * 0.57))
+        .featheredEdges()
         .accessibilityHidden(true)
         .frame(maxWidth: .infinity)
-        .background {
-            RadialGradient(colors: [P.surface2.opacity(0.52), DesignSystem.Dashboard.transparent],
-                           center: .center, startRadius: 0, endRadius: DesignSystem.Dashboard.scooterHeight * 0.65)
-                .mask(Ellipse().fill(.linearGradient(colors: [DesignSystem.Dashboard.transparent, P.textPrimary,
-                                                               DesignSystem.Dashboard.transparent],
-                                                     startPoint: .top, endPoint: .bottom)))
-        }
         .overlay(alignment: .topLeading) {
             if let level = soc.value, !size.isAccessibilitySize {
                 Button { openDrawer?(.battery) } label: {

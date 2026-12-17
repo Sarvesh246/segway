@@ -2,17 +2,45 @@ import Foundation
 import Observation
 import os
 
+enum MapProvider: String, CaseIterable, Sendable {
+    case apple
+    case google
+
+    var label: String {
+        switch self {
+        case .apple: "Apple Maps"
+        case .google: "Google Maps"
+        }
+    }
+}
+
 enum MapsConfiguration {
     private static let lock = OSAllocatedUnfairLock<String?>(initialState: nil)
+    private static let defaultsKey = "google.maps.apiKey"
+    static let providerKey = "maps.provider"
 
     /// Web requests use current credentials even when the SDK has already locked its key.
     static var key: String? {
         resolveCurrentStoredKey()
     }
 
+    static var currentProvider: MapProvider {
+        if let raw = UserDefaults.standard.string(forKey: providerKey),
+           let provider = MapProvider(rawValue: raw) {
+            return provider
+        }
+        return UserDefaults.standard.bool(forKey: "maps.google") ? .google : .apple
+    }
+
+    static func setProvider(_ provider: MapProvider) {
+        UserDefaults.standard.set(provider.rawValue, forKey: providerKey)
+        UserDefaults.standard.set(provider == .google, forKey: "maps.google")
+    }
+
     static func resolveCurrentStoredKey() -> String? {
         resolve(
             stored: try? KeychainCredentialStore.shared.string(for: .googleMapsAPIKey),
+            userDefaults: UserDefaults.standard.string(forKey: defaultsKey),
             bundled: Bundle.main.object(forInfoDictionaryKey: "GoogleMapsAPIKey") as? String
         )
     }
@@ -27,8 +55,8 @@ enum MapsConfiguration {
         lock.withLock { $0 }
     }
 
-    static func resolve(stored: String?, bundled: String?) -> String? {
-        for candidate in [stored, bundled] {
+    static func resolve(stored: String?, userDefaults: String? = nil, bundled: String?) -> String? {
+        for candidate in [stored, userDefaults, bundled] {
             if let key = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
                !key.isEmpty, !key.hasPrefix("$(") { return key }
         }
@@ -45,10 +73,17 @@ final class MapsState {
     private(set) var hasSavedKey = false
     private(set) var isSDKActive = false
     private(set) var needsRestartForNewKey = false
+    private(set) var keyVersion = 0
+    var provider: MapProvider {
+        didSet {
+            if usesProcessLock { MapsConfiguration.setProvider(provider) }
+        }
+    }
 
     init(store: KeychainCredentialStore = .shared, isShared: Bool = true) {
         self.store = store
         self.usesProcessLock = isShared
+        self.provider = isShared ? MapsConfiguration.currentProvider : .apple
         refresh()
     }
 
@@ -62,10 +97,15 @@ final class MapsState {
     func refresh() {
         let resolved = MapsConfiguration.resolve(
             stored: try? store.string(for: .googleMapsAPIKey),
+            userDefaults: usesProcessLock ? UserDefaults.standard.string(forKey: "google.maps.apiKey") : nil,
             bundled: usesProcessLock ? Bundle.main.object(forInfoDictionaryKey: "GoogleMapsAPIKey") as? String : nil
         )
         hasSavedKey = resolved != nil
         isSDKActive = activeProcessKey != nil
+        if usesProcessLock {
+            let storedProvider = MapsConfiguration.currentProvider
+            if provider != storedProvider { provider = storedProvider }
+        }
     }
 
     @discardableResult
@@ -73,6 +113,7 @@ final class MapsState {
         if isSDKActive { return true }
         guard let candidate = MapsConfiguration.resolve(
             stored: try? store.string(for: .googleMapsAPIKey),
+            userDefaults: usesProcessLock ? UserDefaults.standard.string(forKey: "google.maps.apiKey") : nil,
             bundled: usesProcessLock ? Bundle.main.object(forInfoDictionaryKey: "GoogleMapsAPIKey") as? String : nil
         ) else {
             hasSavedKey = false
@@ -84,6 +125,7 @@ final class MapsState {
         else { localActiveKey = candidate }
         isSDKActive = true
         needsRestartForNewKey = false
+        keyVersion += 1
         return true
     }
 
@@ -99,6 +141,7 @@ final class MapsState {
                 else { localActiveKey = value }
                 isSDKActive = true
                 needsRestartForNewKey = false
+                keyVersion += 1
             }
             return true
         } catch {

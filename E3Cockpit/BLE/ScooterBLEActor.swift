@@ -177,11 +177,8 @@ actor ScooterBLEActor {
                     try codec.validateWire(wire)
                     opened = try crypto.open(wire, using: handshake.context(), lastRX: handshake.lastRX)
                 } catch CryptoError.replay, CryptoError.wrongMode { continue }
-                catch {
-                    if handshake.state != .ready { continue }
-                    throw error
-                }
-                let frame = try codec.parse(opened.plain)
+                catch { continue }
+                guard let frame = try? codec.parse(opened.plain) else { continue }
                 if handshake.state == .awaitingPreComm,
                    frame.source == ScooterBLEConstants.app, frame.opcode == .preComm {
                     throw HandshakeError.rejected
@@ -229,7 +226,7 @@ actor ScooterBLEActor {
             queue.insert(retry, at: 0)
             pumpQueue()
         } else if cleanWrite && handshake.state == .ready &&
-                    (op == .openAcc || op == .write || (op == .read && consecutiveReadTimeouts < 5)) {
+                    (op == .openAcc || op == .write || (op == .read && consecutiveReadTimeouts < 3)) {
             if op == .read { consecutiveReadTimeouts += 1 }
             inFlight = nil; current.timer.cancel()
             current.pending.wait.resume(throwing: BLEError.timeout)

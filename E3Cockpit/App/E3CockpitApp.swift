@@ -1,3 +1,4 @@
+import GoogleMaps
 import OSLog
 import SwiftData
 import SwiftUI
@@ -8,6 +9,15 @@ struct E3CockpitApp: App {
     @State private var appState = AppState()
 
     @State private var modelContainer = Self.openStore()
+    private let gmsServices: GMSServices?
+
+    init() {
+        if MapsState.shared.ensureSDKActivated({ GMSServices.provideAPIKey($0) }) {
+            self.gmsServices = GMSServices.sharedServices()
+        } else {
+            self.gmsServices = nil
+        }
+    }
 
     private static func openStore() -> ModelContainer? {
         do {

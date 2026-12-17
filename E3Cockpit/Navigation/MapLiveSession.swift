@@ -48,9 +48,22 @@ final class MapLiveSession {
             ride.camera = ride.camera.displayed(connected: false)
         }
         isTracking = true
+        location.onHeading = { [weak ride] heading in
+            guard let ride else { return }
+            ride.cameraController.updateHeading(
+                gpsCourse: -1,
+                compassHeading: heading,
+                speedMPH: ride.data.telemetry.speedMPH.live ?? 0
+            )
+        }
         location.track({ [weak self, weak ride] here, date, course, _ in
             guard let self, let ride else { return }
             self.locationDenied = false
+            ride.cameraController.updateHeading(
+                gpsCourse: course,
+                compassHeading: nil,
+                speedMPH: ride.data.telemetry.speedMPH.live ?? 0
+            )
             ride.camera = .measured(.init(target: here, bearing: max(0, course)), at: date)
             if !self.hasCenteredOnGPS, here.isValid {
                 self.hasCenteredOnGPS = true
@@ -73,6 +86,7 @@ final class MapLiveSession {
     }
 
     func recenter(ride: CockpitRide) {
+        ride.cameraController.recenter()
         if !ride.showPosition || !isTracking { start(ride: ride) }
         recenterCount += 1
     }

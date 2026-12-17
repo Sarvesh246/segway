@@ -12,6 +12,7 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
     private let location = CLLocationManager()
     private var update: ((GeoCoordinate, Date, Double, Double) -> Void)?
     private var failure: (() -> Void)?
+    var onHeading: ((Double) -> Void)?
     private var pending: CheckedContinuation<GeoCoordinate, Error>?
     private var expiry: Task<Void, Never>?
     private var timeout: Task<Void, Never>?
@@ -51,6 +52,10 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
                     expire(after: fix.timestamp)
                 }
                 manager.startUpdatingLocation()
+                if CLLocationManager.headingAvailable() {
+                    manager.headingFilter = 3
+                    manager.startUpdatingHeading()
+                }
             } else if pending != nil {
                 manager.requestLocation()
             }
@@ -64,6 +69,12 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
         pending?.resume(throwing: TripSources.Missing("No recent GPS fix. Check location access and try again."))
         pending = nil
         failure?()
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
+        let heading = newHeading.trueHeading >= 0 ? newHeading.trueHeading : newHeading.magneticHeading
+        guard heading >= 0, newHeading.headingAccuracy >= 0 else { return }
+        onHeading?(heading)
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) { fail() }
@@ -101,7 +112,10 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
         expiry?.cancel()
         self.update = update
         self.failure = failure
-        if update == nil { location.stopUpdatingLocation() }
+        if update == nil {
+            location.stopUpdatingLocation()
+            location.stopUpdatingHeading()
+        }
         else if location.authorizationStatus == .notDetermined { location.requestWhenInUseAuthorization() }
         else { locationManagerDidChangeAuthorization(location) }
     }

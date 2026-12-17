@@ -14,7 +14,7 @@ struct DestinationSearch: View {
     @AppStorage("controls.metric") private var metric = false
     @AppStorage("maps.return") private var includeReturn = false
     @State private var query = ""
-    @State private var matches: [MKMapItem] = []
+    @State private var matches: [DestinationMatch] = []
     @State private var selected: [StopNode] = []
     @State private var origin: GeoCoordinate?
     @State private var stages: [TripEngine.Stage] = []
@@ -80,18 +80,15 @@ struct DestinationSearch: View {
             .padding(S.lg).background(P.surface1, in: Capsule())
         ScrollView {
             LazyVStack(alignment: .leading) {
-                ForEach(matches.indices, id: \.self) { index in
-                    let item = matches[index]
+                ForEach(matches) { match in
                     Button {
-                        let point = item.location.coordinate
                         focused = false
-                        selected = [StopNode(title: item.name ?? query,
-                                             coordinate: .init(latitude: point.latitude, longitude: point.longitude))]
+                        selected = [StopNode(title: match.title, coordinate: match.coordinate)]
                     } label: {
                         VStack(alignment: .leading, spacing: S.xs) {
-                            Text(item.name ?? query).font(F.detail)
-                            if let address = item.address?.fullAddress {
-                                Text(address).font(F.pill).foregroundStyle(P.textSecondary)
+                            Text(match.title).font(F.detail)
+                            if let subtitle = match.subtitle {
+                                Text(subtitle).font(F.pill).foregroundStyle(P.textSecondary)
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading).gloveTapTarget()
                     }.buttonStyle(.plain)
@@ -163,14 +160,9 @@ struct DestinationSearch: View {
         do {
             if selected.isEmpty {
                 try await Task.sleep(for: .milliseconds(320))
-                let request = MKLocalSearch.Request()
-                request.naturalLanguageQuery = text
-                if let here = ride.camera.live?.target {
-                    request.region = .init(center: here.mapPoint, latitudinalMeters: 25000, longitudinalMeters: 25000)
-                }
-                let response = try await MKLocalSearch(request: request).start()
+                let found = try await DestinationSearchProvider.search(query: text, near: ride.camera.live?.target)
                 try Task.checkCancellation()
-                matches = response.mapItems
+                matches = found
                 if matches.isEmpty { message = "No matches. Try adding a city." }
             } else {
                 guard let here = ride.camera.live?.target, ride.showPosition else {
@@ -181,18 +173,12 @@ struct DestinationSearch: View {
                 var legs: [TripEngine.Stage] = []
                 for stop in Self.stops(selected, from: here, returning: includeReturn) {
                     try Task.checkCancellation()
-                    let request = MKDirections.Request()
-                    request.source = item(point)
-                    request.destination = item(stop.coordinate)
-                    request.transportType = .cycling
-                    let response = try await MKDirections(request: request).calculate()
-                    try Task.checkCancellation()
-                    guard let route = response.routes.first, route.distance > 0 else {
+                    guard let routePath = try await DestinationSearchProvider.route(from: point, to: stop.coordinate) else {
                         message = "No cycling route here. Choose another stop."
                         return
                     }
                     legs.append(.init(stop: stop, rackID: nil, rackName: stop.title, rack: stop.coordinate,
-                                      ride: path(route), walk: nil, back: nil))
+                                      ride: routePath, walk: nil, back: nil))
                     point = stop.coordinate
                 }
                 origin = here
@@ -226,20 +212,5 @@ struct DestinationSearch: View {
 
     private func item(_ point: GeoCoordinate) -> MKMapItem {
         MKMapItem(location: .init(latitude: point.latitude, longitude: point.longitude), address: nil)
-    }
-
-    private func path(_ route: MKRoute) -> TripEngine.Path {
-        func coordinates(_ line: MKPolyline) -> [GeoCoordinate] {
-            (0..<line.pointCount).map { index in
-                let coordinate = line.points()[index].coordinate
-                return .init(latitude: coordinate.latitude, longitude: coordinate.longitude)
-            }
-        }
-        let steps: [TripEngine.Path.Step] = route.steps.compactMap { step in
-            guard !step.instructions.isEmpty, let end = coordinates(step.polyline).last else { return nil }
-            return .init(instruction: step.instructions, end: end)
-        }
-        return .init(points: coordinates(route.polyline), steps: steps, seconds: route.expectedTravelTime,
-                     miles: route.distance / EnergyPredictor.metersPerMile)
     }
 }

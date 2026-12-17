@@ -60,8 +60,8 @@ extension ScooterBLEActor {
     var hasFreshZeroSpeed: Bool {
         guard isRiding == false,
               case .measured(let stamp) = latest.speedMPH.provenance,
-              let mph = latest.speedMPH.value, mph == 0,
-              Date().timeIntervalSince(stamp) <= 1.5 else { return false }
+              let mph = latest.speedMPH.value, mph < ParkedSnapshot.stationaryDeadbandMPH,
+              Date().timeIntervalSince(stamp) <= 2.5 else { return false }
         return true
     }
 
@@ -73,12 +73,13 @@ extension ScooterBLEActor {
         _ effect: AmbientEffect,
         readbackDelay: Duration = .milliseconds(350)
     ) async -> AmbientWriteOutcome {
-        await setAmbientEffect(effect, for: .drive, readbackDelay: readbackDelay)
+        await setAmbientEffect(effect, for: .drive, isAutomatic: true, readbackDelay: readbackDelay)
     }
 
     func setAmbientEffect(
         _ effect: AmbientEffect,
         for mode: RideMode,
+        isAutomatic: Bool = false,
         readbackDelay: Duration = .milliseconds(350)
     ) async -> AmbientWriteOutcome {
         guard let expectedSession = session, handshake.state == .ready else { return .blockedDisconnected }
@@ -86,8 +87,10 @@ extension ScooterBLEActor {
         guard latest.ambient.enabled.live == true else { return .blockedMasterDisabled }
         if latest.ambient.effect(for: mode).live == effect { return .skippedUnchanged }
         guard !hasPendingWriteNR else { return .skippedDuplicate }
-        let remaining = ambientCooldown.remaining(at: Date())
-        if remaining > 0 { return .skippedCooldown(remainingSeconds: remaining) }
+        if isAutomatic {
+            let remaining = ambientCooldown.remaining(at: Date())
+            if remaining > 0 { return .skippedCooldown(remainingSeconds: remaining) }
+        }
 
         let register: UInt8
         let key: RegisterKey<AmbientEffect>
@@ -97,7 +100,7 @@ extension ScooterBLEActor {
         case .sport: register = 0x8C; key = .ambientSport
         }
 
-        ambientCooldown.reserve(at: Date())
+        if isAutomatic { ambientCooldown.reserve(at: Date()) }
         let frame = Frame(
             source: ScooterBLEConstants.app,
             destination: ScooterBLEConstants.controller,

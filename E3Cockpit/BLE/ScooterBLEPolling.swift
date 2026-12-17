@@ -16,20 +16,25 @@ extension ScooterBLEActor {
             pollTasks.append(Task { [weak self] in
                 guard let self else { return }
                 await self.sampleStandby(session)
+                await self.sampleSpeed(session)
                 await self.beginTelemetry(session)
             })
         } else {
-            beginTelemetry(session)
+            pollTasks.append(Task { [weak self] in
+                guard let self else { return }
+                await self.sampleSpeed(session)
+                await self.beginTelemetry(session)
+            })
         }
     }
 
     private func beginTelemetry(_ id: UUID) {
         guard session == id, !Task.isCancelled else { return }
         let session = id
-        poll(every: .milliseconds(220)) { actor, _ in
+        poll(every: .milliseconds(350)) { actor, _ in
             await actor.sampleSpeed(session)
         }
-        poll(every: .seconds(2)) { actor, tick in
+        poll(every: .milliseconds(2500)) { actor, tick in
             if tick > 0 { await actor.refreshPowerIfMapped(session) }
             await actor.sampleDashboard(session, full: tick % 5 == 0)
         }
@@ -61,7 +66,7 @@ extension ScooterBLEActor {
         latest.speedMPH = speed
         if let mph = speed.live {
             latest.isScooterAwake = .measured(true, at: Date())
-            setRiding(mph > 0)
+            setRiding(mph >= ParkedSnapshot.stationaryDeadbandMPH)
         } else { isRiding = nil }
     }
 

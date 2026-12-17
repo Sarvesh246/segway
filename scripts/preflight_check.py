@@ -16,7 +16,7 @@ for path in (path for root in ROOTS for path in root.rglob("*.swift")):
 
     # Native map rendering and destination lookup are isolated from the Google SDK and shared engines.
     for module in re.findall(r"^\s*(?:@\w+\s+)*import\s+(MapKit|WeatherKit)\b", text, re.MULTILINE):
-        if module == "WeatherKit" or rel not in {"E3Cockpit/Views/RideMap.swift", "E3Cockpit/Views/DestinationSearch.swift"}:
+        if module == "WeatherKit" or rel not in {"E3Cockpit/Views/RideMap.swift", "E3Cockpit/Views/AppleMapBridgeView.swift", "E3Cockpit/Views/DestinationSearch.swift", "E3Cockpit/Views/DestinationSearchHelper.swift"}:
             errors.append(f"[MAPS/WEATHER] {rel}: unexpected {module} import")
 
     if "BLE/" in rel and "import CryptoKit" in text:

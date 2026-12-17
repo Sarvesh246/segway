@@ -18,11 +18,11 @@ struct ScooterMapView: View {
     @State private var detourCategory: DetourCategory?
     @State private var searchingDetours = false
     @AppStorage("maps.mode") private var mode = ReachMode.roundTrip
-    @AppStorage("maps.range") private var range = false
+    @AppStorage("maps.range") private var range = true
     @AppStorage("maps.corridor") private var corridor = false
     @AppStorage("maps.racks") private var racks = true
     @AppStorage("maps.grades") private var grades = false
-    @AppStorage("maps.google") private var google = false
+    @AppStorage("controls.metric") private var metric = false
     @State private var reload = 0
     @State private var preferences = false
     @State private var search = false
@@ -42,13 +42,23 @@ struct ScooterMapView: View {
     private var options: [TripMapSnapshot.Option] {
         snapshot.options.filter { $0.candidate.stop.coordinate.isValid && ($0.isRack ? racks : corridor && useGoogle) }
     }
+    private var exploreBubble: ExploreBubbleBuilder.Bubble? {
+        guard range && ride.showPosition else { return nil }
+        return ExploreBubbleBuilder.build(
+            origin: ride.camera.live?.target ?? ride.trackingCamera.target,
+            bands: snapshot.bands,
+            fallbackOneWayMiles: ride.data.range.map(\.realistic),
+            mode: mode
+        )
+    }
+
     private var layers: GoogleMapBridgeView.Layers {
         let pins: [GoogleMapBridgeView.Rack] = racks ? liveSession.nearbyRacks.map {
             .init(title: $0.title, coordinate: $0.coordinate, optionID: $0.id)
         } : []
         return .init(
-            segments: (corridor ? snapshot.corridor : []) + (grades ? snapshot.steepGrades : []),
-            envelopes: range && ride.showPosition ? snapshot.bands?.outerFirst ?? [] : [],
+            segments: grades ? snapshot.steepGrades : [],
+            envelopes: exploreBubble.map { [$0.envelope] } ?? [],
             racks: pins + options.map {
                 let stop = $0.candidate.stop
                 return .init(title: stop.title, coordinate: stop.coordinate, optionID: $0.id, isRack: $0.isRack)
@@ -56,7 +66,7 @@ struct ScooterMapView: View {
         )
     }
 
-    private var useGoogle: Bool { google && mapsState.hasSavedKey && mapsState.isSDKActive }
+    private var useGoogle: Bool { mapsState.provider == .google && mapsState.hasSavedKey && mapsState.isSDKActive }
 
     var body: some View {
         GeometryReader { geometry in
@@ -132,7 +142,7 @@ struct ScooterMapView: View {
             if mapsState.hasSavedKey { _ = GoogleMapBridgeView.configured }
             liveSession.start(ride: ride)
         }
-        .onChange(of: google) { selection = nil }
+        .onChange(of: mapsState.provider) { selection = nil }
         .onChange(of: mode) { selection = nil }
         .onDisappear { liveSession.stop() }
         .onChange(of: scenePhase) { _, phase in
@@ -149,7 +159,7 @@ struct ScooterMapView: View {
     @ViewBuilder private var map: some View {
         let camera = GoogleMapBridgeView.Camera(target: ride.trackingCamera.target,
                                                  zoom: DesignSystem.MapStyle.zoom, tilt: 0)
-        RideMap(camera: camera, tracking: false, layers: layers,
+        RideMap(camera: camera, cameraController: ride.cameraController, tracking: false, layers: layers,
                             interactive: !ride.data.moving, riding: ride.data.moving,
                             recenter: liveSession.recenterCount,
                             bottomInset: inset + S.xl, showPosition: ride.showPosition,
@@ -172,41 +182,21 @@ struct ScooterMapView: View {
                         .padding(.horizontal, S.lg).gloveTapTarget().background(P.surface1, in: Capsule())
                 }
             }
-            if range && ride.showPosition && ride.data.telemetry.stateOfChargePercent.live != nil {
-                RangeReachabilityBanner(ride: ride, bands: snapshot.bands)
+            if range && ride.showPosition {
+                ExploreBubblePill(mode: $mode, radiusMiles: exploreBubble?.radiusMiles.value, metric: metric)
             }
         }
     }
 
     private var actions: some View {
-        VStack(alignment: .trailing, spacing: S.sm) {
-            Button { liveSession.recenter(ride: ride) } label: {
-                Image(systemName: "location.fill").font(F.reading).gloveTapTarget()
-                    .background(P.surface1, in: Circle())
-            }.accessibilityLabel("Center on my location")
-            VStack(spacing: S.xs) {
-                if range && ride.data.telemetry.stateOfChargePercent.live == nil {
-                    Text("Turn on and connect the scooter for battery range.").font(F.pill).foregroundStyle(P.textSecondary)
-                }
-                Button { search = true } label: {
-                    HStack {
-                        Label("Where to?", systemImage: "magnifyingglass")
-                        Spacer()
-                        Image(systemName: "arrow.up.right")
-                    }.padding(.horizontal, S.lg).gloveTapTarget()
-                        .background(P.surface2, in: Capsule())
-                }
-                HStack {
-                    Button { planner = true } label: {
-                        Label("Trips", systemImage: "list.number").gloveTapTarget()
-                    }
-                    Spacer()
-                    Button { copilot = true } label: {
-                        Label("Copilot", systemImage: "waveform").gloveTapTarget()
-                    }
-                }.padding(.horizontal, S.md)
-            }.padding(S.sm).background(P.surface1, in: RoundedRectangle(cornerRadius: M.cardRadius))
-        }
+        ScooterMapActionsOverlay(
+            showBatteryHint: range && ride.data.telemetry.stateOfChargePercent.live == nil,
+            isAutoFollowing: ride.cameraController.isAutoFollowing,
+            onRecenter: { liveSession.recenter(ride: ride) },
+            onSearch: { search = true },
+            onPlanner: { planner = true },
+            onCopilot: { copilot = true }
+        )
     }
 
     private func card(_ option: TripMapSnapshot.Option) -> some View {

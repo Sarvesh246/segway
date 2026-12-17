@@ -4,8 +4,10 @@ struct SettingsSheet: View {
     private typealias P = DesignSystem.Palette
     private typealias F = DesignSystem.Typography
     private typealias S = DesignSystem.Spacing
+    private typealias M = DesignSystem.Metrics
 
     @Bindable var appState: AppState
+    @Environment(\.dismiss) private var dismiss
     @AppStorage("ble.autoConnect") private var autoConnect = true
     @AppStorage("controls.metric") private var metric = false
     @AppStorage("home.left") private var left = true
@@ -19,78 +21,58 @@ struct SettingsSheet: View {
     }
 
     var body: some View {
-        DrawerLayout(title: "Settings", moving: appState.ride.data.moving) {
-            Section("Home gestures") {
-                Toggle("Swipe from left for Cockpit", isOn: $left)
-                Toggle("Swipe from right for Maps", isOn: $right)
-                Toggle("Animate transitions", isOn: $motion)
-                Text("Start at the edge of the home screen and swipe inward.").drawerNote()
-            }.drawerRows()
-            Section("Cockpit") {
-                Toggle("Keep screen awake", isOn: $keepAwake)
-                Picker("Distance and speed", selection: $metric) {
-                    Text("Miles (mph)").tag(false)
-                    Text("Kilometers (km/h)").tag(true)
-                }
-            }.drawerRows()
-            MapPreferences()
+        NavigationStack {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: S.lg) {
+                        QuickJumpStrip(items: [
+                            ("connection", "Connection", "antenna.radiowaves.left.and.right"),
+                            ("maps", "Maps & AI", "map"),
+                            ("gestures", "Cockpit", "speedometer"),
+                            ("layers", "Map Layers", "slider.horizontal.3")
+                        ]) { id in
+                            withAnimation { proxy.scrollTo(id, anchor: .top) }
+                        }
+                        .padding(.horizontal, -S.lg)
 
-            Section("Scooter Connection") {
-                LabeledContent("Status") {
-                    Text(statusText)
-                        .foregroundStyle(appState.isBLEConnected ? P.regen : P.textSecondary)
-                }
-                Toggle("Auto-connect when app opens", isOn: $autoConnect)
-                    .onChange(of: autoConnect) { _, newValue in
-                        appState.bleManager.autoConnectEnabled = newValue
-                        if newValue { Task { await appState.autoConnectIfReady() } }
-                        else { appState.bleManager.cancelAutoReconnect() }
-                    }
-                Button {
-                    showImport = true
-                } label: {
-                    Label(hasPairing ? "Update pairing link or QR" : "Pair scooter (scan QR or paste link)",
-                          systemImage: "qrcode.viewfinder")
-                }
-                .disabled(appState.bleManager.isConnecting || appState.isBLEConnected)
-                if appState.isBLEConnected {
-                    Button("Switch to Segway Mobility (5 min pause)") {
-                        Task { await appState.releaseToSegwayApp() }
-                    }
-                    .foregroundStyle(P.powerDrawAccent)
-                } else {
-                    Button(appState.bleManager.isConnecting ? "Connecting…" : "Connect to scooter") {
-                        if hasPairing { Task { await appState.connectBLE() } }
-                        else { showImport = true }
-                    }
-                    .foregroundStyle(P.powerDrawAccent)
-                    .disabled(appState.bleManager.isConnecting)
-                }
-                if let err = appState.lastBLEError {
-                    Text(err).drawerNote().foregroundStyle(P.caution)
-                }
-            }.drawerRows()
+                        SettingsConnectionCard(
+                            appState: appState,
+                            autoConnect: $autoConnect,
+                            showImport: $showImport,
+                            hasPairing: hasPairing
+                        )
+                        .id("connection")
 
-            Section {
-                MapsSetupCard()
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(DesignSystem.Dashboard.transparent)
-            } header: {
-                Text("Optional Google services")
+                        SettingsIntegrationsCard()
+                            .id("maps")
+
+                        MapsSetupCard()
+
+                        cockpitAndGesturesCard
+                            .id("gestures")
+
+                        mapLayersCard
+                            .id("layers")
+                    }
+                    .padding(S.lg)
+                }
+                .scrollIndicators(.hidden)
             }
-
-            Section("Advanced") {
-                Button {
-                    appState.activeDrawer = .developer
-                } label: {
-                    HStack {
-                        Label("Diagnostics & Register Lab", systemImage: "wrench.and.screwdriver")
-                        Spacer()
-                        Image(systemName: "chevron.right").foregroundStyle(P.textSecondary)
-                    }
+            .background(P.canvas.ignoresSafeArea())
+            .foregroundStyle(P.textPrimary)
+            .font(F.detail)
+            .monospacedDigit()
+            .buttonStyle(.plain)
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
                 }
-            }.drawerRows()
+            }
         }
+        .preferredColorScheme(.dark)
+        .tint(P.powerDrawAccent)
         .sheet(isPresented: Binding(
             get: { appState.bleManager.showingChoices }, set: { appState.bleManager.showingChoices = $0 }
         )) {
@@ -104,47 +86,83 @@ struct SettingsSheet: View {
         }
     }
 
-    private var statusText: String {
-        if appState.isBLEConnected {
-            return appState.ride.data.telemetry.isScooterAwake.live == false ? "Standby (Off)" : "Connected"
+    private var cockpitAndGesturesCard: some View {
+        VStack(alignment: .leading, spacing: S.md) {
+            Label("Cockpit & Gestures", systemImage: "speedometer").font(F.reading)
+            Toggle("Keep screen awake", isOn: $keepAwake).tint(P.regen)
+            Picker("Distance and speed", selection: $metric) {
+                Text("Miles (mph)").tag(false)
+                Text("Kilometers (km/h)").tag(true)
+            }
+            .pickerStyle(.segmented)
+            Toggle("Swipe from left for Cockpit", isOn: $left).tint(P.regen)
+            Toggle("Swipe from right for Maps", isOn: $right).tint(P.regen)
+            Toggle("Animate transitions", isOn: $motion).tint(P.regen)
         }
-        return appState.bleManager.isConnecting ? "Connecting…" : "Offline"
+        .cockpitCard()
+    }
+
+    private var mapLayersCard: some View {
+        VStack(alignment: .leading, spacing: S.md) {
+            Label("Map Layers & Range", systemImage: "slider.horizontal.3").font(F.reading)
+            MapLayerToggles()
+        }
+        .cockpitCard()
+    }
+}
+
+private struct MapLayerToggles: View {
+    @AppStorage("maps.mode") private var mode = ReachMode.roundTrip
+    @AppStorage("maps.range") private var range = true
+    @AppStorage("maps.racks") private var racks = true
+    @AppStorage("maps.return") private var includeReturn = false
+
+    var body: some View {
+        Toggle("Include the ride back", isOn: $includeReturn).tint(DesignSystem.Palette.regen)
+        Toggle("Show Explore Bubble", isOn: $range).tint(DesignSystem.Palette.regen)
+        if range {
+            Picker("Range mode", selection: $mode) {
+                Text("Round trip").tag(ReachMode.roundTrip)
+                Text("One way").tag(ReachMode.oneWay)
+                Text("Keep reserve").tag(ReachMode.reserve)
+            }
+            .pickerStyle(.segmented)
+        }
+        Toggle("Bike racks", isOn: $racks).tint(DesignSystem.Palette.regen)
     }
 }
 
 struct MapPreferences: View {
     var hasGrades = false
     @AppStorage("maps.mode") private var mode = ReachMode.roundTrip
-    @AppStorage("maps.range") private var range = false
+    @AppStorage("maps.range") private var range = true
     @AppStorage("maps.corridor") private var corridor = false
     @AppStorage("maps.racks") private var racks = true
     @AppStorage("maps.grades") private var grades = false
-    @AppStorage("maps.google") private var google = false
     @AppStorage("maps.return") private var includeReturn = false
+    @State private var maps = MapsState.shared
 
     var body: some View {
         Section("Navigation") {
             Toggle("Include the ride back", isOn: $includeReturn)
-            Toggle("Show battery range", isOn: $range)
+            Toggle("Show Explore Bubble", isOn: $range)
             if range {
                 Picker("Range estimate", selection: $mode) {
                     Text("One way").tag(ReachMode.oneWay)
                     Text("Round trip").tag(ReachMode.roundTrip)
                     Text("Keep reserve").tag(ReachMode.reserve)
                 }
-                Text("Range needs a live scooter battery reading and your location.").drawerNote()
             }
         }.drawerRows()
         Section("Map layers") {
             Toggle("Bike racks", isOn: $racks)
             if hasGrades { Toggle("Steep grades", isOn: $grades) }
-            Text("Shows nearby racks from saved locations and the Texas A&M campus map.").drawerNote()
-            if MapsState.shared.hasSavedKey {
-                Toggle("Google map for planning", isOn: $google)
-                if google {
-                    Toggle("Search along route", isOn: $corridor)
-                    Text("If tiles don’t load, turn off Google map to use Apple Maps.").drawerNote()
-                }
+            Picker("Map provider", selection: $maps.provider) {
+                Text("Apple Maps").tag(MapProvider.apple)
+                Text("Google Maps").tag(MapProvider.google)
+            }
+            if maps.provider == .google && maps.hasSavedKey {
+                Toggle("Search along route", isOn: $corridor)
             }
         }.drawerRows()
     }
