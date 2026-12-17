@@ -38,7 +38,7 @@ final class LiveTripTracker {
     private var baselineDistanceMeters: Double = 0
     private var lastCoordinate: GeoCoordinate?
     private var distanceSinceRecalibration: Double = 0
-    private var startedAt: Date?
+    private(set) var startedAt: Date?
 
     private(set) var isTracking = false
     private(set) var totalDistanceMeters: Double = 0

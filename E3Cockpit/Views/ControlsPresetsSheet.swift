@@ -19,13 +19,13 @@ struct ControlsPresetsSheet: View {
     @AppStorage("controls.traction") private var traction = true
     @AppStorage("controls.recovery") private var recovery = "Medium"
     @AppStorage("controls.metric") private var metric = false
-    @AppStorage("controls.proximity") private var proximity = false
-    @AppStorage("controls.radius") private var radius = 1.0
+    @State private var saving = false
+    @State private var loaded: ScooterControllerSettings?
+    private var ready: Bool { ride.data.connected && ride.data.telemetry.isScooterAwake.live == true }
     @State private var lastPreset = ""
     @State private var modeStatus: String?
     @State private var prefStatus: String?
     @State private var isUpdatingMode = false
-    @State private var syncedFromScooter = false
 
     private var currentGear: E3Gear? {
         if ride.data.telemetry.walkMode?.live == true { return .walk }
@@ -48,37 +48,46 @@ struct ControlsPresetsSheet: View {
                 applyTailLightMode: applyTailLightMode,
                 cooldownRemaining: cooldownRemaining
             )
-            presetsSection
-            preferencesSection
-            proximitySection
+            if ready {
+                preferencesSection.disabled(saving || ride.automation.isApplyingPreset)
+                presetsSection.disabled(saving || ride.automation.isApplyingPreset || !ride.data.stopped)
+            }
+            Section("Handlebar shortcuts") {
+                Label("Press once for the headlight", systemImage: "headlight.high.beam")
+                Label("Press twice to switch ride mode", systemImage: "speedometer")
+                Label("Press three times for deck lights", systemImage: "sparkles")
+                Text("Use the power button while the scooter is on. Front light control is on the handlebar.").drawerNote()
+            }.drawerRows()
         }
         .cockpitHaptic(trigger: lastPreset)
-        .task {
-            ride.proximity.targetDistanceMeters = radius
-            if ride.data.connected, !syncedFromScooter, let settings = await loadScooterSettings?() {
-                if let mph = settings.kickStartMPH { start = mph }
-                if let tcs = settings.tractionControl { traction = tcs }
-                if let rec = settings.recoveryLevel { recovery = rec }
-                syncedFromScooter = true
-            }
-        }
+        .task(id: ready) { await reload() }
+    }
+
+    private func reload() async {
+        guard ready else { loaded = nil; return }
+        let values = await loadScooterSettings?()
+        guard ready, !Task.isCancelled else { return }
+        loaded = values
+        if let mph = values?.kickStartMPH { start = mph }
+        if let tcs = values?.tractionControl { traction = tcs }
+        if let rec = values?.recoveryLevel { recovery = rec }
     }
 
     @ViewBuilder private var rideModeSection: some View {
         Section("Ride mode") {
-            if ride.data.connected {
-                let selection = Binding<E3Gear>(
-                    get: { currentGear ?? .drive },
-                    set: { newGear in updateMode(newGear) }
-                )
-                Picker("Ride mode", selection: selection) {
-                    Text("Eco").tag(E3Gear.eco)
-                    Text("Drive").tag(E3Gear.drive)
-                    Text("Sport").tag(E3Gear.sport)
-                    Text("Walk").tag(E3Gear.walk)
+            if ready {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: S.sm) {
+                    ForEach([E3Gear.eco, .drive, .sport, .walk], id: \.rawValue) { gear in
+                        let active = currentGear == gear
+                        Button { updateMode(gear) } label: {
+                            Label(gear.displayLabel, systemImage: active ? "checkmark.circle.fill" : "circle")
+                                .frame(maxWidth: .infinity).gloveTapTarget()
+                                .foregroundStyle(active ? P.canvas : P.textPrimary)
+                                .background(active ? P.powerDraw : P.surface2,
+                                            in: RoundedRectangle(cornerRadius: DesignSystem.Metrics.controlRadius))
+                        }.buttonStyle(.plain).disabled(isUpdatingMode || applyRideMode == nil || active)
+                    }
                 }
-                .pickerStyle(.segmented)
-                .disabled(ride.data.moving || isUpdatingMode || applyRideMode == nil)
                 if isUpdatingMode {
                     Label("Updating mode…", systemImage: "clock").drawerNote()
                 } else if let modeStatus {
@@ -87,7 +96,10 @@ struct ControlsPresetsSheet: View {
                     Text("Active: \(label)").drawerNote()
                 }
             } else {
-                Text("Connect your scooter while parked to switch between Eco, Drive, Sport, and Walk.").drawerNote()
+                Text(ride.data.connected ? "Turn on the scooter to change ride settings." : "Connect while parked to change ride settings.").drawerNote()
+                if ride.data.connected && ride.data.telemetry.isScooterAwake.live == false {
+                    Button("Turn on scooter") { ride.send?(.wake) }
+                }
             }
         }.drawerRows()
     }
@@ -109,7 +121,7 @@ struct ControlsPresetsSheet: View {
 
     private var preferencesSection: some View {
         Section("Ride preferences") {
-            VStack(alignment: .leading) {
+            if loaded?.kickStartMPH != nil {
                 LabeledContent("Kick-start speed", value: speedLabel)
                 Slider(value: $start, in: 1...5, step: 0.5) { Text("Kick-start speed") } onEditingChanged: { editing in
                     guard !editing else { return }
@@ -118,6 +130,7 @@ struct ControlsPresetsSheet: View {
                 }
                 .accessibilityValue(speedLabel)
             }
+            if loaded?.tractionControl != nil {
             Toggle("Traction control (TCS)", isOn: Binding(
                 get: { traction },
                 set: { on in
@@ -125,6 +138,8 @@ struct ControlsPresetsSheet: View {
                     writePref(index: 0xF3, value: on ? 1 : 0, label: "TCS")
                 }
             ))
+            }
+            if loaded?.recoveryLevel != nil {
             Picker("Energy recovery", selection: Binding(
                 get: { recovery },
                 set: { level in
@@ -135,33 +150,13 @@ struct ControlsPresetsSheet: View {
             )) {
                 ForEach(["Low", "Medium", "High"], id: \.self) { Text($0) }
             }
-            Picker("Units", selection: $metric) {
-                Text("Miles (mph)").tag(false)
-                Text("Kilometers (km/h)").tag(true)
+            }
+            if loaded?.kickStartMPH == nil || loaded?.tractionControl == nil || loaded?.recoveryLevel == nil {
+                Button("Refresh scooter settings") { Task { await reload() } }
             }
             if let prefStatus {
                 Text(prefStatus).drawerNote()
             }
-        }.drawerRows()
-    }
-
-    private var proximitySection: some View {
-        Section("Auto-unlock on approach") {
-            Toggle("Unlock when nearby", isOn: $proximity)
-            VStack(alignment: .leading) {
-                LabeledContent("Range", value: distanceLabel)
-                Slider(value: $radius, in: 0.5...5, step: 0.5) { Text("Target distance") }
-                    .accessibilityValue(distanceLabel)
-                    .onChange(of: radius) { _, newValue in
-                        ride.proximity.targetDistanceMeters = newValue
-                    }
-            }.disabled(!proximity)
-            if let rssi = ride.proximity.filteredRSSI.live {
-                LabeledContent("Current signal") {
-                    Text("\(rssi, format: .number.precision(.fractionLength(0))) dBm").telemetryFont()
-                }
-            }
-            Text("Approximate distance based on Bluetooth signal strength.").drawerNote()
         }.drawerRows()
     }
 
@@ -185,6 +180,7 @@ struct ControlsPresetsSheet: View {
 
     private func writePref(index: UInt8, value: UInt16, label: String) {
         guard ride.data.connected, !ride.data.moving, let applyScooterSetting else { return }
+        saving = true
         Task {
             let outcome = await applyScooterSetting(index, value)
             switch outcome {
@@ -195,6 +191,8 @@ struct ControlsPresetsSheet: View {
             case .writeFailed: prefStatus = "Couldn't update \(label)."
             case .skippedDuplicate: break
             }
+            await reload()
+            saving = false
         }
     }
 
@@ -205,15 +203,10 @@ struct ControlsPresetsSheet: View {
             + (metric ? " km/h" : " mph")
     }
 
-    private var distanceLabel: String {
-        (metric ? radius : radius / 0.3048).formatted(.number.precision(.fractionLength(1)))
-            + (metric ? " m" : " ft")
-    }
-
     private var presetStatus: String? {
         switch ride.automation.lastPresetOutcome {
         case .verified(let preset, _): "\(preset.rawValue) preset active."
-        case .pendingHardwareVerification(let preset): "\(preset.rawValue) saved on this phone."
+        case .pendingHardwareVerification: "Couldn’t confirm all settings. Check each one above."
         case .blockedWhileMoving: "Park before switching presets."
         case .blockedDisconnected: "Saved on phone. Connect scooter to apply."
         case .readbackMismatch(let message): message
@@ -222,13 +215,11 @@ struct ControlsPresetsSheet: View {
     }
 
     private func preset(_ item: VehicleAutomationService.Preset, symbol: String) -> some View {
-        let active = traction && start == item.startMPH && recovery == item.recoveryLevel && !proximity
+        let active = loaded?.tractionControl == true && loaded?.kickStartMPH == item.startMPH && loaded?.recoveryLevel == item.recoveryLevel && currentGear?.riding == item.expectedRideMode
         return Button {
             guard !ride.data.moving else { return }
-            start = item.startMPH; traction = item.tractionControl
-            recovery = item.recoveryLevel; proximity = item.proximityUnlock
             lastPreset = item.rawValue
-            Task { await ride.automation.applyPreset(item, ride: ride) }
+            Task { await ride.automation.applyPreset(item, ride: ride); await reload() }
         } label: {
             VStack(spacing: S.xs) {
                 Label(item.rawValue, systemImage: active ? "checkmark.circle.fill" : symbol)

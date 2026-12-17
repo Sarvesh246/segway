@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import SwiftData
 
 struct CockpitHUDView: View {
     private typealias P = DesignSystem.Palette
@@ -8,6 +9,7 @@ struct CockpitHUDView: View {
     private typealias F = DesignSystem.Typography
     let ride: CockpitRide
     var exit: () -> Void
+    @Environment(\.modelContext) private var context
     @State private var recenter = 0
     @State private var tracker: LiveTripTracker?
 
@@ -36,7 +38,7 @@ struct CockpitHUDView: View {
         .onAppear { syncTracker() }
         .onChange(of: ride.stop != nil) { _, _ in syncTracker() }
         .onDisappear {
-            if ride.stop == nil { tracker?.stopTracking() }
+            if ride.stop == nil { ride.finishRecording(in: context.container) }
         }
     }
 
@@ -91,7 +93,11 @@ struct CockpitHUDView: View {
     private var controls: some View {
         let route = ride.stop != nil && ride.navigate != nil
         return HStack(spacing: S.xs) {
-            if route { control("End route", "xmark.octagon.fill", route, P.critical) { ride.navigate?(.end) } }
+            if route { control("End route", "xmark.octagon.fill", route, P.critical) {
+                ride.finishRecording(in: context.container)
+                ride.navigate?(.end)
+                exit()
+            } }
             control("Recenter", "location.fill", ride.showPosition, P.powerDraw) { recenter += 1 }
             if route && ride.hasNext {
                 control("Next stop", "forward.end.fill", route && ride.hasNext, P.textPrimary) {

@@ -5,10 +5,9 @@ import os
 enum MapsConfiguration {
     private static let lock = OSAllocatedUnfairLock<String?>(initialState: nil)
 
-    /// Returns the active process key once the Maps SDK is initialized, or resolves from Keychain / Info.plist.
+    /// Web requests use current credentials even when the SDK has already locked its key.
     static var key: String? {
-        if let active = lock.withLock({ $0 }) { return active }
-        return resolveCurrentStoredKey()
+        resolveCurrentStoredKey()
     }
 
     static func resolveCurrentStoredKey() -> String? {

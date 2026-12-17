@@ -53,6 +53,8 @@ enum DesignSystem {
     }
 
     enum Dashboard {
+        static let scooterHeight = Metrics.minimumTouchTarget * 4
+        static let edgeZone = Spacing.xxl
         static let heroHeight = Metrics.minimumTouchTarget * 3
         static let mapHeight = Metrics.minimumTouchTarget * 2
         static let reachFill = Palette.powerDrawAccent.opacity(0.12)

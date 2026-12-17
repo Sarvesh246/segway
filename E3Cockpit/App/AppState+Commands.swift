@@ -21,8 +21,10 @@ final class AppStateCommandBridge: ScooterCommandExecuting, @unchecked Sendable 
         guard let appState else { return nil }
         let kmh = UInt16(max(1, min(10, Int((preset.startMPH * 1.609344).rounded()))))
         let recoveryVal: UInt16 = preset.recoveryLevel == "Low" ? 0 : (preset.recoveryLevel == "High" ? 2 : 1)
-        _ = await appState.writeScooterSetting(index: 0x7F, value: kmh)
-        _ = await appState.writeScooterSetting(index: 0x76, value: recoveryVal)
+        guard case .confirmed = await appState.writeScooterSetting(index: 0x7F, value: kmh),
+              case .confirmed = await appState.writeScooterSetting(index: 0x76, value: recoveryVal),
+              case .confirmed = await appState.writeScooterSetting(index: 0xF3, value: preset.tractionControl ? 1 : 0)
+        else { return nil }
         let gear: E3Gear = switch preset.expectedRideMode {
         case .eco: .eco
         case .drive: .drive
@@ -59,19 +61,19 @@ extension AppState {
         case .mode(let mode):
             guard isBLEConnected, !ride.data.moving else { return }
             let gear: E3Gear = switch mode { case .eco: .eco; case .drive: .drive; case .sport: .sport }
-            Task { _ = await setRideMode(gear) }
+            performControl { await self.setRideMode(gear) }
         case .gear(let gear):
             guard isBLEConnected, !ride.data.moving else { return }
-            Task { _ = await setRideMode(gear) }
+            performControl { await self.setRideMode(gear) }
         case .lock(let locked):
             guard isBLEConnected, !ride.data.moving else { return }
-            Task { _ = await setScooterLocked(locked) }
+            performControl { await self.setScooterLocked(locked) }
         case .wake:
             guard isBLEConnected, !ride.data.moving else { return }
-            Task { _ = await wakeScooter() }
+            performControl { await self.wakeScooter() }
         case .powerOff:
             guard isBLEConnected, !ride.data.moving else { return }
-            Task { _ = await powerOffScooter() }
+            performControl { await self.powerOffScooter() }
         case .headlight:
             guard !isWriteLocked else { return }
             controlMessage = "Use the handlebar button for the front headlight."
@@ -95,6 +97,19 @@ extension AppState {
             isPlannerPresented = true
         case .walkBack:
             break
+        }
+    }
+
+    private func performControl(_ operation: @escaping @MainActor () async -> ControlWriteOutcome) {
+        guard !controlBusy else { return }
+        controlBusy = true
+        controlMessage = nil
+        Task {
+            _ = await operation()
+            controlBusy = false
+            let original = controlMessage
+            try? await Task.sleep(for: .seconds(5))
+            if controlMessage == original { controlMessage = nil }
         }
     }
 

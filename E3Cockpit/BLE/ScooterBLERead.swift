@@ -68,6 +68,10 @@ extension ScooterBLEActor {
     private func cancelRequest(_ id: UUID) {
         if let index = queue.firstIndex(where: { $0.id == id }) {
             queue.remove(at: index).wait.resume(throwing: CancellationError())
-        } else if inFlight?.pending.id == id { invalidateSession(CancellationError()) }
+        } else if let pending = inFlight?.pending, pending.id == id, pending.request.opcode != .read {
+            invalidateSession(CancellationError())
+        }
+        // A dismissed view can stop waiting for a read. Drain its reply in order
+        // so an already transmitted frame never tears down the authenticated link.
     }
 }

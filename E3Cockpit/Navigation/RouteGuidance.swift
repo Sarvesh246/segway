@@ -18,6 +18,10 @@ final class RouteGuidance {
 
     func start(_ plan: MultiStopPlan, stages: [TripEngine.Stage], native: Bool = false) {
         guard let ride, !ride.data.moving, !stages.isEmpty, plan.visits.count == stages.count else { return }
+        if let last = plan.visits.last {
+            ride.predictedTrip = TripMetrics(arrival: last.arrival, energyWh: plan.totalEnergyWh,
+                                             arrivalSoCPercent: last.remainingSoCPercent)
+        }
         ride.nativeRoute = native
         self.plan = plan
         self.stages = stages

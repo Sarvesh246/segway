@@ -48,9 +48,15 @@ struct AccuracyChartsSection: View {
 
 struct RideHistoryRow: View {
     let ride: RideComparison
+    @AppStorage("controls.metric") private var metricUnits = false
 
     var body: some View {
         DisclosureGroup(ride.date.formatted(date: .abbreviated, time: .shortened)) {
+            if let miles = ride.miles {
+                TelemetryReadout(reading: miles, font: DesignSystem.Typography.detail) {
+                    Text("\(metricUnits ? $0 * 1.609344 : $0, format: .number.precision(.fractionLength(2))) \(metricUnits ? "km" : "mi")")
+                }
+            }
             pair("Arrival", ride.predicted.arrival, ride.actual.arrival) {
                 $0.formatted(date: .omitted, time: .shortened)
             }

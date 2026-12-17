@@ -13,6 +13,7 @@ struct AmbientEffectsSection: View {
     var applyTailLightMode: ((TailLightMode) async -> ControlWriteOutcome)? = nil
     var cooldownRemaining: (() async -> TimeInterval)?
 
+    @State private var editing = false
     @State private var selectedMode: RideMode = .drive
     @State private var selectedEffect: AmbientEffect = .rainbow
     @State private var isApplying = false
@@ -24,25 +25,32 @@ struct AmbientEffectsSection: View {
     @State private var outcomeToken = 0
 
     private var ambient: AmbientLighting { ride.data.telemetry.ambient }
-    private var connected: Bool { ride.data.connected }
+    private var connected: Bool { ride.data.connected && ride.data.telemetry.isScooterAwake.live == true }
     private var masterOn: Bool { ambient.enabled.live == true }
     private var currentModeEffect: AmbientEffect? { ambient.effect(for: selectedMode).live }
     private var unchanged: Bool { currentModeEffect == selectedEffect }
 
     private var canApply: Bool {
         let handlerAvailable = applyAmbientEffect != nil || (selectedMode == .drive && applyDriveEffect != nil)
-        return connected && !ride.data.moving && masterOn && !isApplying &&
+        return connected && !ride.data.moving && masterOn && currentModeEffect != nil && !isApplying && !isTogglingMaster &&
             remainingCooldown <= 0 && !unchanged && handlerAvailable
     }
 
     var body: some View {
-        Section("Lights & Effects") {
+        Section("Underglow & tail light") {
             if connected {
-                Toggle("Deck ambient lights", isOn: Binding(
+                if ambient.enabled.live != nil {
+                Toggle("Deck lights", isOn: Binding(
                     get: { masterOn },
                     set: { toggleMaster($0) }
                 ))
-                .disabled(ride.data.moving || isTogglingMaster || applyAmbientEnabled == nil)
+                .disabled(ride.data.moving || isTogglingMaster || isApplying || applyAmbientEnabled == nil)
+                } else {
+                    Text("Reading deck lights…").drawerNote()
+                }
+                if isTogglingMaster || isTogglingTail { ProgressView("Checking lights…") }
+                if let controlNote { Text(controlNote).drawerNote() }
+                if ride.data.telemetry.tailLightMode.live != nil {
 
                 Picker("Tail light", selection: Binding<TailLightMode>(
                     get: { ride.data.telemetry.tailLightMode.live ?? .flashing },
@@ -52,19 +60,29 @@ struct AmbientEffectsSection: View {
                 }
                 .disabled(ride.data.moving || isTogglingTail || applyTailLightMode == nil)
 
+                }
+                if masterOn {
+                Text("Choose a ride mode, then its deck effect. The effect appears when you ride in that mode.").drawerNote()
                 Picker("Mode light", selection: $selectedMode) {
                     ForEach(RideMode.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                .onChange(of: selectedMode) { _, mode in
-                    if let live = ambient.effect(for: mode).live { selectedEffect = live }
+                .disabled(isApplying)
+                .onChange(of: selectedMode) {
+                    outcome = nil
+                    editing = false
+                    syncSelectionFromLive()
                 }
 
-                Picker("Effect", selection: $selectedEffect) {
+                Picker("Effect", selection: Binding(get: { selectedEffect }, set: {
+                    editing = true
+                    selectedEffect = $0
+                    outcome = nil
+                })) {
                     ForEach(AmbientEffect.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                .disabled(!masterOn)
+                .disabled(isApplying || currentModeEffect == nil)
 
                 Button { apply() } label: {
                     HStack(spacing: S.sm) {
@@ -80,24 +98,28 @@ struct AmbientEffectsSection: View {
 
                 if let message = outcomeMessage {
                     Text(message.text).font(F.pill).foregroundStyle(message.tint)
-                } else if let controlNote {
-                    Text(controlNote).drawerNote()
+                }
+                } else if ambient.enabled.live == false {
+                    Text("Switch on deck lights to customize each ride mode.").drawerNote()
                 }
             } else {
-                Text("Connect your scooter while parked to customize ambient effects and tail light behavior.").drawerNote()
+                Text("Lighting becomes available when the scooter is on and connected.").drawerNote()
             }
         }
         .drawerRows()
         .cockpitHaptic(trigger: outcomeToken)
-        .onAppear { syncSelectionFromLive() }
-        .onChange(of: ambient.drive.live) { _, _ in syncSelectionFromLive() }
+        .onChange(of: ride.data.telemetry.rideMode.live, initial: true) { _, mode in
+            if let mode, !editing && !isApplying { selectedMode = mode }
+            if !editing { syncSelectionFromLive() }
+        }
+        .onChange(of: currentModeEffect) { if !editing { syncSelectionFromLive() } }
         .task(id: outcomeToken) { await refreshCooldownLoop() }
     }
 
     private var buttonTitle: String {
         if isApplying { return "Applying…" }
         if remainingCooldown > 0 { return "Wait \(Int(ceil(remainingCooldown)))s" }
-        if !ride.data.stopped { return "Park at 0 mph to apply" }
+        if currentModeEffect == nil { return "Reading this mode…" }
         if !masterOn { return "Turn on deck lights above" }
         if unchanged { return "\(selectedMode.rawValue.capitalized) is \(selectedEffect.label)" }
         return "Set \(selectedMode.rawValue.capitalized) to \(selectedEffect.label)"
@@ -128,8 +150,7 @@ struct AmbientEffectsSection: View {
         Task {
             let res = await applyAmbientEnabled(enabled)
             isTogglingMaster = false
-            if case .readbackMismatch(let msg) = res { controlNote = msg }
-            else if case .confirmed(let state, _) = res { controlNote = "Deck lights \(state)." }
+            controlNote = feedback(res, name: "Deck lights")
             outcomeToken += 1
         }
     }
@@ -140,8 +161,18 @@ struct AmbientEffectsSection: View {
         Task {
             let res = await applyTailLightMode(mode)
             isTogglingTail = false
-            if case .confirmed(let label, _) = res { controlNote = "Tail light: \(label)." }
-            else if case .readbackMismatch(let msg) = res { controlNote = msg }
+            controlNote = feedback(res, name: "Tail light")
+        }
+    }
+
+    private func feedback(_ result: ControlWriteOutcome, name: String) -> String {
+        switch result {
+        case .confirmed(let state, _): "\(name) · \(state)"
+        case .readbackMismatch(let message), .sent(let message, _): message
+        case .blockedMovingOrStaleSpeed: "Wait until the scooter reports zero speed."
+        case .blockedDisconnected: "Reconnect to adjust lights."
+        case .skippedDuplicate: "Another change is in progress."
+        case .writeFailed: "Couldn’t update the lights. Try again."
         }
     }
 
@@ -160,6 +191,8 @@ struct AmbientEffectsSection: View {
                 result = .blockedDisconnected
             }
             isApplying = false
+            editing = false
+            syncSelectionFromLive()
             outcome = result
             outcomeToken += 1
         }

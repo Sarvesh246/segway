@@ -19,15 +19,16 @@ final class TripSources: TripSourcing {
     }
 
     private let store = EKEventStore()
-    private let client: GoogleTripClient
+    private let suppliedClient: GoogleTripClient?
+    private var client: GoogleTripClient { suppliedClient ?? GoogleTripClient() }
 
-    init(client: GoogleTripClient = GoogleTripClient()) {
-        self.client = client
+    init(client: GoogleTripClient? = nil) {
+        self.suppliedClient = client
     }
 
     func checkConfiguration() throws {
         guard client.configured else {
-            throw Missing("Set GOOGLE_MAPS_API_KEY with Places and Routes access to plan trips.")
+            throw Missing("Add a Google key in Settings for Copilot, or use Maps to search directly.")
         }
     }
 

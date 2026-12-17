@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Observation
 
 /// Navigation publishes the current maneuver and segment geometry together.
@@ -62,6 +63,8 @@ final class CockpitRide {
     let proximity = ProximityManager()
     let chargingGuard = ChargingGuardService()
     let automation = VehicleAutomationService()
+    var historyError: String?
+    var predictedTrip = TripMetrics.unavailable(reason: "Free ride")
     var liveTracker: LiveTripTracker?
     var camera: ProvenancedValue<GoogleMapBridgeView.Camera> = .unavailable(reason: "No location")
     var stop: CockpitStop?
@@ -105,5 +108,31 @@ final class CockpitRide {
 extension DataProvenance {
     var hudLabel: String {
         isStale ? "Last known" : label
+    }
+}
+
+extension CockpitRide {
+    /// Save only a measured ride, never a quick visit to the cockpit or stationary GPS drift.
+    func finishRecording(in container: ModelContainer, at date: Date = .now) {
+        guard let tracker = liveTracker, tracker.isTracking else { return }
+        let actual = tracker.stopTracking(at: date)
+        defer { predictedTrip = .unavailable(reason: "Free ride") }
+        guard let start = tracker.startedAt, tracker.totalDistanceMeters >= 50,
+              let first = tracker.samples.first,
+              tracker.samples.contains(where: {
+                  ($0.speedMPH.live ?? 0) > 0 || first.coordinate.distance(to: $0.coordinate) >= 50
+              }) else { return }
+        let record = TripRecord(rideStartedAt: start, predicted: predictedTrip, actual: actual,
+                                rideMode: data.telemetry.rideMode.displayed(connected: data.connected),
+                                context: TripContext(planID: guidanceID))
+        record.distanceMiles = tracker.distanceMiles
+        let context = ModelContext(container)
+        context.insert(record)
+        do {
+            try context.save()
+            historyError = nil
+        } catch {
+            historyError = "Couldn’t save this ride. Check available iPhone storage."
+        }
     }
 }

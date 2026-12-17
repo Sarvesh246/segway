@@ -26,6 +26,7 @@ final class AppState {
     private(set) var rxCounter: ProvenancedValue<UInt16> = .unavailable(reason: "BLE offline")
     private(set) var lastRTTMilliseconds: ProvenancedValue<Double> = .unavailable(reason: "BLE offline")
     private(set) var lastBLEError: String?
+    var controlBusy = false
     var controlMessage: String?
     var controlMessageIsError = false
 

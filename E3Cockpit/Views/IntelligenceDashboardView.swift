@@ -25,7 +25,7 @@ struct IntelligenceDashboardView: View {
             if records.isEmpty && profiles.isEmpty {
                 Section("Getting started") {
                     Label("No recorded rides yet", systemImage: "scooter").font(F.reading)
-                    Text("Your trip history, personalized range accuracy, and favorite stops appear here automatically after your first ride.")
+                    Text("Ride at least 50 meters with GPS, then exit the cockpit or end your route to save a ride here.")
                         .drawerNote()
                     Label("All history stays private on this iPhone.", systemImage: "iphone")
                         .drawerNote()

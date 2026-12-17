@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import XCTest
 @testable import E3Cockpit
 
@@ -76,5 +77,26 @@ final class LiveTripTrackerTests: XCTestCase {
         let metrics = tracker.stopTracking(at: t1.addingTimeInterval(10))
         XCTAssertEqual(metrics.arrivalSoCPercent.live, 76)
         XCTAssertFalse(tracker.isTracking)
+    }
+
+    @MainActor
+    func testHistorySkipsStationarySessionsAndSavesOnce() throws {
+        let container = try ModelContainer(for: TripRecord.self, configurations: .init(isStoredInMemoryOnly: true))
+        let ride = CockpitRide()
+        let location = MockPositioning()
+        let tracker = LiveTripTracker(ride: ride, location: location)
+        ride.liveTracker = tracker
+        tracker.startTracking()
+        location.onUpdate?(location.fixedOrigin, .now, 0, 4)
+        ride.finishRecording(in: container)
+        XCTAssertEqual(try container.mainContext.fetchCount(FetchDescriptor<TripRecord>()), 0)
+        tracker.startTracking()
+        location.onUpdate?(location.fixedOrigin, .now, 0, 4)
+        location.onUpdate?(.init(latitude: 30.616, longitude: -96.3428973), .now, 0, 5)
+        ride.finishRecording(in: container)
+        ride.finishRecording(in: container)
+        let records = try container.mainContext.fetch(FetchDescriptor<TripRecord>())
+        XCTAssertEqual(records.count, 1)
+        XCTAssertGreaterThan(records.first?.distanceMiles?.live ?? 0, 0)
     }
 }

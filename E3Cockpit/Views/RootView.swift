@@ -11,6 +11,9 @@ struct RootView: View {
     @State private var provider: CopilotProvider?
     @Bindable var appState: AppState
     @AppStorage("charge.awake") private var awake = false
+    @AppStorage("cockpit.awake") private var keepScreen = true
+    @AppStorage("home.motion") private var motion = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var previousIdleSetting: Bool?
     @Environment(\.scenePhase) private var phase
 
@@ -21,7 +24,7 @@ struct RootView: View {
     }
 
     private var keepAwake: Bool {
-        phase == .active && (appState.isCockpitManuallyPresented || ride.data.moving || (awake && ride.data.activeCharge != nil))
+        phase == .active && ((keepScreen && (appState.isCockpitManuallyPresented || ride.data.moving)) || (awake && ride.data.activeCharge != nil))
     }
 
     private func updateTimer(_ active: Bool) {
@@ -40,6 +43,7 @@ struct RootView: View {
             // Above 2 mph latch the cockpit so a stoplight doesn't dismiss navigation.
             if appState.routeMode == .cockpit {
                 CockpitHUDView(ride: ride) { appState.dismissCockpit() }
+                    .transition(.move(edge: .leading).combined(with: .opacity))
             } else {
                 ParkedDashboardView(
                     data: ride.data,
@@ -58,14 +62,7 @@ struct RootView: View {
                     connectionMessage: appState.lastBLEError,
                     controlMessage: appState.controlMessage,
                     controlMessageIsError: appState.controlMessageIsError,
-                    toggleAmbient: {
-                        let current = ride.data.telemetry.ambient.enabled.live ?? false
-                        Task { _ = await appState.setAmbientEnabled(!current) }
-                    },
-                    toggleTailLight: {
-                        let next: TailLightMode = ride.data.telemetry.tailLightMode.live == .alwaysOn ? .flashing : .alwaysOn
-                        Task { _ = await appState.setTailLightMode(next) }
-                    }
+                    busy: appState.controlBusy
                 )
                 .modifier(ScooterPicker(appState: appState, inLab: false))
                 .sheet(isPresented: $appState.isCopilotPresented) {
@@ -103,6 +100,14 @@ struct RootView: View {
                 }
             }
         }
+        .animation(motion && !reduceMotion && !ride.data.moving ? .smooth(duration: 0.3) : nil,
+                   value: appState.routeMode)
+        .alert("Ride history", isPresented: Binding(
+            get: { ride.historyError != nil && !ride.data.moving },
+            set: { if !$0 { ride.historyError = nil } }
+        )) {
+            Button("OK") { ride.historyError = nil }
+        } message: { Text(ride.historyError ?? "") }
         .modifier(ChargingMonitor(ride: ride))
         .onAppear {
             if provider == nil {
