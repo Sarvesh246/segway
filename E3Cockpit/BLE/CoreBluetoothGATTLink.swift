@@ -73,40 +73,31 @@ final class CoreBluetoothGATTLink: NSObject, GATTLink {
 
     func disconnect(session: UUID) {
         guard session == activeSession else { return }
-        pendingConnect = nil
-        rssiTimer?.cancel()
-        rssiTimer = nil
-        if let peripheral = activePeripheral {
-            central.cancelPeripheralConnection(peripheral)
-        } else {
-            activeSession = nil
-            emit(session, .closed)
-        }
+        pendingConnect = nil; rssiTimer?.cancel(); rssiTimer = nil
+        if let peripheral = activePeripheral { central.cancelPeripheralConnection(peripheral) }
+        else { activeSession = nil; emit(session, .closed) }
     }
 
     private func beginConnect(device: UUID, session: UUID) {
         pendingConnect = nil
         if let peripheral = peripherals[device] ?? central.retrievePeripherals(withIdentifiers: [device]).first {
-            peripherals[device] = peripheral
-            activePeripheral = peripheral
-            peripheral.delegate = self
-            central.stopScan()
-            central.connect(peripheral, options: nil)
+            peripherals[device] = peripheral; activePeripheral = peripheral; peripheral.delegate = self
+            central.stopScan(); central.connect(peripheral, options: nil)
             return
         }
-        pendingConnect = (device, session)
-        startScan()
+        pendingConnect = (device, session); startScan()
     }
 
     private func emit(_ session: UUID, _ event: LinkEvent) { continuation?.yield((session, event)) }
 
-    private func startRSSIPoll(for peripheral: CBPeripheral) {
+    private struct Box<T>: @unchecked Sendable { let value: T }
+    private func startRSSIPoll() {
         rssiTimer?.cancel()
-        rssiTimer = Task { [weak self, weak peripheral] in
+        rssiTimer = Task { [weak self] in
             while !Task.isCancelled {
-                peripheral?.readRSSI()
+                guard let p = self?.activePeripheral else { break }
+                p.readRSSI()
                 try? await Task.sleep(for: .seconds(3))
-                if self?.activePeripheral == nil { break }
             }
         }
     }
@@ -114,14 +105,13 @@ final class CoreBluetoothGATTLink: NSObject, GATTLink {
 
 extension CoreBluetoothGATTLink: CBCentralManagerDelegate {
     nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        let state = central.state
         MainActor.assumeIsolated {
-            onStateChange?(central.state)
-            if central.state == .poweredOn, let pending = pendingConnect, pending.session == activeSession {
+            onStateChange?(state)
+            if state == .poweredOn, let pending = pendingConnect, pending.session == activeSession {
                 beginConnect(device: pending.device, session: pending.session)
-            } else if central.state == .poweredOff || central.state == .unauthorized || central.state == .unsupported,
-                      let session = activeSession {
-                pendingConnect = nil
-                emit(session, .failed(.unavailable))
+            } else if [.poweredOff, .unauthorized, .unsupported].contains(state), let session = activeSession {
+                pendingConnect = nil; emit(session, .failed(.unavailable))
             }
         }
     }
@@ -130,39 +120,45 @@ extension CoreBluetoothGATTLink: CBCentralManagerDelegate {
         _ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
         advertisementData: [String: Any], rssi RSSI: NSNumber
     ) {
+        let box = Box(value: peripheral)
         let localName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
         let rssiValue = RSSI.intValue
         MainActor.assumeIsolated {
-            let name = peripheral.name ?? localName ?? "BLE Device"
-            peripherals[peripheral.identifier] = peripheral
-            discovered[peripheral.identifier] = DiscoveredScooter(id: peripheral.identifier, name: name, rssi: rssiValue)
+            let p = box.value
+            let name = p.name ?? localName ?? "BLE Device"
+            peripherals[p.identifier] = p
+            discovered[p.identifier] = DiscoveredScooter(id: p.identifier, name: name, rssi: rssiValue)
             onScanUpdate?(discovered.values.sorted { $0.rssi > $1.rssi })
-            if let pending = pendingConnect, pending.device == peripheral.identifier, pending.session == activeSession {
+            if let pending = pendingConnect, pending.device == p.identifier, pending.session == activeSession {
                 beginConnect(device: pending.device, session: pending.session)
             }
         }
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        let box = Box(value: peripheral)
         MainActor.assumeIsolated {
-            guard peripheral.identifier == activePeripheral?.identifier else { return }
-            peripheral.delegate = self
-            peripheral.discoverServices([Self.hospitalityService, Self.nordicService, Self.ffe0Service])
-            startRSSIPoll(for: peripheral)
+            let p = box.value
+            guard p.identifier == activePeripheral?.identifier else { return }
+            p.delegate = self
+            p.discoverServices([Self.hospitalityService, Self.nordicService, Self.ffe0Service])
+            startRSSIPoll()
         }
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: (any Error)?) {
+        let id = peripheral.identifier
         MainActor.assumeIsolated {
-            guard peripheral.identifier == activePeripheral?.identifier, let session = activeSession else { return }
+            guard id == activePeripheral?.identifier, let session = activeSession else { return }
             activePeripheral = nil; activeSession = nil; rssiTimer?.cancel()
             emit(session, .failed(.disconnected))
         }
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: (any Error)?) {
+        let id = peripheral.identifier
         MainActor.assumeIsolated {
-            guard peripheral.identifier == activePeripheral?.identifier, let session = activeSession else { return }
+            guard id == activePeripheral?.identifier, let session = activeSession else { return }
             activePeripheral = nil; activeSession = nil; writeChar = nil; notifyChar = nil; rssiTimer?.cancel()
             emit(session, .closed)
         }
@@ -171,8 +167,11 @@ extension CoreBluetoothGATTLink: CBCentralManagerDelegate {
 
 extension CoreBluetoothGATTLink: CBPeripheralDelegate {
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: (any Error)?) {
+        let box = Box(value: peripheral)
+        let ok = error == nil
         MainActor.assumeIsolated {
-            guard error == nil, let session = activeSession, let services = peripheral.services, !services.isEmpty else {
+            let p = box.value
+            guard ok, let session = activeSession, let services = p.services, !services.isEmpty else {
                 if let session = activeSession { emit(session, .failed(.unavailable)) }
                 return
             }
@@ -180,13 +179,16 @@ extension CoreBluetoothGATTLink: CBPeripheralDelegate {
                 ?? services.first { $0.uuid == Self.nordicService }
                 ?? services.first { $0.uuid == Self.ffe0Service }
                 ?? services.first
-            if let service = preferred { peripheral.discoverCharacteristics(nil, for: service) }
+            if let service = preferred { p.discoverCharacteristics(nil, for: service) }
         }
     }
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: (any Error)?) {
+        let pBox = Box(value: peripheral)
+        let sBox = Box(value: service)
+        let ok = error == nil
         MainActor.assumeIsolated {
-            guard error == nil, let session = activeSession, let chars = service.characteristics else {
+            guard ok, let session = activeSession, let chars = sBox.value.characteristics else {
                 if let session = activeSession { emit(session, .failed(.unavailable)) }
                 return
             }
@@ -197,46 +199,45 @@ extension CoreBluetoothGATTLink: CBPeripheralDelegate {
                 ?? chars.first { $0.properties.contains(.notify) || $0.properties.contains(.indicate) }
             guard let writeChar, let notifyChar else { emit(session, .failed(.unavailable)); return }
             writeWithResponse = !writeChar.properties.contains(.writeWithoutResponse) || writeChar.properties.contains(.write)
-            peripheral.setNotifyValue(true, for: notifyChar)
+            pBox.value.setNotifyValue(true, for: notifyChar)
         }
     }
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: (any Error)?) {
+        let pBox = Box(value: peripheral)
+        let uuid = characteristic.uuid
+        let notifying = characteristic.isNotifying
+        let ok = error == nil
         MainActor.assumeIsolated {
-            guard let session = activeSession, characteristic.uuid == notifyChar?.uuid else { return }
-            guard error == nil, characteristic.isNotifying else { emit(session, .failed(.unavailable)); return }
+            guard let session = activeSession, uuid == notifyChar?.uuid else { return }
+            guard ok, notifying else { emit(session, .failed(.unavailable)); return }
             let type: CBCharacteristicWriteType = writeWithResponse ? .withResponse : .withoutResponse
-            let maxBytes = max(20, peripheral.maximumWriteValueLength(for: type))
+            let maxBytes = max(20, pBox.value.maximumWriteValueLength(for: type))
             emit(session, .ready(maxWriteBytes: maxBytes, withResponse: writeWithResponse))
         }
     }
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: (any Error)?) {
         let value = characteristic.value
-        MainActor.assumeIsolated {
-            guard error == nil, let session = activeSession, let value else { return }
-            emit(session, .received(value))
-        }
+        let ok = error == nil
+        MainActor.assumeIsolated { if ok, let session = activeSession, let value { emit(session, .received(value)) } }
     }
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: (any Error)?) {
+        let ok = error == nil
         MainActor.assumeIsolated {
             guard let session = activeSession else { return }
-            if error != nil { emit(session, .failed(.disconnected)) } else { emit(session, .wrote) }
+            emit(session, ok ? .wrote : .failed(.disconnected))
         }
     }
 
     nonisolated func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
-        MainActor.assumeIsolated {
-            if let session = activeSession { emit(session, .writable) }
-        }
+        MainActor.assumeIsolated { if let session = activeSession { emit(session, .writable) } }
     }
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: (any Error)?) {
-        let value = RSSI.intValue
-        MainActor.assumeIsolated {
-            if error == nil, value != 127 { onRSSI?(value) }
-        }
+        let value = RSSI.intValue; let ok = error == nil
+        MainActor.assumeIsolated { if ok, value != 127 { onRSSI?(value) } }
     }
 }
 #endif
