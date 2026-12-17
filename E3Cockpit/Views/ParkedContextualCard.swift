@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Supplied by the shared engines. No range, itinerary or charging math lives in the UI.
 struct ParkedSnapshot {
-    struct Band {
+    struct Band: Equatable, Sendable {
         let optimistic, realistic, conservative: Double
     }
 
@@ -175,10 +175,23 @@ struct ParkedContextualCard: View {
         HStack {
             Text(label)
             Spacer()
-            TelemetryReadout(reading: date, font: F.detail) {
-                Text($0.formatted(date: .abbreviated, time: .shortened))
+            if let value = date.value {
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text(value.formatted(date: .abbreviated, time: .shortened))
+                        .font(F.detail)
+                        .foregroundStyle(date.provenance.isStale ? P.staleText : P.textPrimary)
+                    if date.provenance.isStale {
+                        Text(date.provenance.hudLabel)
+                            .font(F.pill)
+                            .foregroundStyle(P.staleText)
+                    }
+                }
+            } else {
+                Text("—").font(F.detail).foregroundStyle(P.staleText)
             }
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(date.provenance.label)
     }
 
     @ViewBuilder private func charging(_ charge: ParkedSnapshot.Charging) -> some View {

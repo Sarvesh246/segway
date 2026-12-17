@@ -197,7 +197,10 @@ struct IntelligenceDashboardView: View {
     private func save(_ change: () -> Void) {
         guard !ride.data.moving else { return }
         change()
-        do { try context.save() } catch { failed = true }
+        do {
+            try context.save()
+            ride.refreshEnergyProfile(in: context)
+        } catch { failed = true }
     }
 }
 

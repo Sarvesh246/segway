@@ -6,6 +6,7 @@ struct BatteryHealthView: View {
     private typealias P = DesignSystem.Palette
     private typealias F = DesignSystem.Typography
     let ride: CockpitRide
+    @AppStorage("charge.guard") private var guardEnabled = false
     @Query private var profiles: [IntelligenceProfile]
     private var data: ParkedSnapshot { ride.data }
     private var log: BatteryLog { ride.batteryLog }
@@ -81,7 +82,7 @@ struct BatteryHealthView: View {
                         .foregroundStyle(ride.chargingGuard.isAlwaysOnActive ? P.regen : P.textSecondary)
                 }
                 LabeledContent("80–85% Notification") {
-                    Text(ride.chargingGuard.notificationSentThisSession ? "Sent this session" : "Armed")
+                    Text(ride.chargingGuard.notificationSentThisSession ? "Sent this session" : (guardEnabled ? "Armed" : "Off"))
                         .foregroundStyle(P.textSecondary)
                 }
             }.drawerRows()

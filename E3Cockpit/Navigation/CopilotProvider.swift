@@ -4,11 +4,13 @@ import SwiftData
 @MainActor
 final class CopilotProvider {
     enum Intent {
-        case food, classes, parking, errands
+        case range, food, classes, parking, errands
 
         init?(_ text: String) {
             let query = text.lowercased()
-            if query.contains("park") { self = .parking }
+            if query.contains("how far") || query.contains("range") || query.contains("miles left")
+                || query.contains("km left") || query.contains("distance left") { self = .range }
+            else if query.contains("park") { self = .parking }
             else if query.contains("class") || query.contains("lecture") { self = .classes }
             else if query.contains("errand") || query.contains("reminder") { self = .errands }
             else if ["eat", "food", "lunch", "dinner", "restaurant"].contains(where: query.contains) { self = .food }
@@ -45,7 +47,7 @@ final class CopilotProvider {
             if let place = card.plan.visits.first?.stop.placeID { self?.declined.insert(place) }
         }
         ride.planning.startCycling = { [weak self] origin, stages in
-            guard let self, let ride = self.ride, !ride.data.moving,
+            guard let self, let ride = self.ride, !ride.data.moving, ride.showPosition,
                   let first = stages.first, let inputs = try? self.battery(ride) else {
                 return "Stop and try starting the route again."
             }
@@ -57,7 +59,11 @@ final class CopilotProvider {
             if result.card.feasibility.status == .infeasible && !inputs.source.isStale {
                 return "This route would use your battery reserve. Charge first or choose a closer destination."
             }
-            self.guidance.start(result.card.plan, stages: stages, native: true)
+            self.guidance.start(
+                result.card.plan, stages: stages, native: true,
+                usableCapacityWh: inputs.capacity.value ?? EnergyPredictor.priorCapacityWh,
+                capacityProvenance: inputs.capacity.provenance
+            )
             return nil
         }
         ride.planning.start = { [weak self] candidate, mode in
@@ -67,29 +73,34 @@ final class CopilotProvider {
             let current = TripEngine.solve(title: candidate.stop.title, origin: candidate.proposedPlan.origin,
                                            stages: stages, battery: battery, now: .now, startNow: true)
             guard current.card.feasibility.status != .infeasible else { return false }
-            self.guidance.start(current.card.plan, stages: stages)
+            self.guidance.start(
+                current.card.plan, stages: stages,
+                usableCapacityWh: battery.capacity.value ?? EnergyPredictor.priorCapacityWh,
+                capacityProvenance: battery.capacity.provenance
+            )
             return true
         }
     }
 
     func battery(_ ride: CockpitRide) throws -> TripEngine.Battery {
         let profile = try context.fetch(FetchDescriptor<IntelligenceProfile>()).first ?? IntelligenceProfile()
+        let records = (try? context.fetch(FetchDescriptor<TripRecord>(sortBy: [SortDescriptor(\.rideStartedAt, order: .reverse)]))) ?? []
         let data = ride.data
-        var reserve = data.reserve
-        if reserve.value == nil, let floor = profile.resolvedReserve.minimumSoCPercent {
-            reserve = TripEngine.estimate(floor)
-        }
+        let reserve = data.reserve.value != nil ? data.reserve
+            : EnergyPredictor.resolvedReservePercent(profile: profile, recentRecords: records)
         return .init(charge: data.telemetry.stateOfChargePercent.displayed(connected: data.connected),
                      mode: data.telemetry.rideMode.displayed(connected: data.connected),
-                     capacity: profile.usableCapacityWh, rates: profile.energyBaselines, reserve: reserve)
+                     capacity: EnergyPredictor.resolvedCapacityWh(learned: profile.usableCapacityWh),
+                     rates: profile.energyBaselines, reserve: reserve)
     }
 
     func reply(_ text: String) async throws -> CopilotEntry {
         guard let ride, !ride.data.moving else { throw CancellationError() }
         guard let intent = Intent(text) else {
-            return answer("I can look for food, check today’s classes, find your saved rack or plan this week’s errands.")
+            return answer("I can check your range, look for food, check today’s classes, find your saved rack or plan this week’s errands.")
         }
         do {
+            if intent == .range { return try localRange(ride) }
             if intent != .parking { try sources.checkConfiguration() }
             if !seeded {
                 do {
@@ -121,6 +132,23 @@ final class CopilotProvider {
 
     private func answer(_ text: String) -> CopilotEntry {
         .init(message: .init(role: .assistant, text: text, createdAt: .now))
+    }
+
+    private func localRange(_ ride: CockpitRide) throws -> CopilotEntry {
+        let inputs = try battery(ride)
+        let bands = EnergyPredictor.rangeBands(
+            charge: inputs.charge, reserve: inputs.reserve, capacity: inputs.capacity,
+            whPerMile: inputs.rate, mode: inputs.mode
+        )
+        guard let value = bands.value, let reserve = inputs.reserve.value else {
+            return answer("Live battery range is unavailable until the scooter connects with a current charge and mode.")
+        }
+        let staleNote = bands.provenance.isStale ? " Based on your last known charge." : ""
+        let text = String(
+            format: "Estimated range: %.1f mi typical (%.1f conservative – %.1f optimistic) above a %.0f%% reserve.%@",
+            value.realistic, value.conservative, value.optimistic, reserve, staleNote
+        )
+        return answer(text)
     }
 
     private func lastParking(_ ride: CockpitRide) throws -> CopilotEntry {

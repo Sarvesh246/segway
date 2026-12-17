@@ -118,11 +118,10 @@ final class LiveTripTracker {
         isTracking = false
         if let ride { ride.camera = ride.camera.displayed(connected: false) }
         let endSoC = samples.last?.socPercent ?? .unavailable(reason: "No arrival SoC recorded")
-        return TripMetrics(
-            arrival: .measured(date, at: date),
-            energyWh: recalibration.measuredWhUsed,
-            arrivalSoCPercent: endSoC
-        )
+        let sessionWh: P3<Double> = if let s0 = baselineSoC.live, let s1 = samples.last(where: { $0.socPercent.live != nil })?.socPercent.live {
+            PlanningEvidence([capacityProvenance, .measured(date)]).value((s0 - s1) / 100.0 * usableCapacityWh)
+        } else { recalibration.measuredWhUsed }
+        return TripMetrics(arrival: .measured(date, at: date), energyWh: sessionWh, arrivalSoCPercent: endSoC)
     }
 
     func ingestLocation(
@@ -134,8 +133,10 @@ final class LiveTripTracker {
         connected: Bool
     ) {
         guard isTracking, coordinate.isValid, accuracy >= 0, accuracy <= Self.maxHorizontalAccuracyMeters,
+              abs(date.timeIntervalSinceNow) < 30,
               samples.last.map({ date > $0.timestamp }) ?? true else { return }
         ride?.camera = .measured(.init(target: coordinate, bearing: max(0, course)), at: date)
+        ride?.onValidatedFix?(coordinate, date, accuracy)
 
         let stepMeters = lastCoordinate?.distance(to: coordinate) ?? 0
         lastCoordinate = coordinate

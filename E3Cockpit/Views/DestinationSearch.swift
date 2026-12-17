@@ -1,4 +1,5 @@
 import MapKit
+import SwiftData
 import SwiftUI
 
 struct DestinationSearch: View {
@@ -9,6 +10,7 @@ struct DestinationSearch: View {
     var destination: StopNode?
     var itinerary: [StopNode] = []
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
     @AppStorage("controls.metric") private var metric = false
     @AppStorage("maps.return") private var includeReturn = false
     @State private var query = ""
@@ -112,15 +114,31 @@ struct DestinationSearch: View {
             }.clipShape(RoundedRectangle(cornerRadius: DesignSystem.Metrics.cardRadius))
             let miles = TripEngine.estimate(stages.reduce(0) { $0 + $1.ride.miles })
             let minutes = TripEngine.estimate(stages.reduce(0) { $0 + $1.ride.seconds } / 60)
+            let solution = previewSolution(origin: origin, stages: stages)
+            let arrival = solution.card.plan.visits.last?.remainingSoCPercent ?? .unavailable(reason: "Battery unavailable")
             HStack {
                 TelemetryReadout(reading: miles) {
                     Text("\(metric ? $0 * 1.609344 : $0, format: .number.precision(.fractionLength(1))) \(metric ? "km" : "mi")")
                 }
                 Spacer()
                 TelemetryReadout(reading: minutes) { Text("\(Int(ceil($0))) min") }
+                Spacer()
+                TelemetryReadout(reading: arrival) { Text("\(Int($0.rounded()))% arrival") }
             }
-            Text(ride.showPosition ? "Cycling directions · Check scooter access. Times exclude stops. Battery range may be unavailable." : "Waiting for a current GPS fix…")
-                .font(F.pill).foregroundStyle(P.textSecondary)
+            HStack {
+                Text(includeReturn ? "Round trip" : "One-way")
+                if let reserve = ride.data.reserve.value {
+                    Text("· Reserve \(reserve, format: .number.precision(.fractionLength(0)))%")
+                }
+            }.font(F.pill).foregroundStyle(P.textSecondary)
+            if solution.card.feasibility.status == .infeasible && !ride.data.telemetry.stateOfChargePercent.displayed(connected: ride.data.connected).provenance.isStale {
+                Text("This route would use your battery reserve. Charge first or choose a closer destination.")
+                    .font(F.pill).foregroundStyle(P.caution)
+            } else {
+                Text(arrival.value == nil ? "Battery status unknown · Phone-only navigation ready. Check scooter access."
+                    : "Cycling directions · Check scooter access. Times exclude stops.")
+                    .font(F.pill).foregroundStyle(P.textSecondary)
+            }
             Button {
                 guard !ride.data.moving, ride.showPosition, let start = ride.planning.startCycling else { return }
                 message = start(origin, stages)
@@ -185,6 +203,25 @@ struct DestinationSearch: View {
             message = selected.isEmpty ? "Check the spelling and your internet connection." :
                 "Couldn’t find a cycling route. Check your connection or try a nearby destination."
         }
+    }
+
+    private func previewSolution(origin: GeoCoordinate, stages: [TripEngine.Stage]) -> TripEngine.Solution {
+        let profile = (try? context.fetch(FetchDescriptor<IntelligenceProfile>()))?.first ?? IntelligenceProfile()
+        let records = (try? context.fetch(FetchDescriptor<TripRecord>(sortBy: [SortDescriptor(\.rideStartedAt, order: .reverse)]))) ?? []
+        let data = ride.data
+        let reserve = data.reserve.value != nil ? data.reserve
+            : EnergyPredictor.resolvedReservePercent(profile: profile, recentRecords: records)
+        let battery = TripEngine.Battery(
+            charge: data.telemetry.stateOfChargePercent.displayed(connected: data.connected),
+            mode: data.telemetry.rideMode.displayed(connected: data.connected),
+            capacity: EnergyPredictor.resolvedCapacityWh(learned: profile.usableCapacityWh),
+            rates: profile.energyBaselines,
+            reserve: reserve
+        )
+        return TripEngine.solve(
+            title: stages.first?.stop.title ?? "Ride",
+            origin: origin, stages: stages, battery: battery, now: .now, startNow: true
+        )
     }
 
     private func item(_ point: GeoCoordinate) -> MKMapItem {

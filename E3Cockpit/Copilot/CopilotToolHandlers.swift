@@ -54,30 +54,26 @@ final class CopilotToolHandlers {
     }
 
     func getPersonalizedRange(_ args: PersonalizedRangeArgs) -> PersonalizedRangeResult {
-        let mode = args.mode.flatMap(RideMode.init(rawValue:)) ?? ride.data.telemetry.rideMode.value ?? .drive
         let snap = currentSnapshot()
-        let reserveVal = args.reserve_pct ?? snap.adaptiveReservePercent.value ?? ride.data.reserve.value ?? 10.0
-        let reserve = P3<Double>.estimated(reserveVal, confidence: 0.7, sampleCount: 1)
+        let modeValue: P3<RideMode> = if let raw = args.mode, let parsed = RideMode(rawValue: raw) {
+            .estimated(parsed, confidence: 1, sampleCount: 0)
+        } else {
+            ride.data.telemetry.rideMode.displayed(connected: ride.data.connected)
+        }
+        let reserve: P3<Double> = args.reserve_pct.map { .estimated($0, confidence: 1, sampleCount: 0) }
+            ?? snap.adaptiveReservePercent
         let soc = ride.data.telemetry.stateOfChargePercent.displayed(connected: ride.data.connected)
-        let capacityWh = snap.usableCapacityWh.value ?? EnergyPredictor.priorCapacityWh
-        let whPerMile = snap.baselines[mode].value ?? 15.0
-        guard let charge = soc.value else {
-            let unavail = ProvenancedDTO<Double>(from: .unavailable(reason: "Battery SoC unavailable"))
-            return PersonalizedRangeResult(mode: mode.rawValue, reservePercent: ProvenancedDTO(from: reserve),
-                                           optimisticMiles: unavail, realisticMiles: unavail, conservativeMiles: unavail)
-        }
-        let usable = max(0, (charge - reserveVal) / 100.0 * capacityWh)
-        let realistic = usable / max(1, whPerMile)
-        let makeBand: (Double) -> P3<Double> = { val in
-            if case .stale(let date) = soc.provenance { return .stale(val, lastMeasured: date) }
-            return .estimated(val, confidence: 0.75, sampleCount: 1)
-        }
+        let capacity = EnergyPredictor.resolvedCapacityWh(learned: snap.usableCapacityWh)
+        let whPerMile = modeValue.value.map { snap.baselines[$0] } ?? .unavailable(reason: "Ride mode unavailable")
+        let bands = EnergyPredictor.rangeBands(
+            charge: soc, reserve: reserve, capacity: capacity, whPerMile: whPerMile, mode: modeValue
+        )
         return PersonalizedRangeResult(
-            mode: mode.rawValue,
+            mode: modeValue.value?.rawValue ?? "unavailable",
             reservePercent: ProvenancedDTO(from: reserve),
-            optimisticMiles: ProvenancedDTO(from: makeBand(realistic * 1.15)),
-            realisticMiles: ProvenancedDTO(from: makeBand(realistic)),
-            conservativeMiles: ProvenancedDTO(from: makeBand(realistic * 0.80))
+            optimisticMiles: ProvenancedDTO(from: bands.map(\.optimistic)),
+            realisticMiles: ProvenancedDTO(from: bands.map(\.realistic)),
+            conservativeMiles: ProvenancedDTO(from: bands.map(\.conservative))
         )
     }
 

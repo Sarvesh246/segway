@@ -49,20 +49,32 @@ struct CockpitHUDView: View {
     }
 
     private var navigationMap: some View {
-        CockpitMap(ride: ride, recenter: recenter)
-            .clipShape(RoundedRectangle(cornerRadius: M.cardRadius))
-            .overlay(alignment: .topLeading) {
-                MapSources(camera: ride.camera.provenance, segments: ride.stop?.leg.segments ?? [],
-                           locationDenied: locationDenied && !ride.data.moving)
-                    .padding(S.sm)
-            }
+        TimelineView(.periodic(from: .now, by: 5)) { _ in
+            CockpitMap(ride: ride, recenter: recenter)
+                .clipShape(RoundedRectangle(cornerRadius: M.cardRadius))
+                .overlay(alignment: .topLeading) {
+                    MapSources(camera: ride.showPosition ? ride.camera.provenance : ride.camera.displayed(connected: false).provenance,
+                               segments: ride.stop?.leg.segments ?? [],
+                               locationDenied: locationDenied && !ride.data.moving)
+                        .padding(S.sm)
+                }
+        }
     }
 
     private func syncTracker() {
         let active = tracker ?? ride.liveTracker ?? LiveTripTracker(ride: ride)
         tracker = active
         ride.liveTracker = active
-        if !active.isTracking { active.startTracking() }
+        if !active.isTracking {
+            let profile = ride.routeEnergyProfile
+            active.startTracking(
+                plannedRouteWh: profile?.plannedRouteWh,
+                usableCapacityWh: profile?.usableCapacityWh,
+                capacityProvenance: profile?.capacityProvenance,
+                segmentProfile: profile?.segmentProfile ?? [],
+                returnLegWh: profile?.returnLegWh
+            )
+        }
     }
 
     private var banner: some View {
@@ -94,6 +106,7 @@ struct CockpitHUDView: View {
             }
         }
         .lineLimit(2).minimumScaleFactor(DesignSystem.HUD.guidanceFit)
+        .frame(minHeight: 56, alignment: .leading)
         .padding(.vertical, S.xs)
     }
 
@@ -102,7 +115,7 @@ struct CockpitHUDView: View {
         return HStack(spacing: S.xs) {
             if route {
                 control("End route", "xmark.octagon.fill", route, P.critical) {
-                    ride.finishRecording(in: context.container)
+                    ride.finishRecording(in: context.container, completed: false)
                     ride.navigate?(.end)
                     exit()
                 }

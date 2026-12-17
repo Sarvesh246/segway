@@ -70,9 +70,10 @@ struct CockpitInstruments: View {
                         .font(F.detail).foregroundStyle(P.textSecondary)
                 }
             }
+            .font(F.pill).lineLimit(1).minimumScaleFactor(DesignSystem.HUD.guidanceFit)
             .frame(maxWidth: .infinity, alignment: expanded ? .center : .leading)
         }
-        .font(F.pill).monospacedDigit().lineLimit(1).minimumScaleFactor(DesignSystem.HUD.fit)
+        .monospacedDigit()
         .frame(maxHeight: expanded ? .infinity : nil)
         .cockpitCard()
     }
@@ -138,13 +139,14 @@ private struct SpeedInstrument: View {
                 .accessibilityHidden(true)
             }
             VStack(spacing: DesignSystem.Spacing.xs) {
-                ZStack(alignment: .center) {
+                ZStack(alignment: .trailing) {
                     Text("88").hidden().accessibilityHidden(true)
                     Text(reading.value.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—")
                 }
                     .font(H.compactSpeed).monospacedDigit()
                     .foregroundStyle(speed.provenance.isStale ? P.staleText : P.textPrimary)
                 Text((metric ? "KM/H" : "MPH") + " · " + speed.provenance.hudLabel)
+                    .font(DesignSystem.Typography.pill)
                     .foregroundStyle(speed.provenance.tint)
             }
         }

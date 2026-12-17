@@ -38,6 +38,11 @@ struct ModelAccuracyTracker: Sendable {
             .sorted { $0.rideStartedAt > $1.rideStartedAt }
             .prefix(Self.windowSize)
             .map(RideComparison.init)
+        return summarize(Array(recent))
+    }
+
+    func summarize(_ comparisons: [RideComparison]) -> AccuracySummary {
+        let recent = Array(comparisons.sorted { $0.date > $1.date }.prefix(Self.windowSize))
         return AccuracySummary(
             etaMinutes: summarizeMetric(.arrival, in: recent),
             arrivalSoCPP: summarizeMetric(.charge, in: recent),

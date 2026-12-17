@@ -59,27 +59,28 @@ struct IntelligenceSegmentsAndBinsSection: View {
                     }
             }
         }.drawerRows()
-        Section("Seasonal energy bins") {
-            if bins.isEmpty { Text("No seasonal bins yet.").drawerNote() }
-            ForEach(bins) { bin in
-                VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-                    Text("\(bin.season.rawValue.capitalized) · \(bin.rideMode?.rawValue.capitalized ?? "All modes")")
-                        .drawerNote()
-                    TelemetryReadout(reading: bin.whPerMile, font: F.detail) {
-                        Text("\($0, specifier: "%.1f") Wh/mi")
+        if !bins.isEmpty {
+            Section("Seasonal energy bins") {
+                ForEach(bins) { bin in
+                    VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
+                        Text("\(bin.season.rawValue.capitalized) · \(bin.rideMode?.rawValue.capitalized ?? "All modes")")
+                            .drawerNote()
+                        TelemetryReadout(reading: bin.whPerMile, font: F.detail) {
+                            Text("\($0, specifier: "%.1f") Wh/mi")
+                        }
+                    }
+                    .swipeActions {
+                        Button("Delete", role: .destructive) { onDeleteBin(bin) }
                     }
                 }
-                .swipeActions {
-                    Button("Delete", role: .destructive) { onDeleteBin(bin) }
-                }
-            }
-        }.drawerRows()
+            }.drawerRows()
+        }
     }
 
     private func segmentRow(_ segment: SegmentStat) -> some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
             HStack {
-                Text("\(segment.weekday.map { String(describing: $0).capitalized } ?? "Unknown") · \(segment.timeOfDay?.rawValue ?? "Unknown")")
+                Text("Seg \(String(segment.segmentHash.prefix(6))) · \(segment.weekday.map { String(describing: $0).capitalized } ?? "Unknown") · \(segment.timeOfDay?.rawValue ?? "Unknown")")
                     .font(F.detail)
                 Spacer()
                 if segment.preferenceFlags.requiresDismount {
@@ -117,29 +118,30 @@ struct IntelligenceChargingAndCapacitySection: View {
             }
             Text("\(profile.capacityHistory.count) clean-temperature observations").drawerNote()
         }.drawerRows()
-        Section("Learned charging windows") {
-            if profile.chargingWindows.isEmpty { Text("No charging windows learned yet.").drawerNote() }
-            ForEach(profile.chargingWindows) { window in
-                Toggle(isOn: Binding(
-                    get: { window.isEnabled },
-                    set: { onToggleWindow(window, $0) }
-                )) {
-                    VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-                        Text(String(format: "%02d:%02d – %02d:%02d",
-                                    window.startMinuteOfDay / 60, window.startMinuteOfDay % 60,
-                                    window.endMinuteOfDay / 60, window.endMinuteOfDay % 60))
-                            .font(F.detail)
-                        if let target = window.targetSoCPercent {
-                            Text("Target \(Int(target.rounded()))% SoC · \(window.timeZoneID)").drawerNote()
+        if !profile.chargingWindows.isEmpty {
+            Section("Learned charging windows") {
+                ForEach(profile.chargingWindows) { window in
+                    Toggle(isOn: Binding(
+                        get: { window.isEnabled },
+                        set: { onToggleWindow(window, $0) }
+                    )) {
+                        VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
+                            Text(String(format: "%02d:%02d – %02d:%02d",
+                                        window.startMinuteOfDay / 60, window.startMinuteOfDay % 60,
+                                        window.endMinuteOfDay / 60, window.endMinuteOfDay % 60))
+                                .font(F.detail)
+                            if let target = window.targetSoCPercent {
+                                Text("Target \(Int(target.rounded()))% SoC · \(window.timeZoneID)").drawerNote()
+                            }
                         }
                     }
+                    .disabled(moving)
+                    .swipeActions {
+                        Button("Delete", role: .destructive) { onDeleteWindow(window) }
+                    }
                 }
-                .disabled(moving)
-                .swipeActions {
-                    Button("Delete", role: .destructive) { onDeleteWindow(window) }
-                }
-            }
-        }.drawerRows()
+            }.drawerRows()
+        }
     }
 }
 

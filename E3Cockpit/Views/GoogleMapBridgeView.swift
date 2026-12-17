@@ -62,11 +62,16 @@ struct GoogleMapBridgeView: UIViewRepresentable {
             return true
         }
 
+        func mapView(_ mapView: GMSMapView, willMove gesture: Bool) {
+            if gesture { userPanned = true }
+        }
+
         var map: GMSMapView?
         var badge: UIView?
         var rider: GMSMarker?
         var camera: Camera?
         var recenter = 0
+        var userPanned = false
         var layers: Layers?
     }
 
@@ -114,7 +119,9 @@ struct GoogleMapBridgeView: UIViewRepresentable {
         if map.padding.bottom != bottomInset {
             map.padding = UIEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
         }
-        if camera.target.isValid, state.camera == nil || state.recenter != recenter || (tracking && state.camera != camera) {
+        let recentered = state.recenter != recenter
+        if recentered { state.userPanned = false }
+        if camera.target.isValid, state.camera == nil || recentered || (tracking && !state.userPanned && state.camera != camera) {
             state.recenter = recenter
             let position = GMSCameraPosition(
                 target: camera.target.location, zoom: camera.zoom,

@@ -56,7 +56,7 @@ final class Stage6PlanningHost {
         let frame = buildFrame(ride: ride, stops: activeStops, profile: profile)
         do {
             let candidates = try await engine.findDetours(in: frame, query: DetourQuery(category: category))
-            let usableWh = profile?.usableCapacityWh.value ?? 277
+            let usableWh = EnergyPredictor.resolvedCapacityWh(learned: profile?.usableCapacityWh).value ?? EnergyPredictor.priorCapacityWh
             let options: [TripMapSnapshot.Option] = candidates.map { candidate in
                 let savings = candidate.addedEnergyWh.map { -(($0 / max(1, usableWh)) * 100) }
                 let band = candidate.addedDuration.map { dt -> ClosedRange<Double> in
@@ -121,7 +121,7 @@ final class Stage6PlanningHost {
                 activeStops[idx].timing = .fixedDeadline(date)
             }
         case .chargeBeforeDeparture(let targetPercent):
-            if let pct = targetPercent.value { prechargeWh = .estimated(pct * 2.77, confidence: 0.7, sampleCount: 0) }
+            if let pct = targetPercent.value { prechargeWh = .estimated(pct / 100 * EnergyPredictor.priorCapacityWh, confidence: 0.7, sampleCount: 0) }
         }
     }
 
@@ -135,7 +135,7 @@ final class Stage6PlanningHost {
                 var proposals: [RelaxationProposal] = []
                 var gains: [UUID: ProvenancedValue<Double>] = [:]
                 if eval.feasibility.status == .infeasible, case .suggestion(let fix) = try await solver.solve(frame) {
-                    proposals = mapProposals(from: fix, usableWh: frame.intent.energy.usableWh.value ?? 277, gains: &gains)
+                    proposals = mapProposals(from: fix, usableWh: frame.intent.energy.usableWh.value ?? EnergyPredictor.priorCapacityWh, gains: &gains)
                 }
                 var feasibility = eval.feasibility
                 feasibility.relaxationProposals = proposals
@@ -219,8 +219,8 @@ final class Stage6PlanningHost {
         let soc = ride.data.telemetry.stateOfChargePercent.displayed(connected: ride.data.connected)
         let resolvedSoC: P3<Double> = soc.live == nil ? .unavailable(reason: "Connect for battery level") : soc
         let reserve = ride.data.reserve.value != nil ? ride.data.reserve
-            : .estimated(profile?.resolvedReserve.minimumSoCPercent ?? 15, confidence: 0.5, sampleCount: 0)
-        let usable = profile?.usableCapacityWh ?? .estimated(277, confidence: 0.5, sampleCount: 0)
+            : EnergyPredictor.resolvedReservePercent(profile: profile, recentRecords: [])
+        let usable = EnergyPredictor.resolvedCapacityWh(learned: profile?.usableCapacityWh)
         let energy = EnergyInputs(
             mode: resolvedMode, recovery: .estimated(.medium, confidence: 0.5, sampleCount: 0),
             massKg: .estimated(95, confidence: 0.5, sampleCount: 0),

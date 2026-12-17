@@ -28,6 +28,7 @@ struct MapSources: View {
                 } label: {
                     Label(gpsTitle, systemImage: "location.slash")
                         .foregroundStyle(gpsTint)
+                        .gloveTapTarget()
                 }
             } else {
                 Text(gpsTitle).foregroundStyle(gpsTint)

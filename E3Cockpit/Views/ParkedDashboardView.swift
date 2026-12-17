@@ -216,6 +216,7 @@ struct ParkedDashboardView: View {
                     Image(systemName: "arrow.up.right").foregroundStyle(P.powerDrawAccent)
                 }.cockpitCard()
             }
+            ParkedRangeDisclosure(data: data, metric: metric, animation: animation)
             Button { openDrawer?(.controls) } label: {
                 HStack {
                     Label("Controls & lights", systemImage: "slider.horizontal.3")

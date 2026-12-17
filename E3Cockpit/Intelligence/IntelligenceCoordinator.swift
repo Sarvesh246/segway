@@ -113,7 +113,6 @@ final class IntelligenceCoordinator: IntelligenceCoordinating {
         var accepted: [String] = []
         var rejected: [String] = []
         let mode = record.rideMode.live
-
         let measuredEnergy = isMeasured(record.actual.energyWh) ? record.actual.energyWh.value : nil
         let measuredMiles = (record.distanceMiles.map(isMeasured) ?? false) ? miles : nil
 
@@ -218,13 +217,14 @@ final class IntelligenceCoordinator: IntelligenceCoordinating {
         let fallbackSpeed = modeSpeeds[.drive]?.value ?? EnergyPredictor.speedMPH(for: .drive)
         let fallbackWh = profile.energyBaselines[.drive].value ?? 15.0
         let segments = segmentStore.allEstimates(at: date, timeZone: timeZone, fallbackSpeedMPH: fallbackSpeed, fallbackWhPerMile: fallbackWh)
+        let records = (try? modelContext?.fetch(FetchDescriptor<TripRecord>(sortBy: [SortDescriptor(\.rideStartedAt, order: .reverse)]))) ?? []
+        let rmse = (records.isEmpty ? ModelAccuracyTracker().summarize(recentComparisons) : ModelAccuracyTracker().summarize(records)).arrivalSoCPP.map(\.rmse)
+        let reserve = DecisionAndReserveModel().adaptiveReservePercent(params: profile.resolvedReserve, socRMSEPercentPoints: rmse, defaultFloorPercent: 15.0)
         return LearningSnapshot(
-            capturedAt: date, baselines: profile.energyBaselines, usableCapacityWh: profile.usableCapacityWh,
-            adaptiveReservePercent: .estimated(profile.resolvedReserve.minimumSoCPercent ?? 10.0, confidence: 0, sampleCount: 0),
-            prepOverhead: profile.prepOverhead, exitOverhead: profile.exitOverhead,
+            capturedAt: date, baselines: profile.energyBaselines, usableCapacityWh: EnergyPredictor.resolvedCapacityWh(learned: profile.usableCapacityWh),
+            adaptiveReservePercent: reserve, prepOverhead: profile.prepOverhead, exitOverhead: profile.exitOverhead,
             tradeOffWeights: profile.resolvedWeights, seasonalBins: profile.seasonalEnergyBins,
-            segmentIndex: segments, modeSpeeds: modeSpeeds, etaBiasSeconds: etaBiasSeconds
-        )
+            segmentIndex: segments, modeSpeeds: modeSpeeds, etaBiasSeconds: etaBiasSeconds)
     }
 
     private func isMeasured<T: Sendable>(_ reading: P3<T>) -> Bool {

@@ -52,10 +52,13 @@ final class CockpitRide {
 
     var batteryLog = BatteryLog()
     var webhookStatus: String?
+    var energyBaselines = EnergyBaselines()
+    var learnedCapacityWh: P3<Double> = .unavailable(reason: "No learned capacity")
     var data = ParkedSnapshot() {
         didSet {
             batteryLog.record(data.telemetry, connected: data.connected,
                               pluggedIn: data.charging?.pluggedIn.live, watts: watts)
+            refreshLiveRange()
         }
     }
     let planning = TripPlanning()
@@ -63,8 +66,18 @@ final class CockpitRide {
     let proximity = ProximityManager()
     let chargingGuard = ChargingGuardService()
     let automation = VehicleAutomationService()
+    struct RouteEnergyProfile: Sendable {
+        let plannedRouteWh: Double?
+        let segmentProfile: [(endMeters: Double, wh: Double)]
+        let returnLegWh: Double?
+        let usableCapacityWh: Double
+        let capacityProvenance: DataProvenance
+    }
+
     var historyError: String?
     var predictedTrip = TripMetrics.unavailable(reason: "Free ride")
+    var routeEnergyProfile: RouteEnergyProfile?
+    var onValidatedFix: ((GeoCoordinate, Date, Double) -> Void)?
     var liveTracker: LiveTripTracker?
     var camera: ProvenancedValue<GoogleMapBridgeView.Camera> = .unavailable(reason: "No location")
     var stop: CockpitStop?
@@ -114,16 +127,17 @@ extension DataProvenance {
 
 extension CockpitRide {
     /// Save only a measured ride, never a quick visit to the cockpit or stationary GPS drift.
-    func finishRecording(in container: ModelContainer, at date: Date = .now) {
+    func finishRecording(in container: ModelContainer, at date: Date = .now, completed: Bool = true) {
         guard let tracker = liveTracker, tracker.isTracking else { return }
         let actual = tracker.stopTracking(at: date)
-        defer { predictedTrip = .unavailable(reason: "Free ride") }
+        defer { predictedTrip = .unavailable(reason: "Free ride"); routeEnergyProfile = nil }
         guard let start = tracker.startedAt, tracker.totalDistanceMeters >= 50,
               let first = tracker.samples.first,
               tracker.samples.contains(where: {
                   ($0.speedMPH.live ?? 0) > 0 || first.coordinate.distance(to: $0.coordinate) >= 50
               }) else { return }
-        let record = TripRecord(rideStartedAt: start, predicted: predictedTrip, actual: actual,
+        let predicted = completed ? predictedTrip : TripMetrics.unavailable(reason: "Route ended early")
+        let record = TripRecord(rideStartedAt: start, predicted: predicted, actual: actual,
                                 hashedSegmentIDs: tracker.observations.ids,
                                 rideMode: tracker.observations.mode ?? .unavailable(reason: "No measured riding mode"),
                                 context: TripContext(planID: guidanceID))
@@ -137,12 +151,42 @@ extension CockpitRide {
             historyError = "Couldn’t save this ride. Check available iPhone storage."
             return
         }
-        guard tracker.observations.mode != nil else { return }
+        guard completed, tracker.observations.mode != nil else { return }
         let learning = IntelligenceCoordinator(modelContext: context, observedSpeeds: tracker.observations.speeds)
         let result = learning.processCompletedRide(record, batteryLog: batteryLog)
         guard result.eligibility == .eligible else { return }
         do { try context.save() } catch {
             historyError = "Ride saved. Couldn’t update your riding profile."
         }
+        refreshEnergyProfile(in: context)
+    }
+
+    func refreshEnergyProfile(in context: ModelContext) {
+        let profile = (try? context.fetch(FetchDescriptor<IntelligenceProfile>()))?.first
+        let records = (try? context.fetch(FetchDescriptor<TripRecord>(sortBy: [SortDescriptor(\.rideStartedAt, order: .reverse)]))) ?? []
+        energyBaselines = profile?.energyBaselines ?? EnergyBaselines()
+        learnedCapacityWh = profile?.usableCapacityWh ?? .unavailable(reason: "No learned capacity")
+        let nextReserve = EnergyPredictor.resolvedReservePercent(profile: profile, recentRecords: records)
+        if data.reserve != nextReserve { data.reserve = nextReserve }
+        refreshLiveRange()
+    }
+
+    func refreshLiveRange() {
+        let nextRange: ProvenancedValue<ParkedSnapshot.Band>
+        if !data.connected || data.telemetry.isScooterAwake.live != true {
+            nextRange = .unavailable(reason: "Connect and wake scooter for live range")
+        } else {
+            let mode = data.telemetry.rideMode.displayed(connected: data.connected)
+            let rate = mode.value.map { energyBaselines[$0] } ?? .unavailable(reason: "Ride mode unavailable")
+            let bands = EnergyPredictor.rangeBands(
+                charge: data.telemetry.stateOfChargePercent.displayed(connected: data.connected),
+                reserve: data.reserve,
+                capacity: EnergyPredictor.resolvedCapacityWh(learned: learnedCapacityWh),
+                whPerMile: rate,
+                mode: mode
+            )
+            nextRange = bands.map { .init(optimistic: $0.optimistic, realistic: $0.realistic, conservative: $0.conservative) }
+        }
+        if data.range != nextRange { data.range = nextRange }
     }
 }

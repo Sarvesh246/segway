@@ -111,6 +111,7 @@ struct RootView: View {
         } message: { Text(ride.historyError ?? "") }
         .modifier(ChargingMonitor(ride: ride))
         .onAppear {
+            ride.refreshEnergyProfile(in: context)
             if provider == nil {
                 provider = CopilotProvider(ride: ride, context: context)
                 provider?.connect()

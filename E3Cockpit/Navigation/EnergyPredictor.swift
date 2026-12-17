@@ -19,7 +19,7 @@ struct EnergyPredictor: EnergyPredicting {
     func predict(_ trace: RideTrace, inputs: EnergyInputs, learning: (any EnergyLearning)? = nil) -> EnergyReport {
         let segments = EnergySegment.make(for: trace)
         let capacity = [learning?.usableCapacityWh(at: trace.departure), inputs.usableWh]
-            .compactMap { $0 }.first { positive($0) != nil } ?? energyEstimate(Self.priorCapacityWh)
+            .compactMap { $0 }.first { positive($0) != nil } ?? Self.resolvedCapacityWh(learned: nil)
         let modes: [RideMode] = [.sport, .drive, .eco]
         let costs = modes.map { cost($0, trace: trace, segments: segments, inputs: inputs,
                                      capacity: capacity, learning: learning) }
@@ -138,22 +138,72 @@ struct EnergyPredictor: EnergyPredicting {
                                               feasible.remainingPercent.provenance, reserve.provenance])
     }
 
+    static func resolvedCapacityWh(learned: P3<Double>?) -> P3<Double> {
+        if let learned, let value = learned.value, value.isFinite, value > 0 {
+            return learned
+        }
+        return .estimated(priorCapacityWh, confidence: 0, sampleCount: 0)
+    }
+
+    static func resolvedReservePercent(
+        profile: IntelligenceProfile?,
+        recentRecords: [TripRecord],
+        defaultFloorPercent: Double = 15.0
+    ) -> P3<Double> {
+        let params = profile?.resolvedReserve ?? AdaptiveReserveParameters()
+        let rmse = ModelAccuracyTracker().summarize(recentRecords).arrivalSoCPP.map(\.rmse)
+        return DecisionAndReserveModel().adaptiveReservePercent(
+            params: params,
+            socRMSEPercentPoints: rmse,
+            defaultFloorPercent: defaultFloorPercent
+        )
+    }
+
+    static func rangeBands(
+        charge: P3<Double>,
+        reserve: P3<Double>,
+        capacity: P3<Double>,
+        whPerMile: P3<Double>,
+        mode: P3<RideMode>
+    ) -> P3<EnergyRangeBands> {
+        guard mode.value != nil else {
+            return .unavailable(reason: "Ride mode unavailable")
+        }
+        guard let percent = charge.value, percent.isFinite, (0...100).contains(percent),
+              let threshold = reserve.value, threshold.isFinite, (0...100).contains(threshold) else {
+            return .unavailable(reason: "Charge or reserve outside 0–100% or unavailable")
+        }
+        guard let usableWh = capacity.value, usableWh.isFinite, usableWh > 0,
+              let rate = whPerMile.value, rate.isFinite, rate > 0 else {
+            return .unavailable(reason: "Capacity or energy rate unavailable")
+        }
+        let realistic = (max(0, percent - threshold) / 100 * usableWh) / rate
+        // Planning scenarios based on ±20% consumption around the Wh/mi rate.
+        let optimistic = realistic / 0.8
+        let conservative = realistic / 1.2
+        guard realistic.isFinite, optimistic.isFinite, conservative.isFinite else {
+            return .unavailable(reason: "Invalid range")
+        }
+        return energyEstimate(
+            EnergyRangeBands(optimistic: optimistic, realistic: realistic, conservative: conservative),
+            from: [charge.provenance, reserve.provenance, capacity.provenance, whPerMile.provenance, mode.provenance]
+        )
+    }
+
     private func rangeBands(_ cost: ModeCost, trace: RideTrace, inputs: EnergyInputs,
                             capacity: P3<Double>) -> P3<EnergyRangeBands> {
-        let charge = validatedPercent(inputs.chargePercent)
-        let reserve = validatedPercent(inputs.reservePercent)
-        guard let percent = charge.value, let threshold = reserve.value, let usableWh = capacity.value,
-              let meters = positive(trace.meters), let wh = positive(cost.wh) else {
-            return .unavailable(reason: "Range requires a positive route cost, capacity, charge and reserve")
+        guard let meters = positive(trace.meters), let wh = positive(cost.wh) else {
+            return .unavailable(reason: "Range requires a positive route cost and distance")
         }
         let miles = meters / Self.metersPerMile * (trace.returnDeparture == nil ? 1 : 2)
-        let realistic = (max(0, percent - threshold) / 100 * usableWh) / (wh / miles)
-        // Planning scenarios based on ±20% consumption around the route's Wh/mi.
-        let optimistic = realistic / 0.8
-        guard optimistic.isFinite else { return .unavailable(reason: "Invalid range") }
-        return energyEstimate(EnergyRangeBands(optimistic: optimistic, realistic: realistic, conservative: realistic / 1.2),
-                        from: [charge.provenance, reserve.provenance, capacity.provenance, cost.wh.provenance,
-                               inputs.mode.provenance])
+        let routeWhPerMile = finite(wh / miles, from: [cost.wh.provenance, trace.meters.provenance])
+        return Self.rangeBands(
+            charge: inputs.chargePercent,
+            reserve: inputs.reservePercent,
+            capacity: capacity,
+            whPerMile: routeWhPerMile,
+            mode: inputs.mode
+        )
     }
 
     private func validatedPercent(_ input: P3<Double>) -> P3<Double> {

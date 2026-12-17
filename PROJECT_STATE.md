@@ -1,6 +1,6 @@
 # E3Cockpit project state
 
-**Updated 2026-12-17 Ã‚Â· Segway + 1.2.0 (8)**
+**Updated 2026-12-17 · Segway + 1.2.1 (9)**
 
 ## Release
 - One iOS 26 app, com.e3cockpit.app, Swift 6, existing Keychain services and SwiftData schema.
@@ -28,6 +28,12 @@
   and Routes remain optional. Save keys in Settings. Restart after replacing an active SDK key.
 - The former phase 3 provider restriction is superseded for RideMap and DestinationSearch only.
   TripEngine and RouteGuidance serve direct routes, itinerary previews and Copilot.
+- Shared `EnergyPredictor.rangeBands`, `resolvedCapacityWh`, and `resolvedReservePercent` drive
+  home range disclosure (`ParkedRangeDisclosure`), `DestinationSearch` previews, `CopilotProvider`,
+  `CopilotToolHandlers`, `Stage6PlanningHost`, and `IntelligenceCoordinator` consistently.
+- `LiveTripTracker` and `RouteGuidance` share a single validated GPS fix owner, enforce 30s freshness,
+  advance steps monotonically with accuracy tolerance, support deviation replanning with cooldown,
+  preserve 200 m recalibration, compute full-session energy, and distinguish early End from completion.
 - Location expires after 30 seconds. Map settings persist. Nearby rack recommendations come
   from ParkingRepository. Walk Back opens Apple Maps walking directions.
 - Exiting a free ride or ending navigation saves qualifying GPS rides of at least 50 m locally.
