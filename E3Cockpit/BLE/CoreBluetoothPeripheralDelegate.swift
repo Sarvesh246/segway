@@ -68,11 +68,12 @@ extension CoreBluetoothGATTLink: CBPeripheralDelegate {
     nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: (any Error)?) {
         let value = characteristic.value
         let ok = error == nil
+        let isConnected = peripheral.state == .connected
         let id = peripheral.identifier, uuid = characteristic.uuid.uuidString
         MainActor.assumeIsolated {
             guard id == activePeripheral?.identifier, uuid == notifyChar?.uuid.uuidString, let session = activeSession else { return }
             guard ok, let value else {
-                if peripheral.state != .connected { emit(session, .failed(.disconnected)) }
+                if !isConnected { emit(session, .failed(.disconnected)) }
                 return
             }
             emit(session, .received(value))
