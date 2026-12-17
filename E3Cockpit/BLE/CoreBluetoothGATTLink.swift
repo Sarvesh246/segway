@@ -16,7 +16,6 @@ final class CoreBluetoothGATTLink: NSObject, GATTLink {
     private static let nordicService = CBUUID(string: "6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
     private static let nordicWrite = CBUUID(string: "6E400002-B5A3-F393-E0A9-E50E24DCCA9E")
     private static let nordicNotify = CBUUID(string: "6E400003-B5A3-F393-E0A9-E50E24DCCA9E")
-    private static let ffe0Service = CBUUID(string: "0000FFE0-0000-1000-8000-00805F9B34FB")
 
     private var central: CBCentralManager!
     private var continuation: AsyncStream<(UUID, LinkEvent)>.Continuation?
@@ -43,8 +42,14 @@ final class CoreBluetoothGATTLink: NSObject, GATTLink {
 
     var state: CBManagerState { central.state }
 
+    func knownName(for id: UUID) -> String? {
+        guard state == .poweredOn else { return nil }
+        return central.retrievePeripherals(withIdentifiers: [id]).first?.name
+    }
     func startScan() {
         guard central.state == .poweredOn else { return }
+        discovered.removeAll()
+        onScanUpdate?([])
         central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
     }
     func stopScan() { central.stopScan() }
@@ -73,6 +78,7 @@ final class CoreBluetoothGATTLink: NSObject, GATTLink {
 
     func disconnect(session: UUID) {
         guard session == activeSession else { return }
+        if pendingConnect != nil { stopScan() }
         pendingConnect = nil; rssiTimer?.cancel(); rssiTimer = nil
         if let peripheral = activePeripheral { central.cancelPeripheralConnection(peripheral) }
         else { activeSession = nil; emit(session, .closed) }
@@ -115,7 +121,6 @@ extension CoreBluetoothGATTLink: CBCentralManagerDelegate {
             }
         }
     }
-
     nonisolated func centralManager(
         _ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
         advertisementData: [String: Any], rssi RSSI: NSNumber
@@ -125,7 +130,7 @@ extension CoreBluetoothGATTLink: CBCentralManagerDelegate {
         let rssiValue = RSSI.intValue
         MainActor.assumeIsolated {
             let p = box.value
-            let name = p.name ?? localName ?? "BLE Device"
+            let name = localName ?? p.name ?? "BLE Device"
             peripherals[p.identifier] = p
             discovered[p.identifier] = DiscoveredScooter(id: p.identifier, name: name, rssi: rssiValue)
             onScanUpdate?(discovered.values.sorted { $0.rssi > $1.rssi })
@@ -134,27 +139,24 @@ extension CoreBluetoothGATTLink: CBCentralManagerDelegate {
             }
         }
     }
-
     nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         let box = Box(value: peripheral)
         MainActor.assumeIsolated {
             let p = box.value
             guard p.identifier == activePeripheral?.identifier else { return }
             p.delegate = self
-            p.discoverServices([Self.hospitalityService, Self.nordicService, Self.ffe0Service])
+            p.discoverServices([Self.hospitalityService, Self.nordicService])
             startRSSIPoll()
         }
     }
-
     nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: (any Error)?) {
         let id = peripheral.identifier
         MainActor.assumeIsolated {
             guard id == activePeripheral?.identifier, let session = activeSession else { return }
             activePeripheral = nil; activeSession = nil; rssiTimer?.cancel()
-            emit(session, .failed(.disconnected))
+            emit(session, .closed)
         }
     }
-
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: (any Error)?) {
         let id = peripheral.identifier
         MainActor.assumeIsolated {
@@ -171,73 +173,77 @@ extension CoreBluetoothGATTLink: CBPeripheralDelegate {
         let ok = error == nil
         MainActor.assumeIsolated {
             let p = box.value
-            guard ok, let session = activeSession, let services = p.services, !services.isEmpty else {
+            guard p === activePeripheral else { return }
+            guard ok, activeSession != nil, let services = p.services, !services.isEmpty else {
                 if let session = activeSession { emit(session, .failed(.unavailable)) }
                 return
             }
             let preferred = services.first { $0.uuid == Self.hospitalityService }
                 ?? services.first { $0.uuid == Self.nordicService }
-                ?? services.first { $0.uuid == Self.ffe0Service }
-                ?? services.first
-            if let service = preferred { p.discoverCharacteristics(nil, for: service) }
+            guard let preferred else { emit(session, .failed(.unavailable)); return }
+            p.discoverCharacteristics(nil, for: preferred)
         }
     }
-
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: (any Error)?) {
         let pBox = Box(value: peripheral)
         let sBox = Box(value: service)
         let ok = error == nil
         MainActor.assumeIsolated {
+            guard pBox.value === activePeripheral else { return }
             guard ok, let session = activeSession, let chars = sBox.value.characteristics else {
                 if let session = activeSession { emit(session, .failed(.unavailable)) }
                 return
             }
-            writeChar = chars.first { $0.uuid == Self.hospitalityWrite || $0.uuid == Self.nordicWrite }
-                ?? chars.first { $0.properties.contains(.write) || $0.properties.contains(.writeWithoutResponse) }
-            notifyChar = chars.first { $0.uuid == Self.hospitalityNotify }
-                ?? chars.first { $0.uuid == Self.nordicNotify && $0.properties.contains(.notify) }
-                ?? chars.first { $0.properties.contains(.notify) || $0.properties.contains(.indicate) }
-            guard let writeChar, let notifyChar else { emit(session, .failed(.unavailable)); return }
-            writeWithResponse = !writeChar.properties.contains(.writeWithoutResponse) || writeChar.properties.contains(.write)
+            let custom = sBox.value.uuid == Self.hospitalityService
+            writeChar = chars.first { $0.uuid == (custom ? Self.hospitalityWrite : Self.nordicWrite) }
+            notifyChar = chars.first { $0.uuid == (custom ? Self.hospitalityNotify : Self.nordicNotify) }
+            guard let writeChar, let notifyChar,
+                  !writeChar.properties.intersection([.write, .writeWithoutResponse]).isEmpty,
+                  !notifyChar.properties.intersection([.notify, .indicate]).isEmpty else {
+                emit(session, .failed(.unavailable)); return
+            }
+            writeWithResponse = writeChar.properties.contains(.write)
             pBox.value.setNotifyValue(true, for: notifyChar)
         }
     }
-
     nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: (any Error)?) {
         let pBox = Box(value: peripheral)
         let uuid = characteristic.uuid.uuidString
         let notifying = characteristic.isNotifying
         let ok = error == nil
         MainActor.assumeIsolated {
-            guard let session = activeSession, uuid == notifyChar?.uuid.uuidString else { return }
+            guard pBox.value === activePeripheral, let session = activeSession, uuid == notifyChar?.uuid.uuidString else { return }
             guard ok, notifying else { emit(session, .failed(.unavailable)); return }
             let type: CBCharacteristicWriteType = writeWithResponse ? .withResponse : .withoutResponse
-            let maxBytes = max(20, pBox.value.maximumWriteValueLength(for: type))
+            let maxBytes = pBox.value.maximumWriteValueLength(for: type)
             emit(session, .ready(maxWriteBytes: maxBytes, withResponse: writeWithResponse))
         }
     }
-
     nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: (any Error)?) {
         let value = characteristic.value
         let ok = error == nil
-        MainActor.assumeIsolated { if ok, let session = activeSession, let value { emit(session, .received(value)) } }
-    }
-
-    nonisolated func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: (any Error)?) {
-        let ok = error == nil
+        let id = peripheral.identifier, uuid = characteristic.uuid.uuidString
         MainActor.assumeIsolated {
-            guard let session = activeSession else { return }
+            guard id == activePeripheral?.identifier, uuid == notifyChar?.uuid.uuidString, let session = activeSession else { return }
+            guard ok, let value else { emit(session, .failed(.disconnected)); return }
+            emit(session, .received(value))
+        }
+    }
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: (any Error)?) {
+        let ok = error == nil, id = peripheral.identifier, uuid = characteristic.uuid.uuidString
+        MainActor.assumeIsolated {
+            guard id == activePeripheral?.identifier, uuid == writeChar?.uuid.uuidString, let session = activeSession else { return }
             emit(session, ok ? .wrote : .failed(.disconnected))
         }
     }
-
     nonisolated func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
-        MainActor.assumeIsolated { if let session = activeSession { emit(session, .writable) } }
+        let id = peripheral.identifier
+        MainActor.assumeIsolated { if id == activePeripheral?.identifier, let session = activeSession { emit(session, .writable) } }
     }
-
     nonisolated func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: (any Error)?) {
         let value = RSSI.intValue; let ok = error == nil
-        MainActor.assumeIsolated { if ok, value != 127 { onRSSI?(value) } }
+        let id = peripheral.identifier
+        MainActor.assumeIsolated { if id == activePeripheral?.identifier, ok, value != 127 { onRSSI?(value) } }
     }
 }
 #endif

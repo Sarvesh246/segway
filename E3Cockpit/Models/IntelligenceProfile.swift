@@ -107,8 +107,12 @@ final class IntelligenceProfile {
     var prepOverhead: ProvenancedValue<TimeInterval>
     var exitOverhead: ProvenancedValue<TimeInterval>
     var routines: [LearnedRoutine]
-    var tradeOffWeights: TripTradeOffWeights
-    var adaptiveReserve: AdaptiveReserveParameters
+    // SwiftData stores an all-nil composite as SQL NULL. Keep the persisted names for upgrades.
+    var tradeOffWeights: TripTradeOffWeights?
+    var adaptiveReserve: AdaptiveReserveParameters?
+
+    var resolvedWeights: TripTradeOffWeights { tradeOffWeights ?? .init() }
+    var resolvedReserve: AdaptiveReserveParameters { adaptiveReserve ?? .init() }
     var chargingWindows: [ChargingWindow]
 
     init(id: UUID = UUID()) {
@@ -120,8 +124,8 @@ final class IntelligenceProfile {
         self.prepOverhead = Self.defaultPrepOverhead
         self.exitOverhead = Self.defaultExitOverhead
         self.routines = []
-        self.tradeOffWeights = TripTradeOffWeights()
-        self.adaptiveReserve = AdaptiveReserveParameters()
+        self.tradeOffWeights = nil
+        self.adaptiveReserve = nil
         self.chargingWindows = []
     }
 

@@ -60,7 +60,7 @@ final class CopilotProvider {
         let profile = try context.fetch(FetchDescriptor<IntelligenceProfile>()).first ?? IntelligenceProfile()
         let data = ride.data
         var reserve = data.reserve
-        if reserve.value == nil, let floor = profile.adaptiveReserve.minimumSoCPercent {
+        if reserve.value == nil, let floor = profile.resolvedReserve.minimumSoCPercent {
             reserve = TripEngine.estimate(floor)
         }
         return .init(charge: data.telemetry.stateOfChargePercent.displayed(connected: data.connected),

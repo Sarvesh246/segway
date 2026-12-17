@@ -85,16 +85,22 @@ struct IntelligenceDashboardView: View {
             Text("Zero samples indicate a starting estimate.").drawerNote()
         }.drawerRows()
         Section("Adaptive reserve & weights") {
-            let reserve = profile.adaptiveReserve
+            let reserve = profile.resolvedReserve
             reading("Planner reserve", ride.data.reserve, "%")
             Toggle("Adaptive reserve", isOn: Binding(
                 get: { reserve.isEnabled ?? true },
-                set: { val in save { profile.adaptiveReserve.isEnabled = val } }
+                set: { value in
+                    save {
+                        var updated = profile.resolvedReserve
+                        updated.isEnabled = value
+                        profile.adaptiveReserve = updated
+                    }
+                }
             )).disabled(ride.data.moving)
             LabeledContent("Minimum", value: reserve.minimumSoCPercent.map { $0.formatted() + "%" } ?? "Default")
             LabeledContent("Maximum", value: reserve.maximumSoCPercent.map { $0.formatted() + "%" } ?? "Default")
             LabeledContent("Uncertainty weight", value: reserve.uncertaintyWeight?.formatted() ?? "Default")
-            let w = profile.tradeOffWeights
+            let w = profile.resolvedWeights
             Text(String(format: "Weights · Time %.0f%% · Energy %.0f%% · Walk %.0f%%",
                         (w.travelTime ?? 0.25) * 100, (w.energy ?? 0.25) * 100, (w.walking ?? 0.25) * 100))
                 .drawerNote()

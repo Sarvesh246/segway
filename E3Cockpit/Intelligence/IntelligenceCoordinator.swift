@@ -185,9 +185,9 @@ final class IntelligenceCoordinator: IntelligenceCoordinating {
         case .routines(let id):
             if let id { profile.remove(id: id, from: \.routines) } else { profile.routines.removeAll() }
         case .tradeOffWeights:
-            profile.tradeOffWeights = TripTradeOffWeights()
+            profile.tradeOffWeights = nil
         case .adaptiveReserve:
-            profile.adaptiveReserve = AdaptiveReserveParameters()
+            profile.adaptiveReserve = nil
         case .chargingWindows(let id):
             if let id { profile.remove(id: id, from: \.chargingWindows) } else { profile.chargingWindows.removeAll() }
         case .accuracyHistory:
@@ -200,8 +200,8 @@ final class IntelligenceCoordinator: IntelligenceCoordinating {
             for m in RideMode.allCases { profile.resetBaseline(for: m); energyVariances[m] = 0 }
             profile.resetUsableCapacity(); profile.capacityHistory.removeAll(); profile.seasonalEnergyBins.removeAll()
             profile.resetPrepOverhead(); profile.resetExitOverhead()
-            profile.routines.removeAll(); profile.tradeOffWeights = TripTradeOffWeights()
-            profile.adaptiveReserve = AdaptiveReserveParameters(); profile.chargingWindows.removeAll()
+            profile.routines.removeAll(); profile.tradeOffWeights = nil
+            profile.adaptiveReserve = nil; profile.chargingWindows.removeAll()
             segmentStore.reset(segmentHash: nil)
             reset(.parking(spotID: nil))
             reset(.accuracyHistory)
@@ -215,9 +215,9 @@ final class IntelligenceCoordinator: IntelligenceCoordinating {
         let segments = segmentStore.allEstimates(at: date, timeZone: timeZone, fallbackSpeedMPH: fallbackSpeed, fallbackWhPerMile: fallbackWh)
         return LearningSnapshot(
             capturedAt: date, baselines: profile.energyBaselines, usableCapacityWh: profile.usableCapacityWh,
-            adaptiveReservePercent: .estimated(profile.adaptiveReserve.minimumSoCPercent ?? 10.0, confidence: 0, sampleCount: 0),
+            adaptiveReservePercent: .estimated(profile.resolvedReserve.minimumSoCPercent ?? 10.0, confidence: 0, sampleCount: 0),
             prepOverhead: profile.prepOverhead, exitOverhead: profile.exitOverhead,
-            tradeOffWeights: profile.tradeOffWeights, seasonalBins: profile.seasonalEnergyBins,
+            tradeOffWeights: profile.resolvedWeights, seasonalBins: profile.seasonalEnergyBins,
             segmentIndex: segments, modeSpeeds: modeSpeeds, etaBiasSeconds: etaBiasSeconds
         )
     }

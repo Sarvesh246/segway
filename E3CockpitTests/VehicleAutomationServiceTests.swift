@@ -29,6 +29,26 @@ final class VehicleAutomationServiceTests: XCTestCase {
     }
 
     @MainActor
+    func testUnknownSpeedAndFailedReadback() async {
+        let executor = MockExecutor()
+        let service = VehicleAutomationService(executor: executor)
+        let ride = CockpitRide()
+        ride.data.connected = true
+        let color = RGBUnderglow(red: 96, green: 165, blue: 250)
+        XCTAssertNil(VehicleAutomationService.targetRGB(for: .batteryGauge, telemetry: ride.data.telemetry, custom: color))
+        let blocked = await service.syncDynamicUnderglow(color, ride: ride)
+        XCTAssertEqual(blocked, .blockedWhileMoving)
+        let time = Date.now
+        ride.data.telemetry.speedMPH = .measured(0, at: time)
+        let result = await service.syncDynamicUnderglow(color, ride: ride, now: time)
+        XCTAssertEqual(result, .pendingHardwareVerification)
+        XCTAssertFalse(service.canWriteRGB(color, now: time.addingTimeInterval(29)))
+        XCTAssertTrue(service.canWriteRGB(color, now: time.addingTimeInterval(30)))
+        let writes = await executor.rgbWriteCount
+        XCTAssertEqual(writes, 1)
+    }
+
+    @MainActor
     func testRGBRateLimitAndChangeOnlyProtection() async {
         let executor = MockExecutor()
         let service = VehicleAutomationService(executor: executor)

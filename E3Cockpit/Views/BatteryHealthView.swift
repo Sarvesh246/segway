@@ -13,18 +13,18 @@ struct BatteryHealthView: View {
     var body: some View {
         DrawerLayout(title: "Battery & Charging", moving: data.moving) {
             if data.connected || data.telemetry.batteryVoltage.value != nil || data.telemetry.chargeCycles.value != nil {
-            Section("Pack") {
-                LabeledContent("Voltage") {
-                    TelemetryReadout(reading: data.telemetry.batteryVoltage.displayed(connected: data.connected)) {
-                        Text("\($0, specifier: "%.2f") V")
+                Section("Pack") {
+                    LabeledContent("Voltage") {
+                        TelemetryReadout(reading: data.telemetry.batteryVoltage.displayed(connected: data.connected)) {
+                            Text("\($0, specifier: "%.2f") V")
+                        }
                     }
-                }
-                LabeledContent("Charge cycles") {
-                    TelemetryReadout(reading: data.telemetry.chargeCycles.displayed(connected: data.connected)) {
-                        Text($0.formatted())
+                    LabeledContent("Charge cycles") {
+                        TelemetryReadout(reading: data.telemetry.chargeCycles.displayed(connected: data.connected)) {
+                            Text($0.formatted())
+                        }
                     }
-                }
-            }.drawerRows()
+                }.drawerRows()
             } else {
                 Section {
                     Label("Battery data unavailable", systemImage: "battery.0percent").font(F.reading)
@@ -35,7 +35,7 @@ struct BatteryHealthView: View {
                 Section("Voltage sag under load") { sag }.drawerRows()
             }
             if data.connected || data.telemetry.cellGroupVoltages.value != nil {
-            Section("Cell groups") { groups }.drawerRows()
+                Section("Cell groups") { groups }.drawerRows()
             }
             Section("Battery aging adaptation") { capacity }.drawerRows()
             Section("Charging habits") {
@@ -46,16 +46,16 @@ struct BatteryHealthView: View {
             }.drawerRows()
             Section("Live Charging Guard") {
                 if data.activeCharge != nil || ride.chargingGuard.eta80Daily.value != nil || ride.chargingGuard.eta100Trip.value != nil {
-                LabeledContent("80% Daily ETA") {
-                    TelemetryReadout(reading: ride.chargingGuard.eta80Daily) {
-                        Text($0.formatted(date: .omitted, time: .shortened))
+                    LabeledContent("80% Daily ETA") {
+                        TelemetryReadout(reading: ride.chargingGuard.eta80Daily) {
+                            Text($0.formatted(date: .omitted, time: .shortened))
+                        }
                     }
-                }
-                LabeledContent("100% Trip ETA") {
-                    TelemetryReadout(reading: ride.chargingGuard.eta100Trip) {
-                        Text($0.formatted(date: .omitted, time: .shortened))
+                    LabeledContent("100% Trip ETA") {
+                        TelemetryReadout(reading: ride.chargingGuard.eta100Trip) {
+                            Text($0.formatted(date: .omitted, time: .shortened))
+                        }
                     }
-                }
                 }
                 LabeledContent("Always-On Screen") {
                     Text(ride.chargingGuard.isAlwaysOnActive ? "Active" : "Standby")

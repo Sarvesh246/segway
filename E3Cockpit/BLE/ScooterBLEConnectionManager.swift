@@ -15,7 +15,6 @@ final class ScooterBLEConnectionManager {
     #endif
     var isScanning = false
     var isConnecting = false
-    var selectedDeviceID: UUID?
     private var monitorTask: Task<Void, Never>?
 
     init() {
@@ -53,7 +52,7 @@ final class ScooterBLEConnectionManager {
 
     func connect(to deviceID: UUID? = nil, appState: AppState) async {
         #if canImport(CoreBluetooth)
-        guard !isConnecting else { return }
+        guard !isConnecting, !appState.isBLEConnected, !appState.ride.data.moving else { return }
         appState.attachBLEActor(actor)
         appState.setBLEError(nil)
         link.onRSSI = { [weak appState] rssi in
@@ -63,22 +62,23 @@ final class ScooterBLEConnectionManager {
         let credentials = KeychainCredentialStore.shared
         guard let pairing = try? credentials.loadBLEPairing() else {
             appState.setBLEError("Missing BLE pairing credentials (ident & pwd). Import your QR payload first.")
-            appState.isCredentialImportPresented = true
+            if appState.activeDrawer == nil { appState.isCredentialImportPresented = true }
             return
         }
 
         isConnecting = true
         defer { isConnecting = false }
 
-        var targetID = deviceID ?? selectedDeviceID ?? (try? credentials.peripheralUUID())
+        let savedName = try? credentials.string(for: .bleName)
+        var targetID = deviceID ?? (try? credentials.peripheralUUID())
         if targetID == nil {
             startScan()
             for _ in 0..<20 {
-                if let match = preferredScooter() {
+                if let match = preferredScooter(named: savedName) {
                     targetID = match.id
                     break
                 }
-                try? await Task.sleep(for: .milliseconds(200))
+                do { try await Task.sleep(for: .milliseconds(200)) } catch { stopScan(); return }
             }
             stopScan()
         }
@@ -88,11 +88,14 @@ final class ScooterBLEConnectionManager {
             return
         }
 
-        selectedDeviceID = targetID
-        try? credentials.setPeripheralUUID(targetID)
+        let name = discovered.first { $0.id == targetID }?.name ?? link.knownName(for: targetID)
+        let resolved = Pairing(name: name.map { Data($0.utf8) } ?? pairing.name,
+                               serial: pairing.serial, password: pairing.password)
 
         do {
-            try await actor.connect(device: targetID, pairing: pairing)
+            try await actor.connect(device: targetID, pairing: resolved)
+            try? credentials.setPeripheralUUID(targetID)
+            if let name { try? credentials.setString(name, for: .bleName) }
             appState.markBLEConnected()
             startSessionMonitor(appState: appState)
         } catch {
@@ -104,11 +107,12 @@ final class ScooterBLEConnectionManager {
     }
 
     #if canImport(CoreBluetooth)
-    private func preferredScooter() -> DiscoveredScooter? {
+    private func preferredScooter(named savedName: String?) -> DiscoveredScooter? {
         discovered.first {
+            if let savedName { return $0.name == savedName }
             let lower = $0.name.lowercased()
-            return lower.contains("segway") || lower.contains("ninebot") || lower.contains("e3") || lower.contains("nb")
-        } ?? discovered.first
+            return lower.contains("segway") || lower.contains("ninebot") || lower.hasPrefix("e3") || lower.hasPrefix("nb") || lower.hasPrefix("s1d")
+        }
     }
 
     private func startSessionMonitor(appState: AppState) {
@@ -119,13 +123,14 @@ final class ScooterBLEConnectionManager {
                 let session = await actor.session
                 let tx = await actor.handshake.lastTX
                 let rx = await actor.handshake.lastRX
-                appState.updateBLECounters(tx: tx, rx: rx)
+                guard !Task.isCancelled else { return }
                 if session == nil {
                     if appState.isBLEConnected {
                         appState.handleBLEDisconnected(reason: "Scooter BLE session closed.")
                     }
                     return
                 }
+                appState.updateBLECounters(tx: tx, rx: rx)
                 try? await Task.sleep(for: .seconds(1))
             }
         }

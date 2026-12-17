@@ -28,6 +28,10 @@ targets:
       properties:
         GoogleMapsAPIKey: $(GOOGLE_MAPS_API_KEY)
         UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         NSCameraUsageDescription: E3Cockpit uses the camera to scan scooter pairing QR codes.
         NSBluetoothAlwaysUsageDescription: E3Cockpit connects to your scooter to read telemetry.
         NSLocationWhenInUseUsageDescription: E3Cockpit uses your location for routing and parking.

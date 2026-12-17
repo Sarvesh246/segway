@@ -144,7 +144,7 @@ final class MobilityCopilotService {
         let chosen = accepted
             ? TripTradeOffWeights(travelTime: 0.40, energy: 0.30, walking: 0.15, preferredSegments: 0.15)
             : TripTradeOffWeights(travelTime: 0.20, energy: 0.40, walking: 0.25, preferredSegments: 0.15)
-        var weights = profile.tradeOffWeights
+        var weights = profile.resolvedWeights
         decisionModel.updateTradeOffWeights(chosen: chosen, alternatives: [], current: &weights)
         profile.tradeOffWeights = weights
         try? modelContext.save()

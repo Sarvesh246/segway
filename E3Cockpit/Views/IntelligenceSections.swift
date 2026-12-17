@@ -161,8 +161,8 @@ enum IntelligenceResetOption: String, CaseIterable {
         case .segments: segments.forEach { context.delete($0) }
         case .parking: racks.forEach { $0.estimatedWalkDuration = .unavailable(reason: "Walk estimate reset") }
         case .routines: profile.routines = []
-        case .tradeoffs: profile.tradeOffWeights = TripTradeOffWeights()
-        case .reserve: profile.adaptiveReserve = AdaptiveReserveParameters()
+        case .tradeoffs: profile.tradeOffWeights = nil
+        case .reserve: profile.adaptiveReserve = nil
         case .charging: profile.chargingWindows = []
         case .capacity:
             profile.resetUsableCapacity()
@@ -175,8 +175,8 @@ enum IntelligenceResetOption: String, CaseIterable {
             segments.forEach { context.delete($0) }
             racks.forEach { $0.estimatedWalkDuration = .unavailable(reason: "Walk estimate reset") }
             profile.routines = []
-            profile.tradeOffWeights = TripTradeOffWeights()
-            profile.adaptiveReserve = AdaptiveReserveParameters()
+            profile.tradeOffWeights = nil
+            profile.adaptiveReserve = nil
             profile.chargingWindows = []
             profile.resetUsableCapacity()
             profile.capacityHistory = []

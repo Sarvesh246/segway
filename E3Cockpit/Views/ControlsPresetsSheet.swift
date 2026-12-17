@@ -7,6 +7,7 @@ struct ControlsPresetsSheet: View {
         case custom = "Custom Static"
     }
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     let ride: CockpitRide
     @AppStorage("controls.startMPH") private var start = 2.0
     @AppStorage("controls.traction") private var traction = true
@@ -23,14 +24,15 @@ struct ControlsPresetsSheet: View {
     var body: some View {
         DrawerLayout(title: "Controls & Presets", moving: ride.data.moving) {
             Section {
-                HStack(spacing: DesignSystem.Spacing.md) {
+                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: DesignSystem.Spacing.md))
+                layout {
                     preset(.campus, symbol: "graduationcap")
                     preset(.valet, symbol: "key")
                 }.buttonStyle(.plain)
                 if let presetStatus {
                     Text(presetStatus).drawerNote()
                 } else {
-                    Text("Presets save locally and verify BLE readback before updating scooter state.")
+                    Text("Presets are saved on this phone. Scooter changes require verified Bluetooth support.")
                         .drawerNote()
                 }
             } header: {
@@ -70,9 +72,11 @@ struct ControlsPresetsSheet: View {
                     }
                 }
                 Button("Apply Underglow") {
-                    Task { await ride.automation.syncDynamicUnderglow(targetUnderglow, ride: ride) }
+                    guard let target = targetUnderglow, ride.data.stopped else { return }
+                    Task { await ride.automation.syncDynamicUnderglow(target, ride: ride) }
                 }
-                .disabled(ride.data.moving || !ride.data.connected || !ride.automation.canWriteRGB(targetUnderglow))
+                .disabled(!ride.data.stopped || targetUnderglow == nil || ride.automation.isWritingRGB)
+                if targetUnderglow == nil { Text("Battery gauge needs a live charge reading.").drawerNote() }
                 if let underglowStatus {
                     Text(underglowStatus).drawerNote()
                 }
@@ -121,10 +125,11 @@ struct ControlsPresetsSheet: View {
     }
 
     private var rgb: RGBUnderglow {
-        RGBUnderglow(red: UInt8(red), green: UInt8(green), blue: UInt8(blue))
+        func component(_ value: Double) -> UInt8 { value.isFinite ? UInt8(min(255, max(0, value))) : 0 }
+        return RGBUnderglow(red: component(red), green: component(green), blue: component(blue))
     }
 
-    private var targetUnderglow: RGBUnderglow {
+    private var targetUnderglow: RGBUnderglow? {
         let mode: VehicleAutomationService.UnderglowMode = switch glow {
         case .gauge: .batteryGauge
         case .night: .highVisibility
@@ -137,7 +142,7 @@ struct ControlsPresetsSheet: View {
         switch ride.automation.lastPresetOutcome {
         case .verified(let preset, _): "\(preset.rawValue) preset verified via BLE readback."
         case .pendingHardwareVerification(let preset): "\(preset.rawValue) saved locally; BLE write pending Phase 0."
-        case .blockedWhileMoving: "Preset writes are locked while moving."
+        case .blockedWhileMoving: "Preset changes require a confirmed stop."
         case .blockedDisconnected: "Saved locally. Connect scooter to write preset."
         case .readbackMismatch(let message): message
         case nil: nil
@@ -149,7 +154,7 @@ struct ControlsPresetsSheet: View {
         case .written: "Underglow updated via BLE."
         case .skippedUnchanged: "Skipped: color matches last written value."
         case .skippedCooldown(let remaining): "Cooldown active: \(Int(ceil(remaining)))s remaining."
-        case .blockedWhileMoving: "Underglow writes are locked while moving."
+        case .blockedWhileMoving: "Underglow changes require a confirmed stop."
         case .blockedDisconnected: "Connect scooter to write underglow."
         case .pendingHardwareVerification: "Underglow BLE write pending Phase 0 verification."
         case nil: nil
@@ -160,7 +165,7 @@ struct ControlsPresetsSheet: View {
         HStack {
             Text(name)
             Slider(value: value, in: 0...255, step: 1) { Text(name) }
-            Text(Int(value.wrappedValue).formatted()).drawerNote()
+            Text(value.wrappedValue.formatted(.number.precision(.fractionLength(0)))).drawerNote()
         }
     }
 

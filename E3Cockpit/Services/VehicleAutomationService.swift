@@ -69,6 +69,7 @@ final class VehicleAutomationService {
     private(set) var lastWrittenRGB: RGBUnderglow?
     private(set) var lastUnderglowOutcome: UnderglowWriteOutcome?
     private(set) var lastPresetOutcome: PresetOutcome?
+    private(set) var isWritingRGB = false
     private(set) var isApplyingPreset = false
 
     init(executor: (any ScooterCommandExecuting)? = nil) {
@@ -76,7 +77,7 @@ final class VehicleAutomationService {
     }
 
     func canWriteRGB(_ rgb: RGBUnderglow, now: Date = .now) -> Bool {
-        if let lastWrittenRGB, lastWrittenRGB == rgb { return false }
+        if isWritingRGB || lastWrittenRGB == rgb { return false }
         if let lastRGBWriteAt, now.timeIntervalSince(lastRGBWriteAt) < Self.minimumRGBCooldownSeconds {
             return false
         }
@@ -87,14 +88,14 @@ final class VehicleAutomationService {
         for mode: UnderglowMode,
         telemetry: ScooterTelemetry,
         custom: RGBUnderglow
-    ) -> RGBUnderglow {
+    ) -> RGBUnderglow? {
         switch mode {
         case .customStatic:
             return custom
         case .highVisibility:
             return RGBUnderglow(red: 245, green: 158, blue: 11)
         case .batteryGauge:
-            let soc = telemetry.stateOfChargePercent.live ?? 50
+            guard let soc = telemetry.stateOfChargePercent.live, (0...100).contains(soc) else { return nil }
             if soc <= 20 { return RGBUnderglow(red: 239, green: 68, blue: 68) }
             if soc <= 50 { return RGBUnderglow(red: 245, green: 158, blue: 11) }
             return RGBUnderglow(red: 52, green: 211, blue: 153)
@@ -115,7 +116,11 @@ final class VehicleAutomationService {
             lastUnderglowOutcome = .blockedDisconnected
             return .blockedDisconnected
         }
-        if let lastWrittenRGB, lastWrittenRGB == rgb {
+        guard ride.data.stopped else {
+            lastUnderglowOutcome = .blockedWhileMoving
+            return .blockedWhileMoving
+        }
+        if lastWrittenRGB == rgb {
             lastUnderglowOutcome = .skippedUnchanged
             return .skippedUnchanged
         }
@@ -129,15 +134,23 @@ final class VehicleAutomationService {
                 return outcome
             }
         }
-        guard let executor, let verifiedTelemetry = await executor.writeUnderglow(rgb) else {
+        guard let executor, !isWritingRGB else {
+            lastUnderglowOutcome = .pendingHardwareVerification
+            return .pendingHardwareVerification
+        }
+        // Reserve the flash-write window before suspension, even if readback later fails.
+        isWritingRGB = true
+        lastRGBWriteAt = now
+        defer { isWritingRGB = false }
+        guard let verifiedTelemetry = await executor.writeUnderglow(rgb),
+              ride.data.stopped, verifiedTelemetry.underglow.live == rgb else {
             // Never fabricate optimistic .measured telemetry when hardware write/readback is unavailable.
             lastUnderglowOutcome = .pendingHardwareVerification
             return .pendingHardwareVerification
         }
         lastWrittenRGB = rgb
-        lastRGBWriteAt = now
         // Only update telemetry from verified BLE readback.
-        ride.data.telemetry = verifiedTelemetry
+        ride.data.telemetry.underglow = verifiedTelemetry.underglow
         let outcome = UnderglowWriteOutcome.written(rgb, at: now)
         lastUnderglowOutcome = outcome
         return outcome
@@ -157,6 +170,11 @@ final class VehicleAutomationService {
             lastPresetOutcome = .blockedDisconnected
             return .blockedDisconnected
         }
+        guard ride.data.stopped else {
+            lastPresetOutcome = .blockedWhileMoving
+            return .blockedWhileMoving
+        }
+        guard !isApplyingPreset else { return .pendingHardwareVerification(preset) }
         isApplyingPreset = true
         defer { isApplyingPreset = false }
 
@@ -167,13 +185,13 @@ final class VehicleAutomationService {
         }
 
         // Verify authenticated readback matches expected ride mode before committing.
-        guard let confirmedMode = readback.rideMode.live, confirmedMode == preset.expectedRideMode else {
+        guard ride.data.stopped, let confirmedMode = readback.rideMode.live, confirmedMode == preset.expectedRideMode else {
             let outcome = PresetOutcome.readbackMismatch("Readback did not confirm \(preset.rawValue) mode")
             lastPresetOutcome = outcome
             return outcome
         }
 
-        ride.data.telemetry = readback
+        ride.data.telemetry.rideMode = readback.rideMode
         let outcome = PresetOutcome.verified(preset, at: now)
         lastPresetOutcome = outcome
         return outcome

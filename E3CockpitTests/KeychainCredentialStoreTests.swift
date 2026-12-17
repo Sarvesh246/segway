@@ -20,6 +20,16 @@ private final class InMemoryKeychainBackend: KeychainBackend {
 }
 
 final class KeychainCredentialStoreTests: XCTestCase {
+    func testReplacingPairingRemovesPreviousDeviceIdentity() throws {
+        let store = KeychainCredentialStore(backend: InMemoryKeychainBackend())
+        let parsed = try KeychainCredentialStore.parseQRPayload("N4GSD2410A1234:00112233445566778899aabbccddeeff")
+        try store.saveBLECredentials(.init(ident: parsed.ident, pwd: parsed.pwd, peripheralUUID: UUID(), name: "NB-Test"))
+        XCTAssertEqual(try store.loadBLEPairing()?.name, Data("NB-Test".utf8))
+        try store.saveBLECredentials(parsed)
+        XCTAssertNil(try store.peripheralUUID())
+        XCTAssertNil(try store.string(for: .bleName))
+    }
+
     func testParseQRPayloadFormats() throws {
         let hexPwd = "00112233445566778899aabbccddeeff"
         let ident = "N4GSD2410A1234"

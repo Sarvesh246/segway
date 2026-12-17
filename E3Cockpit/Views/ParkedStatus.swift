@@ -51,9 +51,9 @@ struct ParkedStatus: View {
                 }
                 if data.reserve.value != nil {
                     TelemetryReadout(reading: data.reserve, font: F.pill, tint: reserveTint) {
-                    Text("Adaptive reserve · \($0.formatted())%")
-                }
-                .padding(S.sm).background(P.surface2, in: M.capsule)
+                        Text("Adaptive reserve · \($0.formatted())%")
+                    }
+                    .padding(S.sm).background(P.surface2, in: M.capsule)
                 }
             }
             HStack(spacing: S.sm) {

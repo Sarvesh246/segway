@@ -3,6 +3,30 @@ import XCTest
 @testable import E3Cockpit
 
 final class IntelligenceProfileTests: XCTestCase {
+    @MainActor
+    func testEmptyPreferenceGroupsSurviveSaveAndReset() throws {
+        let store = try ModelContainer(for: IntelligenceProfile.self,
+                                       configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = store.mainContext
+        let profile = IntelligenceProfile()
+        context.insert(profile)
+        try context.save()
+        profile.adaptiveReserve = AdaptiveReserveParameters(isEnabled: false)
+        profile.tradeOffWeights = TripTradeOffWeights(energy: 0.75)
+        try context.save()
+        let other = ModelContext(store)
+        let saved = try XCTUnwrap(other.fetch(FetchDescriptor<IntelligenceProfile>()).first)
+        XCTAssertEqual(saved.resolvedReserve.isEnabled, false)
+        XCTAssertEqual(saved.resolvedWeights.energy, 0.75)
+        profile.adaptiveReserve = nil
+        profile.tradeOffWeights = nil
+        try context.save()
+        let fresh = ModelContext(store)
+        let reset = try XCTUnwrap(fresh.fetch(FetchDescriptor<IntelligenceProfile>()).first)
+        XCTAssertEqual(reset.resolvedReserve, AdaptiveReserveParameters())
+        XCTAssertEqual(reset.resolvedWeights, TripTradeOffWeights())
+    }
+
     func testGranularEditsAndResetsPersist() async throws {
         try await MainActor.run {
             let container = try ModelContainer(

@@ -124,7 +124,7 @@ final class ChargingGuardService {
         }
 
         isAlwaysOnActive = isSceneActive && alwaysOnEnabled
-        let liveSoC = data.telemetry.stateOfChargePercent.live
+        let liveSoC = data.telemetry.stateOfChargePercent.live.flatMap { (0...100).contains($0) ? $0 : nil }
         let chargeWatts = chargingWatts(from: data)
 
         eta80Daily = computeETA(targetPercent: 80, currentSoC: liveSoC, chargeWatts: chargeWatts.live, now: now)
@@ -141,7 +141,9 @@ final class ChargingGuardService {
             await notifier.scheduleTargetReached(socPercent: Int(soc.rounded()))
         }
 
-        if guardEnabled, isSceneActive, soc >= 80.0, !webhookSentThisSession {
+        if guardEnabled, isSceneActive, soc >= 80.0, !webhookSentThisSession,
+           !Task.isCancelled, ride.data.stopped, ride.data.activeCharge != nil,
+           ride.data.telemetry.stateOfChargePercent.live == soc {
             guard let webhookURLString, Self.isValidWebhookURL(webhookURLString),
                   let url = URL(string: webhookURLString) else {
                 ride.webhookStatus = "Webhook unavailable. Check the saved URL."

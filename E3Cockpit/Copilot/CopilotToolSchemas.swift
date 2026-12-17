@@ -54,7 +54,7 @@ indirect enum GeminiSchemaItems: Codable, Equatable, Sendable {
 }
 
 struct GeminiParametersSchema: Codable, Equatable, Sendable {
-    let type: String = "OBJECT"
+    private(set) var type: String = "OBJECT"
     let properties: [String: GeminiSchemaProperty]
     let required: [String]
 }

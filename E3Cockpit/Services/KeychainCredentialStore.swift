@@ -11,6 +11,7 @@ enum CredentialStoreError: Error, Equatable, Sendable {
 }
 
 enum CredentialKey: String, CaseIterable, Sendable {
+    case bleName = "ble.name"
     case bleIdent = "ble.ident"
     case blePwd = "ble.pwd"
     case peripheralUUID = "ble.peripheralUUID"
@@ -141,9 +142,10 @@ final class KeychainCredentialStore: Sendable {
     func saveBLECredentials(_ creds: ParsedBLECredentials) throws {
         try setString(creds.ident, for: .bleIdent)
         try setData(creds.pwd, for: .blePwd)
-        if let uuid = creds.peripheralUUID {
-            try setPeripheralUUID(uuid)
-        }
+        if let uuid = creds.peripheralUUID { try setPeripheralUUID(uuid) }
+        else { try delete(.peripheralUUID) }
+        if let name = creds.name, !name.isEmpty { try setString(name, for: .bleName) }
+        else { try delete(.bleName) }
     }
 
     func loadBLEPairing(defaultName: String = "E3 Pro") throws -> Pairing? {
@@ -152,7 +154,8 @@ final class KeychainCredentialStore: Sendable {
               let pwd = try data(for: .blePwd), pwd.count == 16 else {
             return nil
         }
-        return Pairing(name: Data(defaultName.utf8), serial: identData, password: pwd)
+        let name = try string(for: .bleName) ?? defaultName
+        return Pairing(name: Data(name.utf8), serial: identData, password: pwd)
     }
 
     /// Parses QR payloads matching `segway-ninebot-ble` (JSON, URL query, or delimited `ident:pwd`).

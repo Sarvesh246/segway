@@ -26,8 +26,6 @@ final class AppState {
     private(set) var rxCounter: ProvenancedValue<UInt16> = .unavailable(reason: "BLE offline")
     private(set) var lastRTTMilliseconds: ProvenancedValue<Double> = .unavailable(reason: "BLE offline")
     private(set) var lastBLEError: String?
-    private(set) var lastRGBWriteAt: Date?
-    private(set) var lastWrittenRGB: RGBUnderglow?
 
     var routeMode: RouteMode {
         (isCockpitManuallyPresented || ride.autoActivate || ride.data.moving) ? .cockpit : .parked
@@ -151,10 +149,12 @@ final class AppState {
         rxCounter = rxCounter.displayed(connected: false)
         lastRTTMilliseconds = lastRTTMilliseconds.displayed(connected: false)
         ride.data.connected = false
+        ride.planning.maps.removeAll()
+        ride.planning.result = nil
         ride.data.telemetry = Self.markStale(ride.data.telemetry, fallbackDate: date)
         ride.proximity.recordDisconnectAutoPark(
             wasConnected: wasConnected,
-            lastCoordinate: ride.camera.value?.target,
+            lastCoordinate: ride.camera.live?.target,
             at: date,
             ride: ride
         )
@@ -174,9 +174,7 @@ final class AppState {
     }
 
     func canWriteRGB(_ rgb: RGBUnderglow, now: Date = .now) -> Bool {
-        if let lastWrittenRGB, lastWrittenRGB == rgb { return false }
-        if let lastRGBWriteAt, now.timeIntervalSince(lastRGBWriteAt) < 30 { return false }
-        return true
+        ride.automation.canWriteRGB(rgb, now: now)
     }
 
     func handleScenePhase(_ phase: ScenePhase) {

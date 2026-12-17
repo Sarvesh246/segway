@@ -83,7 +83,7 @@ struct ChargingMonitor: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .task(id: "\(ride.data.connected)-\(ride.data.activeCharge != nil)-\(Int(ride.data.telemetry.stateOfChargePercent.live ?? -1))-\(enabled)-\(awake)-\(phase == .active)") {
+            .task(id: "\(ride.data.connected)-\(ride.data.activeCharge != nil)-\(ride.data.stopped)-\(ride.data.telemetry.stateOfChargePercent.live ?? -1)-\(enabled)-\(awake)-\(phase == .active)") {
                 await ride.chargingGuard.evaluate(
                     ride: ride,
                     guardEnabled: enabled,

@@ -97,22 +97,22 @@ struct CockpitHUDView: View {
         return HStack(spacing: S.xs) {
             if route { control("End route", "xmark.octagon.fill", route, P.critical) { ride.navigate?(.end) } }
             if light != nil {
-            control("Headlight", "headlight.high.beam", ride.data.stopped && light != nil && ride.send != nil,
-                    light == true ? P.powerDrawAccent : P.textPrimary,
-                    source: lightReading.provenance) {
-                if ride.data.stopped, let current = ride.headlight { ride.send?(.headlight(!current)) }
-            }
-            .accessibilityValue(lightReading.value.map {
-                ($0 ? "On" : "Off") + " · " + lightReading.provenance.hudLabel
-            } ?? lightReading.provenance.hudLabel)
+                control("Headlight", "headlight.high.beam", ride.data.stopped && light != nil && ride.send != nil,
+                        light == true ? P.powerDrawAccent : P.textPrimary,
+                        source: lightReading.provenance) {
+                    if ride.data.stopped, let current = ride.headlight { ride.send?(.headlight(!current)) }
+                }
+                .accessibilityValue(lightReading.value.map {
+                    ($0 ? "On" : "Off") + " · " + lightReading.provenance.hudLabel
+                } ?? lightReading.provenance.hudLabel)
             }
             if GoogleMapBridgeView.configured {
                 control("Recenter", "location.fill", ride.showPosition, P.powerDraw) { recenter += 1 }
             }
             if route && ride.hasNext {
-            control("Next stop", "forward.end.fill", route && ride.hasNext, P.textPrimary) {
-                ride.navigate?(.next)
-            }
+                control("Next stop", "forward.end.fill", route && ride.hasNext, P.textPrimary) {
+                    ride.navigate?(.next)
+                }
             }
         }
         .padding(.horizontal, S.sm)

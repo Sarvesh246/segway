@@ -221,7 +221,7 @@ final class Stage6PlanningHost {
         let soc = ride.data.telemetry.stateOfChargePercent.displayed(connected: ride.data.connected)
         let resolvedSoC: P3<Double> = soc.live == nil ? .unavailable(reason: "Connect for battery level") : soc
         let reserve = ride.data.reserve.value != nil ? ride.data.reserve
-            : .estimated(profile?.adaptiveReserve.minimumSoCPercent ?? 15, confidence: 0.5, sampleCount: 0)
+            : .estimated(profile?.resolvedReserve.minimumSoCPercent ?? 15, confidence: 0.5, sampleCount: 0)
         let usable = profile?.usableCapacityWh ?? .estimated(277, confidence: 0.5, sampleCount: 0)
         let energy = EnergyInputs(
             mode: resolvedMode, recovery: .estimated(.medium, confidence: 0.5, sampleCount: 0),

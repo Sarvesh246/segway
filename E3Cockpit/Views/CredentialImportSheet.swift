@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import SwiftUI
 
 struct CredentialImportSheet: View {
@@ -173,6 +173,7 @@ private struct QRScannerRepresentable: UIViewControllerRepresentable {
 private final class ScannerViewController: UIViewController {
     weak var delegate: AVCaptureMetadataOutputObjectsDelegate?
     private let session = AVCaptureSession()
+    // Configuration finishes before viewWillAppear. All start/stop operations share this queue.
     private let captureQueue = DispatchQueue(label: "com.e3cockpit.scanner")
     private var previewLayer: AVCaptureVideoPreviewLayer?
 
