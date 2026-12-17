@@ -26,7 +26,7 @@ struct PowerRegenBar: View {
                 .clipShape(DesignSystem.Metrics.capsule)
             }
             .frame(height: S.md)
-            Text(watts.provenance.hudLabel)
+            Text((value == nil ? "" : draw ? "Draw · " : "Regen · ") + watts.provenance.hudLabel)
                 .font(DesignSystem.Typography.pill).foregroundStyle(watts.provenance.tint)
         }
         .accessibilityElement(children: .combine)
@@ -106,7 +106,7 @@ struct CockpitInstruments: View {
     private func indicator(_ title: String, _ color: Color, _ source: DataProvenance) -> some View {
         HStack(spacing: S.xs) {
             Circle().fill(color).frame(width: S.md, height: S.md)
-            Text(title).font(F.detail)
+            Text(title).font(F.detail).foregroundStyle(source.isStale ? P.staleText : P.textPrimary)
             Text(source.hudLabel).foregroundStyle(source.tint)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -138,8 +138,11 @@ private struct SpeedInstrument: View {
                 .accessibilityHidden(true)
             }
             VStack(spacing: DesignSystem.Spacing.xs) {
-                Text(reading.value.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—")
-                    .font(H.compactSpeed)
+                ZStack(alignment: .center) {
+                    Text("88").hidden().accessibilityHidden(true)
+                    Text(reading.value.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—")
+                }
+                    .font(H.compactSpeed).monospacedDigit()
                     .foregroundStyle(speed.provenance.isStale ? P.staleText : P.textPrimary)
                 Text((metric ? "KM/H" : "MPH") + " · " + speed.provenance.hudLabel)
                     .foregroundStyle(speed.provenance.tint)

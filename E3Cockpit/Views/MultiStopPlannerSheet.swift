@@ -78,7 +78,7 @@ struct MultiStopPlannerSheet: View {
         .padding(.top, S.sm).background(P.canvas)
         .foregroundStyle(P.textPrimary).font(F.detail).monospacedDigit()
         .tint(P.powerDrawAccent).preferredColorScheme(.dark)
-        .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        .presentationDetents([.large]).presentationDragIndicator(.visible)
         .presentationBackground(P.canvas)
         .sheet(isPresented: $routing) {
             DestinationSearch(ride: ride, itinerary: session.result?.plan.visits.map(\.stop) ?? [])

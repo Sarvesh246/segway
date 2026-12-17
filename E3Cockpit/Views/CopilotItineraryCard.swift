@@ -21,6 +21,8 @@ struct CopilotItineraryCard: View {
     let canStart: Bool
     let accepted: Bool
     let perform: (Action) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("home.motion") private var motion = true
     @State private var expanded = false
 
     var body: some View {
@@ -73,9 +75,9 @@ struct CopilotItineraryCard: View {
         if stop.coordinate.isValid {
             RideMap(
                 camera: .init(target: stop.coordinate, zoom: DesignSystem.MapStyle.zoom, tilt: 0),
-                layers: .init(racks: pins(for: stop)), fitPins: true
+                layers: .init(racks: pins(for: stop)), interactive: false, fitPins: true
             )
-            .frame(height: DesignSystem.Dashboard.heroHeight)
+            .allowsHitTesting(false).frame(height: DesignSystem.Dashboard.heroHeight)
             .clipShape(RoundedRectangle(cornerRadius: M.controlRadius))
         }
         Label(stop.title, systemImage: "mappin")
@@ -94,7 +96,9 @@ struct CopilotItineraryCard: View {
 
     private func explanation(_ visit: MultiStopPlan.Visit) -> some View {
         VStack(alignment: .leading, spacing: S.sm) {
-            Button { expanded.toggle() } label: {
+            Button {
+                withAnimation(motion && !reduceMotion ? DesignSystem.Motion.disclosure : nil) { expanded.toggle() }
+            } label: {
                 Label("Why?", systemImage: expanded ? "chevron.up" : "chevron.down")
                     .gloveTapTarget().foregroundStyle(P.textSecondary)
             }.accessibilityValue(expanded ? "Expanded" : "Collapsed")

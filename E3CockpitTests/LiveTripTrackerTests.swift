@@ -99,4 +99,51 @@ final class LiveTripTrackerTests: XCTestCase {
         XCTAssertEqual(records.count, 1)
         XCTAssertGreaterThan(records.first?.distanceMiles?.live ?? 0, 0)
     }
+
+    @MainActor
+    func testCompletedRideLearnsDirectionalSegmentsOnce() throws {
+        let container = try ModelContainer(for: TripRecord.self, IntelligenceProfile.self, SegmentStat.self,
+                                           configurations: .init(isStoredInMemoryOnly: true))
+        let ride = CockpitRide()
+        ride.data.connected = true
+        let location = MockPositioning()
+        let tracker = LiveTripTracker(ride: ride, location: location)
+        ride.liveTracker = tracker
+        let start = Date.now.addingTimeInterval(-180)
+        tracker.startTracking(now: start)
+        for index in 0...6 {
+            let stamp = start.addingTimeInterval(Double(index * 20))
+            ride.data.telemetry.speedMPH = .measured(10, at: stamp)
+            ride.data.telemetry.rideMode = .measured(.eco, at: stamp)
+            let point = GeoCoordinate(latitude: 30.615 + Double(index) * 0.0008, longitude: -96.343)
+            location.onUpdate?(point, stamp, 0, 4)
+            location.onUpdate?(location.fixedOrigin, stamp.addingTimeInterval(-1), 0, 4)
+        }
+        XCTAssertEqual(tracker.samples.count, 7)
+        ride.finishRecording(in: container)
+        ride.finishRecording(in: container)
+        let records = try container.mainContext.fetch(FetchDescriptor<TripRecord>())
+        XCTAssertEqual(records.count, 1)
+        let saved = try XCTUnwrap(records.first)
+        XCTAssertEqual(saved.rideMode.live, .eco)
+        XCTAssertEqual(saved.hashedSegmentIDs.count, 6)
+        XCTAssertTrue(saved.hashedSegmentIDs.allSatisfy { Data(base64Encoded: $0)?.count == 32 })
+        let stats = try container.mainContext.fetch(FetchDescriptor<SegmentStat>())
+        XCTAssertEqual(stats.count, 6)
+        XCTAssertTrue(stats.allSatisfy { $0.sampleCount == 1 })
+        XCTAssertEqual(try container.mainContext.fetchCount(FetchDescriptor<IntelligenceProfile>()), 1)
+    }
+
+    @MainActor
+    func testMixedOrMissingModesNeverDefaultToDrive() {
+        var readings = SegmentObservations()
+        var telemetry = ScooterTelemetry.unavailable(reason: "Testing")
+        telemetry.speedMPH = .measured(8, at: .now)
+        let point = MockPositioning().fixedOrigin
+        readings.append(point, at: .now, telemetry: telemetry, riding: true)
+        XCTAssertNil(readings.mode?.live)
+        telemetry.rideMode = .measured(.eco, at: .now)
+        readings.append(point, at: .now, telemetry: telemetry, riding: true)
+        XCTAssertNil(readings.mode?.live)
+    }
 }

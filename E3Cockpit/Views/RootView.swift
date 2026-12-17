@@ -53,7 +53,7 @@ struct RootView: View {
                     openCopilot: { appState.isCopilotPresented = !ride.data.moving },
                     proximity: ride.proximity,
                     onAttachRackPhoto: { photoData in
-                        guard let rackID = ride.data.parking?.id else { return }
+                        guard !ride.data.moving, let rackID = ride.data.parking?.id else { return }
                         let repo = ParkingRepository(container: context.container)
                         try? ride.proximity.attachRackPhoto(photoData, to: rackID, repository: repo, ride: ride)
                     },
@@ -101,7 +101,7 @@ struct RootView: View {
                 }
             }
         }
-        .animation(motion && !reduceMotion && !ride.data.moving ? .smooth(duration: 0.3) : nil,
+        .animation(motion && !reduceMotion && !ride.data.moving ? DesignSystem.Motion.navigation : nil,
                    value: appState.routeMode)
         .alert("Ride history", isPresented: Binding(
             get: { ride.historyError != nil && !ride.data.moving },

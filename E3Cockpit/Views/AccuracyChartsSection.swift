@@ -7,14 +7,20 @@ struct AccuracyChartsSection: View {
     let rides: [RideComparison]
 
     var body: some View {
+        if rides.prefix(30).contains(where: { ride in
+            RideComparison.Metric.allCases.contains { ride.delta($0).value != nil }
+        }) { trends }
+    }
+
+    private var trends: some View {
         Section {
             ForEach(RideComparison.Metric.allCases, id: \.self) { metric in
-                trend(metric)
+                if rides.prefix(30).contains(where: { $0.delta(metric).value != nil }) { trend(metric) }
             }
         } header: {
             Text("Model accuracy trends")
         } footer: {
-            Text("Absolute errors across the last 30 rides. Lower is better. Amber marks predictions below 50% confidence. SoC uses percentage points.")
+            Text("Absolute errors across the last 30 rides. Lower is better. Amber diamonds mark predictions below 50% confidence. SoC uses percentage points.")
                 .drawerNote()
         }.drawerRows()
     }
@@ -38,6 +44,7 @@ struct AccuracyChartsSection: View {
                         LineMark(x: .value("Ride", point.date), y: .value(metric.unit, abs(value)))
                             .foregroundStyle(P.powerDrawAccent)
                         PointMark(x: .value("Ride", point.date), y: .value(metric.unit, abs(value)))
+                            .symbol(RideComparison.weak(delta) ? BasicChartSymbolShape.diamond : .circle)
                             .foregroundStyle(RideComparison.weak(delta) ? P.caution : P.powerDraw)
                     }
                 }.drawerPlot(height: DesignSystem.Dashboard.mapHeight)

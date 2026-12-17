@@ -52,7 +52,7 @@ struct IntelligenceSegmentsAndBinsSection: View {
     var body: some View {
         Section("Learned route segments") {
             if segments.isEmpty { Text("No learned segments yet.").drawerNote() }
-            ForEach(segments, id: \.segmentHash) { segment in
+            ForEach(segments, id: \.persistentModelID) { segment in
                 segmentRow(segment)
                     .swipeActions {
                         Button("Delete", role: .destructive) { onDeleteSegment(segment) }
@@ -79,7 +79,8 @@ struct IntelligenceSegmentsAndBinsSection: View {
     private func segmentRow(_ segment: SegmentStat) -> some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
             HStack {
-                Text(segment.segmentHash).font(F.detail)
+                Text("\(segment.weekday.map { String(describing: $0).capitalized } ?? "Unknown") · \(segment.timeOfDay?.rawValue ?? "Unknown")")
+                    .font(F.detail)
                 Spacer()
                 if segment.preferenceFlags.requiresDismount {
                     Text("Dismount").font(F.pill).foregroundStyle(DesignSystem.Palette.caution)

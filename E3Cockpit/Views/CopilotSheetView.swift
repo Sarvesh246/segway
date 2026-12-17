@@ -28,11 +28,12 @@ struct CopilotSheetView: View {
                 Label("Park to use Copilot", systemImage: "lock.fill")
                 Spacer()
             } else {
-                transcript
+                transcript.safeAreaInset(edge: .bottom, spacing: S.sm) {
+                    composer.background(P.canvas)
+                }
                 if let error = session.actionError {
                     Text(error).font(F.pill).foregroundStyle(P.caution)
                 }
-                composer
             }
         }
         .padding(.horizontal, S.lg).padding(.bottom, S.sm)
@@ -57,7 +58,7 @@ struct CopilotSheetView: View {
                             Text("Ask about remaining range, places to eat, today's schedule, or where you parked.")
                                 .foregroundStyle(P.textSecondary)
                             if let soc = ride.data.telemetry.stateOfChargePercent.live, ride.data.connected {
-                                Label("\(soc, format: .number.precision(.fractionLength(0)))% battery · \(ride.data.telemetry.modeLabel.live ?? "Ready")",
+                                Label("\(soc, format: .number.precision(.fractionLength(0)))% live · \(ride.data.telemetry.modeLabel.live ?? "Mode unavailable")",
                                       systemImage: "scooter")
                                     .font(F.pill).foregroundStyle(P.regen)
                                     .padding(.horizontal, S.sm).padding(.vertical, S.xs)
@@ -100,9 +101,9 @@ struct CopilotSheetView: View {
             if let spot = entry.parking, spot.coordinate.isValid {
                 RideMap(
                     camera: .init(target: spot.coordinate, tilt: 0),
-                    layers: .init(racks: [.init(title: spot.title, coordinate: spot.coordinate)])
+                    layers: .init(racks: [.init(title: spot.title, coordinate: spot.coordinate)]), interactive: false
                 )
-                .frame(height: DesignSystem.Dashboard.heroHeight)
+                .allowsHitTesting(false).frame(height: DesignSystem.Dashboard.heroHeight)
                 .clipShape(RoundedRectangle(cornerRadius: M.controlRadius))
                 Button("Walk back in Apple Maps") { ride.send?(.walkBack(spot)) }
                     .gloveTapTarget().disabled(ride.data.moving)
@@ -140,14 +141,14 @@ struct CopilotSheetView: View {
 
     private var composer: some View {
         VStack(spacing: S.sm) {
-            if !session.entries.isEmpty {
+            if !typing && !session.entries.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: S.sm) { chips }
                 }
             }
             HStack(spacing: S.xs) {
                 TextField("Ask Copilot", text: $draft)
-                    .focused($typing).submitLabel(.send).onSubmit { submit(draft) }
+                    .gloveTapTarget().focused($typing).submitLabel(.send).onSubmit { submit(draft) }
                     .padding(.leading, S.lg)
                 Button { submit(draft) } label: {
                     Image(systemName: "arrow.up").gloveTapTarget()

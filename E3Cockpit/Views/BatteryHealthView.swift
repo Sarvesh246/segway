@@ -111,6 +111,7 @@ struct BatteryHealthView: View {
                         }
                     }
                 }.drawerPlot()
+                .accessibilityLabel("Voltage drop over time, in volts")
                 Text("Drop from the latest idle voltage within 60 seconds.").drawerNote()
             }
         } else {
@@ -132,6 +133,7 @@ struct BatteryHealthView: View {
                             y: .value("Delta (mV)", values[index]))
                         .foregroundStyle(deltas.provenance.isStale ? P.stale : P.powerDrawAccent)
                 }.drawerPlot()
+                .accessibilityLabel("Cell imbalance in millivolts, by group")
                 Text("Millivolts above the lowest group, in BMS order.").drawerNote()
             }
         }

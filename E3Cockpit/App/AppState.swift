@@ -130,6 +130,7 @@ final class AppState {
     }
 
     func releaseToSegwayApp(now: Date = .now) async {
+        guard !ride.data.moving else { return }
         bleManager.cancelAutoReconnect()
         releasePauseUntil = now.addingTimeInterval(300)
         await bleActor?.releaseToSegwayApp()

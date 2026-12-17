@@ -32,7 +32,7 @@ struct ParkedDashboardView: View {
     private var t: ScooterTelemetry { data.telemetry }
     private var soc: ProvenancedValue<Double> { t.stateOfChargePercent.displayed(connected: data.connected) }
     private var awake: Bool? { data.connected ? t.isScooterAwake.live : nil }
-    private var animation: Animation? { reduceMotion || !motion ? nil : .snappy(duration: 0.32) }
+    private var animation: Animation? { reduceMotion || !motion ? nil : DesignSystem.Motion.disclosure }
 
     var body: some View {
         ScrollView {
@@ -42,12 +42,14 @@ struct ParkedDashboardView: View {
                 hero
                 if data.connected {
                     controls
-                    if busy {
-                        ProgressView("Checking scooter…").font(F.pill)
-                    } else if let controlMessage {
-                        Text(controlMessage).font(F.pill).foregroundStyle(controlMessageIsError ? P.caution : P.regen)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, S.sm)
-                    }
+                    ZStack(alignment: .leading) {
+                        Text("Checking scooter…").font(F.pill).hidden().accessibilityHidden(true)
+                        if busy {
+                            ProgressView("Checking scooter…").font(F.pill)
+                        } else if let controlMessage {
+                            Text(controlMessage).font(F.pill).foregroundStyle(controlMessageIsError ? P.caution : P.regen)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, S.sm)
                 }
                 destinations
                 ForEach(data.cards, id: \.self) {
@@ -101,6 +103,7 @@ struct ParkedDashboardView: View {
             }
         }
         .compositingGroup()
+        .opacity(awake == false ? 0.72 : 1)
         .frame(height: DesignSystem.Dashboard.scooterHeight)
         .scaleEffect(1.09)
         .mask(RadialGradient(colors: [P.textPrimary, P.textPrimary, DesignSystem.Dashboard.transparent],
@@ -121,7 +124,8 @@ struct ParkedDashboardView: View {
                         Image(systemName: data.activeCharge == nil ? "battery.\(Int((level / 25).rounded()) * 25)percent" : "battery.100percent.bolt")
                             .foregroundStyle(soc.live == nil ? P.stale : P.regen)
                         Text("\(level, format: .number.precision(.fractionLength(0)))%").font(F.reading)
-                        Text(soc.provenance.hudLabel).font(F.pill).foregroundStyle(P.textSecondary)
+                            .foregroundStyle(soc.provenance.tint)
+                        Text(soc.provenance.hudLabel).font(F.pill).foregroundStyle(soc.provenance.isStale ? P.staleText : P.textSecondary)
                     }.gloveTapTarget()
                 }.accessibilityLabel("Battery, \(Int(level)) percent, \(soc.provenance.hudLabel)")
             }
@@ -133,7 +137,6 @@ struct ParkedDashboardView: View {
                     .font(F.pill).foregroundStyle(P.powerDrawAccent)
             }
         }
-        .opacity(awake == false ? 0.72 : 1)
         .accessibilityElement(children: .contain)
     }
 

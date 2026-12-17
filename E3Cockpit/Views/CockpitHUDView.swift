@@ -75,7 +75,7 @@ struct CockpitHUDView: View {
                     Text(stop.walking ? "Walk to \(stop.destination)" :
                             (stop.rack.isRack ? "Rack · \(stop.rack.title)" : stop.destination))
                         .foregroundStyle(stop.walking ? P.regen : P.textSecondary)
-                    Text(turn.value?.instruction ?? "Awaiting directions").font(F.reading)
+                    Text(turn.value?.instruction ?? "Awaiting directions").font(F.reading).layoutPriority(1)
                         .foregroundStyle(turn.provenance.isStale ? P.staleText : P.textPrimary)
                     Text(turn.provenance.hudLabel).font(F.pill).foregroundStyle(turn.provenance.tint)
                 }
@@ -93,7 +93,7 @@ struct CockpitHUDView: View {
                 }.accessibilityLabel("Exit cockpit")
             }
         }
-        .lineLimit(2).minimumScaleFactor(DesignSystem.HUD.fit)
+        .lineLimit(2).minimumScaleFactor(DesignSystem.HUD.guidanceFit)
         .padding(.vertical, S.xs)
     }
 
@@ -126,7 +126,7 @@ struct CockpitHUDView: View {
         } label: {
             VStack(spacing: S.xs) {
                 Image(systemName: icon).font(F.reading).foregroundStyle(allowed ? tint : P.stale)
-                Text(title).font(F.pill).lineLimit(1).minimumScaleFactor(DesignSystem.HUD.fit)
+                Text(title).font(F.pill).lineLimit(1).minimumScaleFactor(DesignSystem.HUD.guidanceFit)
                 if let source { Text(source.hudLabel).font(F.pill).foregroundStyle(source.tint).lineLimit(1) }
             }
             .gloveTapTarget().frame(maxWidth: .infinity)
@@ -172,7 +172,7 @@ private struct CockpitMap: View {
                 metric("Leg", stop.leg.distanceMiles.map { metric ? $0 * 1.609344 : $0 }) {
                     $0.formatted(.number.precision(.fractionLength(1...2))) + (metric ? " km" : " mi")
                 }
-                if stop.arrivalPercent.value != nil { metric("Arrival", stop.arrivalPercent, percent) }
+                if stop.arrivalPercent.value != nil { metric("Arrival", stop.arrivalPercent, prominent: true, percent) }
                 if stop.roundTrip && stop.finalPercent.value != nil { metric("Return", stop.finalPercent, percent) }
             }
             HStack(spacing: S.sm) {
@@ -186,12 +186,12 @@ private struct CockpitMap: View {
                 }
                 if let tracker = ride.liveTracker, tracker.recalibration.completedSegments > 0,
                    let wh = tracker.recalibration.measuredWhUsed.live {
-                    Text("· \(wh, format: .number.precision(.fractionLength(1))) Wh (\(tracker.recalibration.completedSegments * 200)m)")
+                    Text("Live · \(wh, format: .number.precision(.fractionLength(1))) Wh (\(tracker.recalibration.completedSegments * 200)m)")
                         .font(F.pill).foregroundStyle(P.powerDrawAccent)
                 }
             }
         }
-        .lineLimit(1).minimumScaleFactor(DesignSystem.HUD.fit)
+        .lineLimit(1).minimumScaleFactor(DesignSystem.HUD.guidanceFit)
         .padding(S.sm).background(P.surface1, in: RoundedRectangle(cornerRadius: DesignSystem.Metrics.cardRadius))
     }
 
@@ -199,11 +199,12 @@ private struct CockpitMap: View {
         value.formatted(.number.precision(.fractionLength(0))) + "%"
     }
 
-    private func metric<T>(_ label: String, _ reading: ProvenancedValue<T>,
+    private func metric<T>(_ label: String, _ reading: ProvenancedValue<T>, prominent: Bool = false,
                            _ format: (T) -> String) -> some View {
         VStack(spacing: 0) {
             Text(label).font(F.pill).foregroundStyle(P.textSecondary)
-            Text(reading.value.map(format) ?? "—").font(F.detail)
+            Text(reading.value.map(format) ?? "—").font(prominent ? F.reading : F.detail)
+                .monospacedDigit().foregroundStyle(reading.provenance.isStale ? P.staleText : P.textPrimary)
             Text(reading.provenance.hudLabel).font(F.pill).foregroundStyle(reading.provenance.tint)
         }
         .frame(maxWidth: .infinity).accessibilityElement(children: .combine)

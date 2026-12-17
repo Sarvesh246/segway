@@ -69,7 +69,13 @@ enum DesignSystem {
         static let cardFraction: CGFloat = 0.68
     }
 
+    enum Motion {
+        static let disclosure = Animation.smooth(duration: 0.24)
+        static let navigation = Animation.smooth(duration: 0.30)
+    }
+
     enum HUD {
+        static let guidanceFit: CGFloat = 0.82
         static let stripFraction: CGFloat = 0.35
         static let tilt: Double = 50
         static let compactSpeed = Font.system(size: 72, weight: .bold).monospacedDigit()

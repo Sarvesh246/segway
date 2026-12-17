@@ -67,10 +67,13 @@ final class IntelligenceCoordinator: IntelligenceCoordinating {
     private var energyVariances: [RideMode: Double] = [.eco: 0, .drive: 0, .sport: 0]
     private var modeSpeedVariances: [RideMode: Double] = [.eco: 0, .drive: 0, .sport: 0]
     private var etaBiasVariance: Double = 0
+    let observedSpeeds: [String: ProvenancedValue<Double>]
     private let modelContext: ModelContext?
     private let timeZone: TimeZone
 
-    init(profile: IntelligenceProfile? = nil, modelContext: ModelContext? = nil, timeZone: TimeZone = .current) {
+    init(profile: IntelligenceProfile? = nil, modelContext: ModelContext? = nil, timeZone: TimeZone = .current,
+         observedSpeeds: [String: ProvenancedValue<Double>] = [:]) {
+        self.observedSpeeds = observedSpeeds
         self.modelContext = modelContext
         self.timeZone = timeZone
         if let profile {
@@ -109,12 +112,12 @@ final class IntelligenceCoordinator: IntelligenceCoordinating {
         // Step 4: Learn (2.5-sigma gated)
         var accepted: [String] = []
         var rejected: [String] = []
-        let mode = record.rideMode.value ?? .drive
+        let mode = record.rideMode.live
 
         let measuredEnergy = isMeasured(record.actual.energyWh) ? record.actual.energyWh.value : nil
         let measuredMiles = (record.distanceMiles.map(isMeasured) ?? false) ? miles : nil
 
-        if let energy = measuredEnergy, let d = measuredMiles, energy.isFinite, energy > 0 {
+        if let mode, let energy = measuredEnergy, let d = measuredMiles, energy.isFinite, energy > 0 {
             let whPerMile = min(max(energy / d, 5.0), 45.0)
             var baseline = profile.energyBaselines[mode]
             var variance = energyVariances[mode] ?? 0
@@ -127,7 +130,7 @@ final class IntelligenceCoordinator: IntelligenceCoordinating {
             }
         }
 
-        if let d = measuredMiles, let dt = durationSeconds {
+        if let mode, let d = measuredMiles, let dt = durationSeconds {
             let observedMPH = d / (dt / 3_600.0)
             var currentSpeed = modeSpeeds[mode] ?? PersonalETAModel.priorModeSpeed(for: mode)
             var variance = modeSpeedVariances[mode] ?? 0
@@ -154,12 +157,14 @@ final class IntelligenceCoordinator: IntelligenceCoordinating {
         let avgSpeed = (measuredMiles != nil && durationSeconds != nil) ? (measuredMiles! / (durationSeconds! / 3_600.0)) : nil
         let avgWhPerMile = (measuredEnergy != nil && measuredMiles != nil) ? (measuredEnergy! / measuredMiles!) : nil
         for hash in Set(record.hashedSegmentIDs) {
-            let outcome = segmentStore.observe(segmentHash: hash, at: record.rideStartedAt, timeZone: timeZone, observedSpeedMPH: avgSpeed, observedWhPerMile: avgWhPerMile)
+            let sample = observedSpeeds[hash]
+            let stamp = sample.map { if case .measured(let date) = $0.provenance { return date }; return record.rideStartedAt }
+            let outcome = segmentStore.observe(segmentHash: hash, at: stamp ?? record.rideStartedAt, timeZone: timeZone,
+                observedSpeedMPH: sample?.live ?? avgSpeed, observedWhPerMile: sample == nil ? avgWhPerMile : nil)
             if outcome.accepted { accepted.append("segment.\(hash)") }
             if outcome.outlierRejected { rejected.append("segment.\(hash)") }
         }
 
-        // Step 5: Apply
         try? modelContext?.save()
         return LearningCycleReport(tripID: record.id, eligibility: .eligible, acceptedUpdates: accepted, rejectedOutliers: rejected)
     }

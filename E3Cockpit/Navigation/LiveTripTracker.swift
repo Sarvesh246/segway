@@ -45,7 +45,7 @@ final class LiveTripTracker {
     private(set) var totalDistanceMeters: Double = 0
     private(set) var samples: [RideTelemetrySample] = []
     private(set) var recalibration = RecalibrationState()
-    private(set) var hashedSegmentIDs: [String] = []
+    private(set) var observations = SegmentObservations()
 
     var distanceMiles: ProvenancedValue<Double> {
         guard let lastSample = samples.last else {
@@ -87,7 +87,7 @@ final class LiveTripTracker {
         distanceSinceRecalibration = 0
         lastCoordinate = nil
         samples.removeAll()
-        hashedSegmentIDs.removeAll()
+        observations = SegmentObservations()
         recalibration = RecalibrationState()
         if let ride, ride.data.connected, let soc = ride.data.telemetry.stateOfChargePercent.live {
             baselineSoC = .measured(soc, at: now)
@@ -133,19 +133,17 @@ final class LiveTripTracker {
         telemetry: ScooterTelemetry,
         connected: Bool
     ) {
-        guard isTracking, coordinate.isValid else { return }
+        guard isTracking, coordinate.isValid, accuracy >= 0, accuracy <= Self.maxHorizontalAccuracyMeters,
+              samples.last.map({ date > $0.timestamp }) ?? true else { return }
         ride?.camera = .measured(.init(target: coordinate, bearing: max(0, course)), at: date)
-        guard accuracy >= 0, accuracy <= Self.maxHorizontalAccuracyMeters else { return }
 
         let stepMeters = lastCoordinate?.distance(to: coordinate) ?? 0
         lastCoordinate = coordinate
         totalDistanceMeters += stepMeters
         distanceSinceRecalibration += stepMeters
 
-        let cellHash = TripSources.key(coordinate)
-        if hashedSegmentIDs.last != cellHash {
-            hashedSegmentIDs.append(cellHash)
-        }
+        observations.append(coordinate, at: date, telemetry: telemetry,
+                            riding: connected && ride?.stop?.walking != true && telemetry.walkMode?.live != true)
 
         let sample = RideTelemetrySample(
             timestamp: date,

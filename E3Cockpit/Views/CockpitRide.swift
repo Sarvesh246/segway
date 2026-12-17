@@ -124,7 +124,8 @@ extension CockpitRide {
                   ($0.speedMPH.live ?? 0) > 0 || first.coordinate.distance(to: $0.coordinate) >= 50
               }) else { return }
         let record = TripRecord(rideStartedAt: start, predicted: predictedTrip, actual: actual,
-                                rideMode: data.telemetry.rideMode.displayed(connected: data.connected),
+                                hashedSegmentIDs: tracker.observations.ids,
+                                rideMode: tracker.observations.mode ?? .unavailable(reason: "No measured riding mode"),
                                 context: TripContext(planID: guidanceID))
         record.distanceMiles = tracker.distanceMiles
         let context = ModelContext(container)
@@ -134,6 +135,14 @@ extension CockpitRide {
             historyError = nil
         } catch {
             historyError = "Couldn’t save this ride. Check available iPhone storage."
+            return
+        }
+        guard tracker.observations.mode != nil else { return }
+        let learning = IntelligenceCoordinator(modelContext: context, observedSpeeds: tracker.observations.speeds)
+        let result = learning.processCompletedRide(record, batteryLog: batteryLog)
+        guard result.eligibility == .eligible else { return }
+        do { try context.save() } catch {
+            historyError = "Ride saved. Couldn’t update your riding profile."
         }
     }
 }
