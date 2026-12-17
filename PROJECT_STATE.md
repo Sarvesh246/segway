@@ -1,6 +1,6 @@
 # E3Cockpit project state
 
-**Updated 2026-12-17 Â· Segway + 1.2.0 (8)**
+**Updated 2026-12-17 Ã‚Â· Segway + 1.2.0 (8)**
 
 ## Release
 - One iOS 26 app, com.e3cockpit.app, Swift 6, existing Keychain services and SwiftData schema.
@@ -8,8 +8,8 @@
   the arm64 E3Cockpit-unsigned-ipa package, then publish Segway-Plus-unsigned.ipa for personal signing.
 - Intermediate CI 50139834181 passed the BLE changes. 50140534333 passed map and search changes.
   Run 50143308240 executed 174 tests with zero failures and one missing phase 0 hardware capture skipped.
-  The campus preview showed a simulated location and nearby pins. Street tiles were blank on the runner.
-  Recheck the compact cockpit and map recovery changes against the release SHA.
+  Run 50145082480 rendered campus streets and legible cockpit data. A rack overlapped the rider.
+  Check the release phone-layouts artifact for the independent rider overlay at the simulated campus fix.
 
 ## Home and controls
 - Home has an unframed scooter, power state, battery, lock, mode and deck lights.

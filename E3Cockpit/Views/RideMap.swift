@@ -17,6 +17,7 @@ struct RideMap: View {
     var fitPins = false
     var onSelect: ((UUID) -> Void)?
     var useGoogle = false
+    @State private var riderPoint: CGPoint?
     @State private var offline = false
     @State private var reload = 0
     @State private var position: MapCameraPosition = .automatic
@@ -70,55 +71,72 @@ struct RideMap: View {
                    riding: riding, recenter: recenter, bottomInset: bottomInset,
                    showPosition: showPosition, fitPins: fitPins, onSelect: onSelect)
         } else {
-            Map(position: $position, interactionModes: interactive ? .all : []) {
-                ForEach(layers.envelopes.indices, id: \.self) { index in
-                    let band = layers.envelopes[index]
-                    if let points = band.boundary.value, points.count >= 3 {
-                        MapPolygon(coordinates: points.map(\.mapPoint))
-                            .foregroundStyle(DesignSystem.Dashboard.reachFill)
-                            .stroke(band.boundary.provenance.isStale ? P.stale : P.powerDrawAccent,
-                                    style: StrokeStyle(lineWidth: DesignSystem.Dashboard.edgeWidth,
-                                                       dash: band.dashed ? [6, 4] : []))
+            MapReader { proxy in
+                nativeMap
+                    .onMapCameraChange(frequency: .continuous) { _ in
+                        riderPoint = proxy.convert(camera.target.mapPoint, to: .local)
                     }
-                }
-                ForEach(layers.segments.indices, id: \.self) { index in
-                    let line = layers.segments[index]
-                    if line.points.count >= 2 {
-                        MapPolyline(coordinates: line.points.map(\.mapPoint))
-                            .stroke(line.gradePercent.value == nil ? P.powerDrawAccent : Bridge.gradeColor(line.gradePercent),
-                                    style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+                    .onChange(of: camera.target) {
+                        riderPoint = proxy.convert(camera.target.mapPoint, to: .local)
                     }
-                }
-                ForEach(layers.racks.indices, id: \.self) { index in
-                    let pin = layers.racks[index]
-                    Annotation(pin.title, coordinate: pin.coordinate.mapPoint) {
-                        Button {
-                            if let id = pin.optionID { onSelect?(id) }
-                        } label: {
-                            Image(systemName: pin.isRack ? "bicycle" : "mappin")
-                                .foregroundStyle(P.canvas).padding(DesignSystem.Spacing.sm)
-                                .background(pin.isRack ? P.regen : P.powerDraw, in: Circle())
-                        }.disabled(pin.optionID == nil || onSelect == nil)
-                    }.annotationTitles(layers.racks.count > 3 ? .hidden : .visible)
-                }
-                if showPosition {
-                    Annotation("Your location", coordinate: camera.target.mapPoint) {
-                        Circle().fill(P.powerDrawAccent)
-                            .overlay(Circle().stroke(P.textPrimary, lineWidth: 3))
-                            .frame(width: DesignSystem.Spacing.xl, height: DesignSystem.Spacing.xl)
-                            .accessibilityLabel("Your location")
-                    }.annotationTitles(.hidden)
+                    .overlay(alignment: .topLeading) {
+                        if showPosition, let point = riderPoint {
+                            // MapKit can hide overlapping annotations. Keep GPS above the rack layer.
+                            Circle().fill(P.powerDrawAccent)
+                                .overlay(Circle().strokeBorder(P.textPrimary, lineWidth: 3))
+                                .frame(width: DesignSystem.Spacing.xl, height: DesignSystem.Spacing.xl)
+                                .background(Circle().fill(P.powerDrawAccent.opacity(0.25)).padding(-DesignSystem.Spacing.sm))
+                                .position(point)
+                                .allowsHitTesting(false)
+                                .accessibilityLabel("Your location")
+                        }
+                    }
+                    .clipped()
+            }
+        }
+    }
+
+    private var nativeMap: some View {
+        Map(position: $position, interactionModes: interactive ? .all : []) {
+            ForEach(layers.envelopes.indices, id: \.self) { index in
+                let band = layers.envelopes[index]
+                if let points = band.boundary.value, points.count >= 3 {
+                    MapPolygon(coordinates: points.map(\.mapPoint))
+                        .foregroundStyle(DesignSystem.Dashboard.reachFill)
+                        .stroke(band.boundary.provenance.isStale ? P.stale : P.powerDrawAccent,
+                                style: StrokeStyle(lineWidth: DesignSystem.Dashboard.edgeWidth,
+                                                   dash: band.dashed ? [6, 4] : []))
                 }
             }
-            .mapStyle(.standard(elevation: .flat))
-            .mapControls { }
-            .safeAreaInset(edge: .bottom) { DesignSystem.Dashboard.transparent.frame(height: bottomInset) }
-            .onAppear { center(animated: false) }
-            .onChange(of: recenter) { center(animated: true) }
-            .onChange(of: showPosition) { if showPosition { center(animated: false) } }
-            .onChange(of: camera) {
-                if tracking && (!position.positionedByUser || !interactive) { center(animated: true) }
+            ForEach(layers.segments.indices, id: \.self) { index in
+                let line = layers.segments[index]
+                if line.points.count >= 2 {
+                    MapPolyline(coordinates: line.points.map(\.mapPoint))
+                        .stroke(line.gradePercent.value == nil ? P.powerDrawAccent : Bridge.gradeColor(line.gradePercent),
+                                style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+                }
             }
+            ForEach(layers.racks.indices, id: \.self) { index in
+                let pin = layers.racks[index]
+                Annotation(pin.title, coordinate: pin.coordinate.mapPoint) {
+                    Button {
+                        if let id = pin.optionID { onSelect?(id) }
+                    } label: {
+                        Image(systemName: pin.isRack ? "bicycle" : "mappin")
+                            .foregroundStyle(P.canvas).padding(DesignSystem.Spacing.sm)
+                            .background(pin.isRack ? P.regen : P.powerDraw, in: Circle())
+                    }.disabled(pin.optionID == nil || onSelect == nil)
+                }.annotationTitles(layers.racks.count > 3 ? .hidden : .visible)
+            }
+        }
+        .mapStyle(.standard(elevation: .flat))
+        .mapControls { }
+        .safeAreaInset(edge: .bottom) { DesignSystem.Dashboard.transparent.frame(height: bottomInset) }
+        .onAppear { center(animated: false) }
+        .onChange(of: recenter) { center(animated: true) }
+        .onChange(of: showPosition) { if showPosition { center(animated: false) } }
+        .onChange(of: camera) {
+            if tracking && (!position.positionedByUser || !interactive) { center(animated: true) }
         }
     }
 

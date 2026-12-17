@@ -27,6 +27,7 @@ final class MapLiveSession {
         }
         var pins: [StopNode] = []
         for rack in eligible {
+            guard rack.distanceMeters >= 40 else { continue }
             guard !pins.contains(where: { $0.coordinate.distance(to: rack.spot.coordinate) < 90 }) else { continue }
             let title = rack.spot.name ?? "Bike rack"
             let label = rack.spot.zoneRule == .dismount ? title + " · Dismount" : title
