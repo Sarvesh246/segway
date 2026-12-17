@@ -55,14 +55,14 @@ final class ScooterBLEConnectionManager {
         #if canImport(CoreBluetooth)
         guard !isConnecting else { return }
         appState.attachBLEActor(actor)
-        appState.lastBLEError = nil
+        appState.setBLEError(nil)
         link.onRSSI = { [weak appState] rssi in
-            appState?.ride.proximity.updateRSSI(rssi)
+            appState?.ride.proximity.ingestRSSI(rssi)
         }
 
         let credentials = KeychainCredentialStore.shared
         guard let pairing = try? credentials.loadBLEPairing() else {
-            appState.lastBLEError = "Missing BLE pairing credentials (ident & pwd). Import your QR payload first."
+            appState.setBLEError("Missing BLE pairing credentials (ident & pwd). Import your QR payload first.")
             appState.isCredentialImportPresented = true
             return
         }
@@ -84,7 +84,7 @@ final class ScooterBLEConnectionManager {
         }
 
         guard let targetID else {
-            appState.lastBLEError = "No Segway scooter found. Close the original Segway app and power on your scooter."
+            appState.setBLEError("No Segway scooter found. Close the original Segway app and power on your scooter.")
             return
         }
 
@@ -99,7 +99,7 @@ final class ScooterBLEConnectionManager {
             appState.handleBLEDisconnected(reason: describe(error))
         }
         #else
-        appState.lastBLEError = "CoreBluetooth is unavailable on this platform."
+        appState.setBLEError("CoreBluetooth is unavailable on this platform.")
         #endif
     }
 
@@ -117,8 +117,8 @@ final class ScooterBLEConnectionManager {
             while !Task.isCancelled {
                 guard let self, let appState else { return }
                 let session = await actor.session
-                let tx = await actor.handshake.txCounter
-                let rx = await actor.handshake.rxCounter
+                let tx = await actor.handshake.lastTX
+                let rx = await actor.handshake.lastRX
                 appState.updateBLECounters(tx: tx, rx: rx)
                 if session == nil {
                     if appState.isBLEConnected {

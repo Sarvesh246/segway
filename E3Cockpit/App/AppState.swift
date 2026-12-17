@@ -116,6 +116,10 @@ final class AppState {
         await bleManager.connect(to: deviceID, appState: self)
     }
 
+    func setBLEError(_ message: String?) {
+        lastBLEError = message
+    }
+
     func markBLEConnected() {
         isBLEConnected = true
         lastBLEError = nil
