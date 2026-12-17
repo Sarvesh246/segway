@@ -72,7 +72,7 @@ final class EnergyPredictorTests: XCTestCase {
     @MainActor
     func testProviderPreviewAndCopilotAgreement() async throws {
         let container = try ModelContainer(
-            for: IntelligenceProfile.self, TripRecord.self, ParkingSpotRecord.self,
+            for: IntelligenceProfile.self, TripRecord.self, ParkingSpot.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)
         )
         let context = ModelContext(container)
@@ -85,7 +85,7 @@ final class EnergyPredictorTests: XCTestCase {
         ride.refreshLiveRange()
 
         let handlers = CopilotToolHandlers(ride: ride, modelContext: context)
-        let toolRange = handlers.getPersonalizedRange(.init(mode: nil, reserve_pct: 15))
+        let toolRange = handlers.getPersonalizedRange(PersonalizedRangeArgs(mode: nil, reserve_pct: 15))
         XCTAssertEqual(try XCTUnwrap(ride.data.range.value?.realistic), try XCTUnwrap(toolRange.realisticMiles.value), accuracy: 0.01)
         XCTAssertEqual(try XCTUnwrap(toolRange.conservativeMiles.value), 12.277, accuracy: 0.01)
         XCTAssertEqual(try XCTUnwrap(toolRange.optimisticMiles.value), 18.416, accuracy: 0.01)
