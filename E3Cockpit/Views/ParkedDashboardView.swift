@@ -127,9 +127,15 @@ struct ParkedDashboardView: View {
                     }
                 }
                 Spacer()
-                Button { send?(.release) } label: {
-                    Text("Release to Segway App").foregroundStyle(P.powerDrawAccent).gloveTapTarget()
-                }.disabled(!data.stopped || send == nil)
+                if data.connected {
+                    Button { send?(.release) } label: {
+                        Text("Release to Segway App").foregroundStyle(P.powerDrawAccent).gloveTapTarget()
+                    }.disabled(!data.stopped || send == nil)
+                } else {
+                    Button { send?(.connectBLE) } label: {
+                        Text("Connect BLE").foregroundStyle(P.powerDrawAccent).gloveTapTarget()
+                    }.disabled(send == nil)
+                }
             }
             if !data.connected, data.parking != nil, onAttachRackPhoto != nil {
                 PhotosPicker(selection: $selectedPhoto, matching: .images) {

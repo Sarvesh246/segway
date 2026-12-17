@@ -13,6 +13,7 @@ final class AppState {
     let ride: CockpitRide
     private let credentials: KeychainCredentialStore
     private(set) var bleActor: ScooterBLEActor?
+    let bleManager = ScooterBLEConnectionManager()
 
     var isCockpitManuallyPresented = false
     var isPlannerPresented = false
@@ -78,6 +79,8 @@ final class AppState {
         case .copilot:
             guard !ride.data.moving else { return }
             isCopilotPresented = true
+        case .connectBLE:
+            Task { await connectBLE() }
         case .release:
             Task { await releaseToSegwayApp() }
         case .lock, .headlight, .mode, .chooseRGB:
@@ -107,6 +110,21 @@ final class AppState {
 
     func applyDatebookIntelligence(itinerary: DailyItineraryResult?, errand: CrossDayErrandPairing?) {
         ride.data.applyDatebookIntelligence(itinerary: itinerary, errand: errand)
+    }
+
+    func connectBLE(to deviceID: UUID? = nil) async {
+        await bleManager.connect(to: deviceID, appState: self)
+    }
+
+    func markBLEConnected() {
+        isBLEConnected = true
+        lastBLEError = nil
+        ride.data.connected = true
+    }
+
+    func updateBLECounters(tx: UInt16, rx: UInt16, at date: Date = .now) {
+        txCounter = .measured(tx, at: date)
+        rxCounter = .measured(rx, at: date)
     }
 
     func applyLiveTelemetry(_ telemetry: ScooterTelemetry, tx: UInt16? = nil, rx: UInt16? = nil, rttMs: Double? = nil) {

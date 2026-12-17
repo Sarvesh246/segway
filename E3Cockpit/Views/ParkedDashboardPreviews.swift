@@ -40,6 +40,7 @@ private struct ParkedPreview: View {
             case .mode(let mode): data.telemetry.rideMode = .measured(mode, at: .now)
             case .chargeGuard(let value): data.charging?.guardEnabled = value
             case .chooseRGB: data.telemetry.underglow = .measured(.init(red: 90, green: 120, blue: 255), at: .now)
+            case .connectBLE: data.connected = true
             case .release: data.connected = false
             default: message = "Preview only"
             }

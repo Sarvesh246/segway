@@ -59,11 +59,7 @@ struct RegisterLabView: View {
             .foregroundStyle(P.textPrimary)
             .navigationTitle("Register Lab")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
             .sheet(isPresented: $showImportSheet) {
                 CredentialImportSheet()
             }
@@ -100,11 +96,19 @@ struct RegisterLabView: View {
                 Text("Segway pause until \(until.formatted(date: .omitted, time: .shortened))")
                     .font(F.pill).foregroundStyle(P.caution).monospacedDigit()
             }
+            if let err = appState.lastBLEError {
+                Text(err).font(F.pill).foregroundStyle(P.caution)
+            }
             HStack(spacing: S.sm) {
-                labButton("Release to Segway App (5 min pause)", tint: P.powerDrawAccent) {
-                    Task { await appState.releaseToSegwayApp() }
+                if appState.isBLEConnected {
+                    labButton("Release to Segway App", tint: P.powerDrawAccent) { Task { await appState.releaseToSegwayApp() } }
+                        .disabled(appState.ride.data.moving)
+                } else {
+                    labButton(appState.bleManager.isConnecting ? "Connecting..." : "Connect BLE", tint: P.powerDrawAccent) {
+                        Task { await appState.connectBLE() }
+                    }
+                    .disabled(appState.bleManager.isConnecting)
                 }
-                .disabled(appState.ride.data.moving)
                 labButton("Import QR", tint: P.textPrimary) { showImportSheet = true }
             }
         }
@@ -195,13 +199,11 @@ struct RegisterLabView: View {
     }
 
     private func captureSnapshot(slot: String) {
-        guard appState.isBLEConnected else { return }
-        snapshotStatus = .unavailable(reason: "Snapshot \(slot) pending Phase 0 register reads")
+        if appState.isBLEConnected { snapshotStatus = .unavailable(reason: "Snapshot \(slot) pending Phase 0 register reads") }
     }
 
     private func runZeroStartProbe() {
-        guard !writeLocked else { return }
-        zeroStartResult = .unavailable(reason: "Zero-Start probe pending Phase 0 verification")
+        if !writeLocked { zeroStartResult = .unavailable(reason: "Zero-Start probe pending Phase 0 verification") }
     }
 
     private func prepareRepairStep2() {
@@ -241,7 +243,5 @@ struct RegisterLabView: View {
         }
     }
 
-    private func hex(_ data: Data) -> String {
-        data.isEmpty ? "—" : data.map { String(format: "%02X", $0) }.joined(separator: " ")
-    }
+    private func hex(_ data: Data) -> String { data.isEmpty ? "—" : data.map { String(format: "%02X", $0) }.joined(separator: " ") }
 }
