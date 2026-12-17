@@ -23,7 +23,7 @@ final class ScooterBLEConnectionManager {
         #if canImport(CoreBluetooth)
         let gattLink = CoreBluetoothGATTLink()
         self.link = gattLink
-        self.actor = ScooterBLEActor(link: gattLink, registers: .unverifiedEmpty)
+        self.actor = ScooterBLEActor(link: gattLink, registers: (try? RegisterMap.bundled()) ?? .unverifiedEmpty)
         gattLink.discovery.onUpdate = { [weak self] list in
             self?.discovered = list
         }
@@ -161,9 +161,7 @@ final class ScooterBLEConnectionManager {
         monitorTask = Task { [weak self, weak appState] in
             while !Task.isCancelled {
                 guard let self, let appState else { return }
-                let session = await actor.session
-                let tx = await actor.handshake.lastTX
-                let rx = await actor.handshake.lastRX
+                let (session, tx, rx, sample, rtt) = await actor.snapshot()
                 guard !Task.isCancelled else { return }
                 if session == nil {
                     if appState.isBLEConnected {
@@ -171,8 +169,13 @@ final class ScooterBLEConnectionManager {
                     }
                     return
                 }
-                appState.updateBLECounters(tx: tx, rx: rx)
-                try? await Task.sleep(for: .seconds(1))
+                guard appState.isBLEConnected else { return }
+                if sample != appState.ride.data.telemetry {
+                    appState.applyLiveTelemetry(sample, tx: tx, rx: rx, rttMs: rtt)
+                } else if tx != appState.txCounter.live || rx != appState.rxCounter.live {
+                    appState.updateBLECounters(tx: tx, rx: rx)
+                }
+                do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
             }
         }
     }

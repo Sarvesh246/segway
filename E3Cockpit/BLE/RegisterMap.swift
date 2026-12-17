@@ -48,21 +48,6 @@ struct RegisterKey<T: Sendable>: Sendable {
     }
 }
 
-extension RegisterKey where T == Double {
-    static var speedMPH: Self { Self(metric: "speed") }
-    static var voltage: Self { Self(metric: "voltage") }
-    static var currentAmps: Self { Self(metric: "current") }
-    static var powerWatts: Self { Self(metric: "power_watts") }
-    static var socPercent: Self { Self(metric: "soc") }
-    static var odometerMiles: Self { Self(metric: "odometer") }
-    static var batteryCelsius: Self { Self(metric: "temps") }
-    static var controllerCelsius: Self { Self(metric: "temps") }
-}
-
-extension RegisterKey where T == RideMode {
-    static var mode: Self { Self(metric: "ride_mode") }
-}
-
 extension RegisterKey where T == Bool {
     static var locked: Self { Self(metric: "lock") }
 }
@@ -72,7 +57,19 @@ extension RegisterKey where T == Int {
 }
 
 extension RegisterKey where T == [Double] {
-    static var cellsVolts: Self { Self(metric: "cell_group_voltages") }
+    static var cellsVolts: Self {
+        Self(metric: "cell_group_voltages", expected: .init(board: 7, register: 0xA0, length: 26)) { bytes in
+            var cells = [Double]()
+            for offset in stride(from: 0, to: bytes.count, by: 2) {
+                let millivolts = word(bytes.dropFirst(offset))
+                if millivolts == 0 && offset >= 20 { continue }
+                guard cells.count < 10, (1500...5000).contains(millivolts) else { throw RegisterError.invalidValue }
+                cells.append(Double(millivolts) / 1000)
+            }
+            guard cells.count == 10 else { throw RegisterError.invalidValue }
+            return cells
+        }
+    }
 }
 
 extension RegisterKey where T == String {
@@ -87,6 +84,13 @@ struct RegisterMap: Sendable {
     }
 
     private let byMetric: [String: [RegisterRow]]
+
+    static func bundled() throws -> RegisterMap {
+        guard let url = Bundle.main.url(forResource: "e3pro_registers", withExtension: "json") else {
+            throw RegisterError.unverified
+        }
+        return try RegisterMap(json: Data(contentsOf: url))
+    }
 
     static let unverifiedEmpty = RegisterMap(rows: [:])
 
@@ -115,11 +119,14 @@ struct RegisterMap: Sendable {
                 throw RegisterError.invalidAddress
             }
             let v = row.verification
-            guard v.method == "owner-confirmed-single-variable-diff",
+            let diff = v.method == "owner-confirmed-single-variable-diff" &&
+                v.before_hex.caseInsensitiveCompare(v.after_hex) != .orderedSame
+            let reference = v.method == "hardware-reference" &&
+                E3Reference.matches(row) && v.before_hex == v.after_hex
+            guard diff || reference,
                   !v.observed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   Self.isValidHex(v.before_hex, byteCount: Int(row.length)),
-                  Self.isValidHex(v.after_hex, byteCount: Int(row.length)),
-                  v.before_hex.caseInsensitiveCompare(v.after_hex) != .orderedSame else {
+                  Self.isValidHex(v.after_hex, byteCount: Int(row.length)) else {
                 throw RegisterError.unverified
             }
             let rawAddress = (UInt16(row.board) << 8) | UInt16(row.register)

@@ -43,7 +43,7 @@ struct CockpitInstruments: View {
 
     var body: some View {
         let speed = data.telemetry.speedMPH.displayed(connected: data.connected)
-        let mode = data.telemetry.rideMode.displayed(connected: data.connected)
+        let mode = data.telemetry.modeLabel.displayed(connected: data.connected)
         let charge = data.telemetry.stateOfChargePercent.displayed(connected: data.connected)
         let layout = expanded ? AnyLayout(VStackLayout(spacing: S.lg)) : AnyLayout(HStackLayout(spacing: S.md))
         layout {
@@ -56,7 +56,7 @@ struct CockpitInstruments: View {
                               systemImage: "battery.75percent").font(F.detail).foregroundStyle(charge.provenance.tint)
                     }
                     if expanded { Spacer(minLength: 0) }
-                    if let modeName = mode.value?.rawValue {
+                    if let modeName = mode.value {
                         Text("\(modeName.capitalized) · \(mode.provenance.hudLabel)").foregroundStyle(mode.provenance.tint)
                     }
                 }

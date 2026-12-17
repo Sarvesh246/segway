@@ -17,6 +17,8 @@ struct ParkedDashboardView: View {
     var openCockpit: (() -> Void)?
     var connecting = false
     var connectionMessage: String?
+    @State private var showLightInfo = false
+    @State private var showLockOptions = false
     @State private var taps = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var size
@@ -101,37 +103,47 @@ struct ParkedDashboardView: View {
 
     private var controls: some View {
         let count = size.isAccessibilitySize ? 2 : 4
-        let locked = data.connected ? t.isLocked.live : nil
-        let light = data.connected ? t.isHeadlightOn.live : nil
-        let mode = data.connected ? t.rideMode.live : nil
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: S.xs), count: count)) {
-            control(locked == true ? "Unlock" : "Lock", locked == true ? "lock.open" : "lock",
-                    locked.map { .lock(!$0) }, t.isLocked.displayed(connected: data.connected).provenance)
-            control("Headlight", "headlight.high.beam", light.map { .headlight(!$0) },
-                    t.isHeadlightOn.displayed(connected: data.connected).provenance, active: light == true)
-            control(mode?.rawValue.capitalized ?? "Mode", "speedometer", mode.map {
-                .mode($0 == .eco ? .drive : $0 == .drive ? .sport : .eco)
-            }, t.rideMode.displayed(connected: data.connected).provenance)
-            control("RGB", "lightbulb", .chooseRGB, t.underglow.displayed(connected: data.connected).provenance)
+            control("Lock", "lock", "Segway app") { showLockOptions = true }
+            control("Headlight", "headlight.high.beam", "On scooter") { showLightInfo = true }
+            control(t.modeLabel.live ?? "Mode", "speedometer", t.modeLabel.live == nil ? "Reading…" : "Live") {
+                if let openDrawer { openDrawer(.controls) } else { send?(.open(.controls)) }
+            }
+            control("RGB", "lightbulb", "Preview") {
+                if let openDrawer { openDrawer(.controls) } else { send?(.chooseRGB) }
+            }
         }
         .disabled(!data.stopped || send == nil)
+        .alert("Headlight", isPresented: $showLightInfo) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Use the button on the scooter to switch the headlight. This model did not report the lamp state over Bluetooth.")
+        }
+        .confirmationDialog("Use Segway Mobility to lock or unlock", isPresented: $showLockOptions,
+                            titleVisibility: .visible) {
+            Button("Release Bluetooth for 5 minutes") {
+                if data.stopped { send?(.release) }
+            }
+        } message: {
+            Text("This disconnects Segway + so you can open Segway Mobility. The lock stays as it is.")
+        }
     }
 
-    private func control(_ title: String, _ icon: String, _ intent: ParkedAction?,
-                         _ source: DataProvenance, active: Bool = false) -> some View {
+    private func control(_ title: String, _ icon: String, _ detail: String,
+                         action: @escaping () -> Void) -> some View {
         Button {
-            guard let intent, data.stopped, let send else { return }
+            guard data.stopped else { return }
             taps += 1
-            send(intent)
+            action()
         } label: {
             VStack(spacing: S.xs) {
-                Image(systemName: icon).font(F.reading).foregroundStyle(active ? P.powerDrawAccent : P.textPrimary)
+                Image(systemName: icon).font(F.reading).foregroundStyle(P.textPrimary)
                 Text(title).font(F.pill)
-                Text(source.hudLabel).font(F.pill).foregroundStyle(source.tint)
+                Text(detail).font(F.pill).foregroundStyle(P.textSecondary)
             }
             .frame(maxWidth: .infinity).gloveTapTarget().padding(.vertical, S.sm)
             .background(P.surface2, in: RoundedRectangle(cornerRadius: M.controlRadius))
-        }.disabled(intent == nil || !data.stopped || send == nil)
+        }
     }
 
     private var drawers: some View {

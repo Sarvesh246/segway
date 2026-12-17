@@ -1,4 +1,80 @@
 {
-  "status": "unverified-pending-phase0",
-  "registers": []
+  "status": "partially-verified",
+  "registers": [
+    {
+      "metric": "ride_mode",
+      "address": "0x2075",
+      "access": "read",
+      "provenance": "measured",
+      "board": 32,
+      "register": 117,
+      "length": 2,
+      "verification": {
+        "method": "owner-confirmed-single-variable-diff",
+        "observed": "Owner cycled Drive, Sport, Walk, Eco and back to Drive.",
+        "before_hex": "0100",
+        "after_hex": "0200"
+      }
+    },
+    {
+      "metric": "soc",
+      "address": "0x20B4",
+      "access": "read",
+      "provenance": "measured",
+      "board": 32,
+      "register": 180,
+      "length": 2,
+      "verification": {
+        "method": "hardware-reference",
+        "observed": "97 percent on both controller and BMS (078F).",
+        "before_hex": "6100",
+        "after_hex": "6100"
+      }
+    },
+    {
+      "metric": "speed",
+      "address": "0x20B5",
+      "access": "read",
+      "provenance": "measured",
+      "board": 32,
+      "register": 181,
+      "length": 2,
+      "verification": {
+        "method": "hardware-reference",
+        "observed": "Parked throughout the mode cycle. Nonzero scale needs road confirmation.",
+        "before_hex": "0000",
+        "after_hex": "0000"
+      }
+    },
+    {
+      "metric": "voltage",
+      "address": "0x078C",
+      "access": "read",
+      "provenance": "measured",
+      "board": 7,
+      "register": 140,
+      "length": 2,
+      "verification": {
+        "method": "hardware-reference",
+        "observed": "41.18 V cross-checked against ten cell groups.",
+        "before_hex": "1610",
+        "after_hex": "1610"
+      }
+    },
+    {
+      "metric": "cell_group_voltages",
+      "address": "0x07A0",
+      "access": "read",
+      "provenance": "measured",
+      "board": 7,
+      "register": 160,
+      "length": 26,
+      "verification": {
+        "method": "hardware-reference",
+        "observed": "Ten active groups followed by three zero slots, cross-checked against pack voltage.",
+        "before_hex": "1a10171014101710141016101410171014101510000000000000",
+        "after_hex": "1a10171014101710141016101410171014101510000000000000"
+      }
+    }
+  ]
 }

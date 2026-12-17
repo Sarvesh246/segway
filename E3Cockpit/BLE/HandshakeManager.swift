@@ -179,7 +179,7 @@ struct HandshakeManager: Sendable {
             fail()
             throw CryptoError.exhausted
         }
-        lastTX += 1
+        lastTX = (state == .ready ? max(lastTX, lastRX) : lastTX) + 1
         return lastTX
     }
 

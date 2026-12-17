@@ -1,4 +1,14 @@
 {
   "status": "awaiting-real-hardware-captures",
-  "vectors": []
+  "vectors": [],
+  "readings": {
+    "ride_mode": "0100",
+    "sport": "0200",
+    "walk": "0000",
+    "eco": "0300",
+    "soc": "6100",
+    "speed": "0000",
+    "voltage": "1610",
+    "cell_group_voltages": "1a10171014101710141016101410171014101510000000000000"
+  }
 }

@@ -79,9 +79,12 @@ final class AppState {
             Task { await connectBLE() }
         case .release:
             Task { await releaseToSegwayApp() }
-        case .lock, .headlight, .mode, .chooseRGB:
+        case .chooseRGB, .mode:
             guard !isWriteLocked else { return }
-            lastBLEError = "Verified BLE write paths are pending Phase 0 hardware confirmation."
+            activeDrawer = .controls
+        case .lock, .headlight:
+            guard !isWriteLocked else { return }
+            lastBLEError = "Use the scooter button for the headlight or Segway Mobility for the lock."
         case .chargeGuard(let enabled):
             guard !isWriteLocked else { return }
             ride.data.charging?.guardEnabled = enabled
@@ -130,15 +133,11 @@ final class AppState {
     func applyLiveTelemetry(_ telemetry: ScooterTelemetry, tx: UInt16? = nil, rx: UInt16? = nil, rttMs: Double? = nil) {
         let date = Date()
         isBLEConnected = true
-        lastBLEError = nil
         if let tx { txCounter = .measured(tx, at: date) }
         if let rx { rxCounter = .measured(rx, at: date) }
         if let rttMs { lastRTTMilliseconds = .measured(rttMs, at: date) }
         ride.data.connected = true
         ride.data.telemetry = telemetry
-        if let speed = telemetry.speedMPH.live, let bleActor {
-            Task { await bleActor.setRiding(speed > 0) }
-        }
     }
 
     func handleBLEDisconnected(at date: Date = .now, reason: String? = nil) {
@@ -213,6 +212,7 @@ final class AppState {
             controllerTemperatureCelsius: stale(t.controllerTemperatureCelsius),
             batteryTemperatureCelsius: stale(t.batteryTemperatureCelsius),
             rideMode: stale(t.rideMode),
+            walkMode: t.walkMode.map { stale($0) },
             isLocked: stale(t.isLocked),
             isHeadlightOn: stale(t.isHeadlightOn),
             underglow: stale(t.underglow),

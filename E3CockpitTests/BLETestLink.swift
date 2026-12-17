@@ -14,6 +14,9 @@ import Foundation
     private var repairPreAuth = false
     private var password = Data(0x10..<0x20)
     var current: UUID?
+    var useSharedCounter = false
+    var dropNextRead = false
+    var payloads: [UInt8: Data] = [:]
     var holdReplies = false
     var holdReady = false
     var holdClose = false
@@ -100,8 +103,14 @@ import Foundation
         case .auth: try send(BLETestData.reply(.auth, index: 1), session: session)
         case .read:
             guard pendingReply == nil, let length = request.payload.first else { throw FrameError.unexpectedReply }
+            if dropNextRead {
+                dropNextRead = false
+                try send(Frame(source: 0x21, destination: 0x3E, opcode: .notification,
+                               index: 0, payload: Data(repeating: 0, count: 4)), session: session)
+                return
+            }
             pendingReply = Frame(source: request.destination, destination: request.source, opcode: .readACK,
-                                 index: request.index, payload: Data(repeating: 7, count: Int(length)))
+                                 index: request.index, payload: payloads[request.index] ?? Data(repeating: 7, count: Int(length)))
             if !holdReplies { try flushReply() }
         default: throw FrameError.unexpectedReply
         }
@@ -116,7 +125,7 @@ import Foundation
 
     private func send(_ reply: Frame, session: UUID) throws {
         let legacy = reply.opcode == .preComm
-        if !legacy { lastRX += 1 }
+        if !legacy { lastRX = (useSharedCounter ? max(lastTX, lastRX) : lastRX) + 1 }
         let wire = try crypto.seal(codec.build(reply), using: context(legacy: legacy), counter: legacy ? 0 : lastRX)
         for chunk in try codec.fragments(wire, maxWriteBytes: 4) { emit(.received(chunk), for: session) }
     }

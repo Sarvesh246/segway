@@ -77,6 +77,8 @@ class Connection:
                 not (handshake_allowed or read_allowed)):
             raise RuntimeError("Blocked a command outside the Phase 0 allowlist.")
 
+        if read_allowed:
+            crypto.counter = max(crypto.counter, self.last_rx_counter)
         outbound = crypto.encrypt(request)
         tx_counter = crypto.counter
         with_response = "write-without-response" not in self.write_char.properties
@@ -98,6 +100,10 @@ class Connection:
                     ):
                         continue
                     plaintext, result = crypto.decrypt(encrypted)
+                    if (result == 0 and self.authenticated and
+                            plaintext[2:7] == bytes.fromhex("04213e2100")):
+                        self.last_rx_counter = rx_counter
+                        continue
                     if result == 0 and matches(plaintext):
                         self.last_rx_counter = rx_counter
                         return outbound, encrypted, plaintext

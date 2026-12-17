@@ -23,6 +23,12 @@ struct ControlsPresetsSheet: View {
 
     var body: some View {
         DrawerLayout(title: "Controls & Presets", moving: ride.data.moving) {
+            if let mode = ride.data.telemetry.modeLabel.live, ride.data.connected {
+                Section("Ride mode") {
+                    LabeledContent("Current mode", value: mode)
+                    Text("Change modes on the scooter. The live reading updates automatically.").drawerNote()
+                }.drawerRows()
+            }
             Section {
                 let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: DesignSystem.Spacing.md))
                 layout {
@@ -55,7 +61,7 @@ struct ControlsPresetsSheet: View {
                 }
             }.drawerRows()
 
-            Section("Dynamic telemetry underglow") {
+            Section("Underglow preview") {
                 Picker("Mode", selection: $glow) {
                     ForEach(Glow.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.inline)
@@ -71,17 +77,13 @@ struct ControlsPresetsSheet: View {
                         }
                     }
                 }
-                Button("Apply Underglow") {
-                    guard let target = targetUnderglow, ride.data.stopped else { return }
-                    Task { await ride.automation.syncDynamicUnderglow(target, ride: ride) }
-                }
-                .disabled(!ride.data.stopped || targetUnderglow == nil || ride.automation.isWritingRGB)
-                if targetUnderglow == nil { Text("Battery gauge needs a live charge reading.").drawerNote() }
-                if let underglowStatus {
-                    Text(underglowStatus).drawerNote()
-                }
-                Text("To protect flash memory, color changes require at least 30 seconds between writes. Repeated colors are skipped.")
-                    .drawerNote()
+                if let targetUnderglow {
+                    RoundedRectangle(cornerRadius: DesignSystem.Metrics.controlRadius)
+                        .fill(DesignSystem.Palette.underglow(targetUnderglow))
+                        .frame(height: DesignSystem.Metrics.minimumTouchTarget)
+                        .accessibilityLabel("Color preview")
+                } else { Text("Battery gauge needs a live charge reading.").drawerNote() }
+                Text("Colors are saved on this phone. Use Segway Mobility to change the scooter lights.").drawerNote()
             }.drawerRows()
 
             Section("Smart RSSI proximity unlock") {
@@ -145,18 +147,6 @@ struct ControlsPresetsSheet: View {
         case .blockedWhileMoving: "Preset changes require a confirmed stop."
         case .blockedDisconnected: "Saved locally. Connect scooter to write preset."
         case .readbackMismatch(let message): message
-        case nil: nil
-        }
-    }
-
-    private var underglowStatus: String? {
-        switch ride.automation.lastUnderglowOutcome {
-        case .written: "Underglow updated via BLE."
-        case .skippedUnchanged: "Skipped: color matches last written value."
-        case .skippedCooldown(let remaining): "Cooldown active: \(Int(ceil(remaining)))s remaining."
-        case .blockedWhileMoving: "Underglow changes require a confirmed stop."
-        case .blockedDisconnected: "Connect scooter to write underglow."
-        case .pendingHardwareVerification: "Underglow BLE write pending Phase 0 verification."
         case nil: nil
         }
     }

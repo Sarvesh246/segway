@@ -19,6 +19,7 @@ enum Opcode: UInt8, Sendable {
     case writeNR = 0x03
     case readACK = 0x04
     case writeACK = 0x05
+    case notification = 0x21
     case preComm = 0x5B
     case setPwd = 0x5C
     case auth = 0x5D

@@ -5,6 +5,7 @@ actor ScooterBLEActor {
         let id: UUID
         let request: Frame
         let fast: Bool
+        var retried = false
         let continuation: CheckedContinuation<Opened, any Error>
     }
 
@@ -21,9 +22,11 @@ actor ScooterBLEActor {
     }
 
     let link: any GATTLink
-    private let registers: RegisterMap
+    let registers: RegisterMap
+    var latest = ScooterTelemetry.unavailable(reason: "Waiting for scooter")
+    var roundTripMs: Double?
     private let crypto = DefaultEncryption2Crypto()
-    private let codec = DefaultNinebotFrameCodec()
+    let codec = DefaultNinebotFrameCodec()
     var handshake = HandshakeManager()
     private var assembler = FrameAssembler()
     let now: @Sendable () -> ContinuousClock.Instant
@@ -70,24 +73,6 @@ actor ScooterBLEActor {
         }
     }
 
-    func read<T: Sendable>(_ key: RegisterKey<T>) async -> ProvenancedValue<T> {
-        await read(key, session: session, fast: false)
-    }
-
-    func read<T: Sendable>(_ key: RegisterKey<T>, session expected: UUID?, fast: Bool) async -> ProvenancedValue<T> {
-        guard let expected, session == expected, handshake.state == .ready,
-              !fast || isRiding == true else { return .unavailable(reason: "Not ready") }
-        guard let row = try? registers.resolve(key) else { return .unavailable(reason: "Unverified register") }
-        let request = Frame(source: ScooterBLEConstants.app, destination: row.board,
-                            opcode: .read, index: row.register, payload: Data([row.length]))
-        if fast, inFlight?.pending.request == request || queue.contains(where: { $0.request == request }) {
-            return .unavailable(reason: "Read already pending")
-        }
-        guard let reply = try? await enqueue(request, fast: fast), session == expected,
-              let frame = try? codec.parse(reply.plain) else { return .unavailable(reason: "Read failed") }
-        return registers.decode(key, row: row, payload: frame.payload, at: Date())
-    }
-
     func setRiding(_ active: Bool) {
         isRiding = active
         if active {
@@ -98,6 +83,10 @@ actor ScooterBLEActor {
             queue.removeAll(where: \.fast)
             dropped.forEach { $0.continuation.resume(throwing: CancellationError()) }
         }
+    }
+
+    func hasPending(_ request: Frame) -> Bool {
+        inFlight?.pending.request == request || queue.contains { $0.request == request }
     }
 
     func enqueue(_ request: Frame, fast: Bool = false) async throws -> Opened {
@@ -193,36 +182,49 @@ actor ScooterBLEActor {
     private func receive(_ bytes: Data, session: UUID) {
         do {
             for wire in try assembler.append(bytes) {
-                guard let current = inFlight, current.reply == nil,
-                      current.chunks.isEmpty || (current.dispatching && current.chunks.count == 1) else { continue }
+                guard inFlight != nil || handshake.state == .ready else { continue }
                 try codec.validateWire(wire)
                 let opened: Opened
                 do { opened = try crypto.open(wire, using: handshake.context(), lastRX: handshake.lastRX) }
                 catch CryptoError.replay { continue }
                 catch CryptoError.wrongMode { continue }
                 let frame = try codec.parse(opened.plain)
-                guard current.pending.request.matchesReply(frame) else { continue }
+                if handshake.state == .ready, frame.opcode == .notification,
+                   frame.source == ScooterBLEConstants.ble, frame.destination == ScooterBLEConstants.app,
+                   frame.index == 0, frame.payload.count == 4 {
+                    try handshake.commitReadRX(opened.counter)
+                    continue
+                }
+                guard let current = inFlight, current.reply == nil,
+                      current.chunks.isEmpty || (current.dispatching && current.chunks.count == 1),
+                      current.pending.request.matchesReply(frame) else { continue }
+                if handshake.state == .ready { try handshake.commitReadRX(opened.counter) }
                 inFlight?.reply = opened
                 advanceWrite(session)
-                break
             }
         } catch { invalidateSession(error) }
     }
 
     private func completeRequest(_ reply: Opened) {
         guard let current = inFlight else { return }
-        do {
-            let ready = handshake.state == .ready
-            if ready { try handshake.commitReadRX(reply.counter) }
-            inFlight = nil
-            current.timer.cancel()
-            current.pending.continuation.resume(returning: reply)
-            if ready { pumpQueue() }
-        } catch { invalidateSession(error) }
+        inFlight = nil
+        current.timer.cancel()
+        current.pending.continuation.resume(returning: reply)
+        if handshake.state == .ready { pumpQueue() }
     }
 
     private func expireRequest(_ id: UUID) {
-        if inFlight?.pending.id == id { invalidateSession(BLEError.timeout) }
+        guard let current = inFlight, current.pending.id == id else { return }
+        // A status notification can consume the same counter as a read. Retry only
+        // after every fragment was sent and acknowledged, with a fresh TX counter.
+        if current.pending.request.opcode == .read, current.chunks.isEmpty,
+           !current.dispatching, !current.awaitingACK, !current.blocked, !current.pending.retried {
+            inFlight = nil
+            var retry = current.pending
+            retry.retried = true
+            queue.insert(retry, at: 0)
+            pumpQueue()
+        } else { invalidateSession(BLEError.timeout) }
     }
 
     private func cancelRequest(_ id: UUID) {
@@ -232,6 +234,8 @@ actor ScooterBLEActor {
     }
 
     func drainRequests(_ error: any Error) {
+        latest = .unavailable(reason: "Disconnected")
+        roundTripMs = nil
         assembler.reset()
         currentNonceDomain = nil
         let current = inFlight

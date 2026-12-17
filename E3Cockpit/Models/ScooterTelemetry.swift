@@ -20,6 +20,11 @@ struct ScooterTelemetry: Codable, Equatable, Sendable {
     var controllerTemperatureCelsius: ProvenancedValue<Double>
     var batteryTemperatureCelsius: ProvenancedValue<Double>
     var rideMode: ProvenancedValue<RideMode>
+    var walkMode: ProvenancedValue<Bool>? = nil
+    var modeLabel: ProvenancedValue<String> {
+        if let walkMode, walkMode.value == true { return walkMode.map { _ in "Walk" } }
+        return rideMode.map { $0.rawValue.capitalized }
+    }
     var isLocked: ProvenancedValue<Bool>
     var isHeadlightOn: ProvenancedValue<Bool>
     var underglow: ProvenancedValue<RGBUnderglow>
