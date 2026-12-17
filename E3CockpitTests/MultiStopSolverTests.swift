@@ -1,3 +1,4 @@
+import Synchronization
 import XCTest
 @testable import E3Cockpit
 
@@ -6,16 +7,16 @@ final class MultiStopSolverTests: XCTestCase {
     private typealias F = Phase5Fixture
 
     func testGoogleDetourPlacesFieldMaskExcludesEnterpriseFields() async throws {
-        var capturedMask: String?
+        let capturedMask = Mutex<String?>(nil)
         let payload = """
         {"places":[{"id":"p1","displayName":{"text":"Quad Coffee"},"location":{"latitude":30.615,"longitude":-96.342},"types":["coffee_shop"]}]}
         """.data(using: .utf8)!
         let client = GoogleDetourPlacesClient(key: "test-key") { request in
-            capturedMask = request.value(forHTTPHeaderField: "X-Goog-FieldMask")
+            capturedMask.withLock { $0 = request.value(forHTTPHeaderField: "X-Goog-FieldMask") }
             return NavigationHTTPResponse(data: payload, statusCode: 200, headers: [:])
         }
         _ = try await client.search(query: DetourQuery(category: .coffee), near: F.origin)
-        let fields = Set((capturedMask ?? "").split(separator: ",").map(String.init))
+        let fields = Set(capturedMask.withLock { $0 ?? "" }.split(separator: ",").map(String.init))
         XCTAssertEqual(fields, ["places.id", "places.displayName", "places.location", "places.types"])
         for enterprise in ["rating", "userRatingCount", "regularOpeningHours", "priceLevel", "nationalPhoneNumber", "websiteUri"] {
             XCTAssertFalse(fields.contains(enterprise), "Unexpected enterprise field: \(enterprise)")
