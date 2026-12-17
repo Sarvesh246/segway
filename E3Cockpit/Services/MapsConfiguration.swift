@@ -108,7 +108,7 @@ final class MapsState {
     }
 
     func remove() {
-        try? store.delete(for: .googleMapsAPIKey)
+        try? store.delete(.googleMapsAPIKey)
         refresh()
         needsRestartForNewKey = isSDKActive
     }
