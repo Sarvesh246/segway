@@ -173,8 +173,8 @@ struct HandshakeManager: Sendable {
             }
             phaseTXReserved = true
         case (.ready, .read): break
-        case (.ready, .writeNR):
-            guard frame.isConfirmedDriveAmbientWrite else { throw HandshakeError.invalidState }
+        case (.ready, .writeNR), (.ready, .openAcc):
+            guard frame.isAllowedControlWrite else { throw HandshakeError.invalidState }
         default: throw HandshakeError.invalidState
         }
         guard lastTX < UInt16.max, lastRX < UInt16.max else {

@@ -37,5 +37,7 @@ final class AppStateTests: XCTestCase {
         let rgb = RGBUnderglow(red: 96, green: 165, blue: 250)
         let t0 = Date(timeIntervalSince1970: 1_000)
         XCTAssertTrue(appState.canWriteRGB(rgb, now: t0))
+        XCTAssertFalse(ParkedAction.Drawer.homeCases.contains(.developer))
+        XCTAssertTrue(ParkedAction.Drawer.homeCases.contains(.settings))
     }
 }

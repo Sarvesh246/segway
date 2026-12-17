@@ -65,7 +65,7 @@ struct CockpitHUDView: View {
         HStack(spacing: S.sm) {
             if let stop = ride.stop {
                 let turn = stop.leg.turn
-                Image(systemName: stop.walking ? "figure.walk" : turn.value?.symbol ?? "bicycle")
+                Image(systemName: stop.walking ? "figure.walk" : turn.value?.symbol ?? "scooter")
                     .font(F.instrument).foregroundStyle(stop.walking ? P.regen : P.powerDraw)
                 VStack(alignment: .leading, spacing: S.xs) {
                     Text(stop.walking ? "Walk to \(stop.destination)" :
@@ -77,7 +77,7 @@ struct CockpitHUDView: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: S.xs) {
-                    Label("Free ride", systemImage: "bicycle").font(F.reading)
+                    Label("Free ride", systemImage: "scooter").font(F.reading)
                     Text(ride.data.connected ? "E3 Pro connected" : "Scooter disconnected")
                         .font(F.pill).foregroundStyle(P.textSecondary)
                 }

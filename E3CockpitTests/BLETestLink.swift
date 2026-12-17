@@ -27,6 +27,8 @@ import Foundation
     var canWrite = true
     var fixedChallenge: Data?
     var expectRepairOnNextConnection = false
+    var silentBoards: Set<UInt8> = []
+    var openAccWakesPayload: Data?
     private(set) var rejectedWrites = 0
     private(set) var failure: (any Error)?
     private(set) var connections: [UUID] = []
@@ -106,6 +108,7 @@ import Foundation
         case .auth: try send(BLETestData.reply(.auth, index: 1), session: session)
         case .read:
             guard pendingReply == nil, let length = request.payload.first else { throw FrameError.unexpectedReply }
+            if silentBoards.contains(request.destination) { return }
             if dropNextRead {
                 dropNextRead = false
                 try send(Frame(source: 0x21, destination: 0x3E, opcode: .notification,
@@ -121,11 +124,19 @@ import Foundation
             writeNRFrames.append(request)
             if ignoreNextWriteNR {
                 ignoreNextWriteNR = false
-            } else if request.destination == ScooterBLEConstants.controller,
-                      request.index == 0x8B, request.payload.count == 2 {
-                boardPayloads[0x208B] = request.payload
-                payloads[0x8B] = request.payload
+            } else if (request.destination == ScooterBLEConstants.controller || request.destination == ScooterBLEConstants.ble),
+                      request.payload.count == 2 {
+                let key = (UInt16(request.destination) << 8) | UInt16(request.index)
+                boardPayloads[key] = request.payload
+                payloads[request.index] = request.payload
             }
+        case .openAcc:
+            silentBoards.remove(ScooterBLEConstants.controller)
+            if let wakeSoC = openAccWakesPayload {
+                boardPayloads[0x20B4] = wakeSoC
+            }
+            try send(Frame(source: request.destination, destination: request.source, opcode: .openAcc,
+                           index: request.index, payload: Data()), session: session)
         default: throw FrameError.unexpectedReply
         }
     }

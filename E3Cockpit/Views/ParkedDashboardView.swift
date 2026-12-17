@@ -17,16 +17,19 @@ struct ParkedDashboardView: View {
     var openCockpit: (() -> Void)?
     var connecting = false
     var connectionMessage: String?
-    @State private var showLightInfo = false
-    @State private var showLockOptions = false
+    var toggleAmbient: (() -> Void)? = nil
+    var toggleTailLight: (() -> Void)? = nil
     @State private var taps = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var size
     private var t: ScooterTelemetry { data.telemetry }
     private var soc: ProvenancedValue<Double> { t.stateOfChargePercent.displayed(connected: data.connected) }
+    private var isStandby: Bool { data.connected && t.isScooterAwake.live == false }
     private var effectsDetail: String {
-        if t.ambient.enabled.live == false { return "Off" }
-        return t.ambient.drive.live?.label ?? "Reading…"
+        if t.ambient.enabled.live == true {
+            return t.ambient.drive.live?.label ?? "On"
+        }
+        return t.ambient.enabled.live == false ? "Off" : "Lights"
     }
 
     var body: some View {
@@ -64,10 +67,17 @@ struct ParkedDashboardView: View {
     private var hero: some View {
         VStack(spacing: S.xs) {
             HStack {
-                Text("E3 Pro").font(F.reading)
+                Text("Segway E3 Pro").font(F.reading)
                 Spacer()
-                if soc.value != nil { ProvenancePill(source: soc.provenance) }
-                else { Text(data.connected ? "Connected" : "Offline").font(F.pill).foregroundStyle(P.textSecondary) }
+                if isStandby {
+                    Text("Standby").font(F.pill).foregroundStyle(P.caution)
+                        .padding(.horizontal, S.sm).padding(.vertical, S.xs)
+                        .background(P.surface2, in: M.capsule)
+                } else if soc.value != nil {
+                    ProvenancePill(source: soc.provenance)
+                } else {
+                    Text(data.connected ? "Connected" : "Offline").font(F.pill).foregroundStyle(P.textSecondary)
+                }
             }
             ZStack {
                 Image(t.isHeadlightOn.live == true && data.connected ? "e3pro_headlight" : "e3pro_base")
@@ -86,11 +96,11 @@ struct ParkedDashboardView: View {
             .frame(maxWidth: .infinity)
             .overlay(alignment: .bottomLeading) {
                 if let locked = t.isLocked.value {
-                    let reading = t.isLocked.displayed(connected: data.connected)
                     Label(locked ? "Locked" : "Unlocked", systemImage: locked ? "lock.fill" : "lock.open")
                         .font(F.pill)
-                        .foregroundStyle(reading.provenance.isStale ? P.staleText : P.textPrimary)
-                        .provenancePill(for: reading)
+                        .foregroundStyle(data.connected ? P.textPrimary : P.staleText)
+                        .padding(.horizontal, S.sm).padding(.vertical, S.xs)
+                        .background(P.surface2, in: M.capsule)
                 }
             }
             .overlay(alignment: .bottomTrailing) {
@@ -106,30 +116,67 @@ struct ParkedDashboardView: View {
     }
 
     private var controls: some View {
-        let count = size.isAccessibilitySize ? 2 : 4
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: S.xs), count: count)) {
-            control("Lock", "lock", "Segway app") { showLockOptions = true }
-            control("Headlight", "headlight.high.beam", "On scooter") { showLightInfo = true }
-            control(t.modeLabel.live ?? "Mode", "speedometer", t.modeLabel.live == nil ? "Reading…" : "Live") {
-                if let openDrawer { openDrawer(.controls) } else { send?(.open(.controls)) }
-            }
-            control("Effects", "sparkles", effectsDetail) {
-                if let openDrawer { openDrawer(.controls) } else { send?(.chooseRGB) }
+        Group {
+            if isStandby {
+                Button {
+                    taps += 1
+                    send?(.wake)
+                } label: {
+                    Label("Turn On Scooter", systemImage: "power")
+                        .font(F.detail)
+                        .frame(maxWidth: .infinity).gloveTapTarget()
+                        .foregroundStyle(P.canvas)
+                        .background(P.powerDraw, in: RoundedRectangle(cornerRadius: M.controlRadius))
+                }
+                .disabled(send == nil)
+            } else {
+                let count = size.isAccessibilitySize ? 2 : 4
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: S.xs), count: count)) {
+                    modeControl
+                    control(t.isLocked.live == true ? "Unlock" : "Lock",
+                            t.isLocked.live == true ? "lock.fill" : "lock.open",
+                            t.isLocked.live == true ? "Locked" : (t.isLocked.live == false ? "Unlocked" : "Tap")) {
+                        send?(.lock(!(t.isLocked.live ?? false)))
+                    }
+                    control("Lights", t.ambient.enabled.live == true ? "sparkles" : "lightbulb", effectsDetail) {
+                        if let toggleAmbient { toggleAmbient() }
+                        else if let openDrawer { openDrawer(.controls) }
+                        else { send?(.open(.controls)) }
+                    }
+                    control("Tail", "light.max",
+                            t.tailLightMode.live?.label ?? "Controls") {
+                        if let toggleTailLight { toggleTailLight() }
+                        else if let openDrawer { openDrawer(.controls) }
+                        else { send?(.open(.controls)) }
+                    }
+                }
+                .disabled(!data.stopped || send == nil)
             }
         }
-        .disabled(!data.stopped || send == nil)
-        .alert("Headlight", isPresented: $showLightInfo) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Use the button on the scooter to switch the headlight. This model did not report the lamp state over Bluetooth.")
-        }
-        .confirmationDialog("Use Segway Mobility to lock or unlock", isPresented: $showLockOptions,
-                            titleVisibility: .visible) {
-            Button("Release Bluetooth for 5 minutes") {
-                if data.stopped { send?(.release) }
+    }
+
+    private var modeControl: some View {
+        Menu {
+            ForEach(RideMode.allCases, id: \.self) { mode in
+                Button {
+                    taps += 1
+                    send?(.mode(mode))
+                } label: {
+                    Label(mode.rawValue.capitalized,
+                          systemImage: t.rideMode.live == mode ? "checkmark" : "speedometer")
+                }
             }
-        } message: {
-            Text("This disconnects Segway + so you can open Segway Mobility. The lock stays as it is.")
+            if let openDrawer {
+                Button("All Controls & Effects…") { openDrawer(.controls) }
+            }
+        } label: {
+            VStack(spacing: S.xs) {
+                Image(systemName: "speedometer").font(F.reading).foregroundStyle(P.textPrimary)
+                Text(t.modeLabel.live ?? "Mode").font(F.pill).lineLimit(1)
+                Text("Switch").font(F.pill).foregroundStyle(P.powerDrawAccent).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity).gloveTapTarget().padding(.vertical, S.sm)
+            .background(P.surface2, in: RoundedRectangle(cornerRadius: M.controlRadius))
         }
     }
 
@@ -142,8 +189,8 @@ struct ParkedDashboardView: View {
         } label: {
             VStack(spacing: S.xs) {
                 Image(systemName: icon).font(F.reading).foregroundStyle(P.textPrimary)
-                Text(title).font(F.pill)
-                Text(detail).font(F.pill).foregroundStyle(P.textSecondary)
+                Text(title).font(F.pill).lineLimit(1)
+                Text(detail).font(F.pill).foregroundStyle(P.textSecondary).lineLimit(1)
             }
             .frame(maxWidth: .infinity).gloveTapTarget().padding(.vertical, S.sm)
             .background(P.surface2, in: RoundedRectangle(cornerRadius: M.controlRadius))
@@ -152,7 +199,7 @@ struct ParkedDashboardView: View {
 
     private var drawers: some View {
         VStack(spacing: S.xs) {
-            ForEach(ParkedAction.Drawer.allCases, id: \.self) { row in
+            ForEach(ParkedAction.Drawer.homeCases, id: \.self) { row in
                 Button {
                     if row == .planner, let openPlanner { openPlanner() }
                     else if row != .planner, let openDrawer { openDrawer(row) }

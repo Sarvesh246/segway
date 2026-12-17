@@ -40,7 +40,7 @@ struct CredentialImportSheet: View {
             .scrollIndicators(.hidden)
             .background(P.canvas.ignoresSafeArea())
             .foregroundStyle(P.textPrimary)
-            .navigationTitle("Import BLE Credentials")
+            .navigationTitle("Pair Your Scooter")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -57,9 +57,9 @@ struct CredentialImportSheet: View {
 
     private var scannerCard: some View {
         VStack(alignment: .leading, spacing: S.sm) {
-            Text("QR Code Scanner")
+            Text("Scan Pairing QR Code")
                 .font(F.reading)
-            Text("Scan your pairing QR code or paste the credentials link below.")
+            Text("Scan your scooter pairing QR code once. After pairing, Segway + connects automatically whenever you open the app.")
                 .font(F.pill)
                 .foregroundStyle(P.textSecondary)
             if cameraAuthorized && scannerActive {

@@ -55,7 +55,15 @@ struct RootView: View {
                     },
                     openCockpit: { appState.presentCockpit() },
                     connecting: appState.bleManager.isConnecting,
-                    connectionMessage: appState.lastBLEError
+                    connectionMessage: appState.lastBLEError,
+                    toggleAmbient: {
+                        let current = ride.data.telemetry.ambient.enabled.live ?? false
+                        Task { _ = await appState.setAmbientEnabled(!current) }
+                    },
+                    toggleTailLight: {
+                        let next: TailLightMode = ride.data.telemetry.tailLightMode.live == .alwaysOn ? .flashing : .alwaysOn
+                        Task { _ = await appState.setTailLightMode(next) }
+                    }
                 )
                 .modifier(ScooterPicker(appState: appState, inLab: false))
                 .sheet(isPresented: $appState.isCopilotPresented) {
@@ -73,11 +81,17 @@ struct RootView: View {
                         ControlsPresetsSheet(
                             ride: ride,
                             applyDriveEffect: { await appState.applyDriveAmbientEffect($0) },
+                            applyAmbientEffect: { effect, mode in await appState.setAmbientEffect(effect, for: mode) },
+                            applyAmbientEnabled: { await appState.setAmbientEnabled($0) },
+                            applyRideMode: { await appState.setRideMode($0) },
+                            applyTailLightMode: { await appState.setTailLightMode($0) },
+                            applyScooterSetting: { index, value in await appState.writeScooterSetting(index: index, value: value) },
                             cooldownRemaining: { await appState.ambientCooldownRemaining() }
                         )
                     case .battery: BatteryHealthView(ride: ride)
                     case .history: IntelligenceDashboardView(ride: ride)
                     case .planner: MultiStopPlannerSheet(ride: ride)
+                    case .settings: SettingsSheet(appState: appState)
                     case .developer: RegisterLabView(appState: appState)
                     }
                 }
@@ -92,6 +106,9 @@ struct RootView: View {
                 provider = CopilotProvider(ride: ride, context: context)
                 provider?.connect()
             }
+        }
+        .task {
+            await appState.autoConnectIfReady()
         }
         .onChange(of: ride.guidanceID) { _, id in
             if id != nil {

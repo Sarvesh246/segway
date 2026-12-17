@@ -32,6 +32,7 @@ actor ScooterBLEActor {
     private var currentNonceDomain: Data?
     var queue: [BLEPendingRequest] = []
     var inFlight: BLEInFlightRequest?
+    var consecutiveReadTimeouts = 0
 
     init(link: any GATTLink, registers: RegisterMap,
          now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
@@ -79,12 +80,14 @@ actor ScooterBLEActor {
     func pumpQueue() {
         guard inFlight == nil, !queue.isEmpty, let session else { return }
         let pending = queue.removeFirst()
-        if pending.request.opcode == .writeNR {
-            guard handshake.state == .ready, hasFreshZeroSpeed else {
+        if pending.request.opcode == .writeNR || pending.request.opcode == .openAcc {
+            let bleCommand = pending.request.destination == ScooterBLEConstants.ble
+            let standbySafe = bleCommand && latest.isScooterAwake.live == false && isRiding != true
+            guard handshake.state == .ready, (hasFreshZeroSpeed || standbySafe) else {
                 pending.wait.resume(throwing: AmbientDispatchError.movingOrStaleSpeed)
                 pumpQueue(); return
             }
-            guard latest.ambient.enabled.live == true else {
+            if pending.request.isAmbientEffectWrite, latest.ambient.enabled.live != true {
                 pending.wait.resume(throwing: AmbientDispatchError.masterDisabled)
                 pumpQueue(); return
             }
@@ -169,12 +172,20 @@ actor ScooterBLEActor {
         do {
             for wire in try assembler.append(bytes) {
                 guard inFlight != nil || handshake.state == .ready else { continue }
-                try codec.validateWire(wire)
                 let opened: Opened
-                do { opened = try crypto.open(wire, using: handshake.context(), lastRX: handshake.lastRX) }
-                catch CryptoError.replay { continue }
-                catch CryptoError.wrongMode { continue }
+                do {
+                    try codec.validateWire(wire)
+                    opened = try crypto.open(wire, using: handshake.context(), lastRX: handshake.lastRX)
+                } catch CryptoError.replay, CryptoError.wrongMode { continue }
+                catch {
+                    if handshake.state != .ready { continue }
+                    throw error
+                }
                 let frame = try codec.parse(opened.plain)
+                if handshake.state == .awaitingPreComm,
+                   frame.source == ScooterBLEConstants.app, frame.opcode == .preComm {
+                    throw HandshakeError.rejected
+                }
                 if handshake.state == .ready, frame.opcode == .notification,
                    frame.source == ScooterBLEConstants.ble, frame.destination == ScooterBLEConstants.app,
                    frame.index == 0, frame.payload.count == 4 {
@@ -193,6 +204,7 @@ actor ScooterBLEActor {
 
     private func completeRequest(_ reply: Opened) {
         guard let current = inFlight else { return }
+        consecutiveReadTimeouts = 0
         inFlight = nil; current.timer.cancel()
         if case .opened(let c) = current.pending.wait { c.resume(returning: reply) }
         if handshake.state == .ready { pumpQueue() }
@@ -200,6 +212,7 @@ actor ScooterBLEActor {
 
     private func completeWriteOnly() {
         guard let current = inFlight else { return }
+        consecutiveReadTimeouts = 0
         inFlight = nil; current.timer.cancel()
         if case .writeOnly(let c) = current.pending.wait { c.resume() }
         if handshake.state == .ready { pumpQueue() }
@@ -207,20 +220,26 @@ actor ScooterBLEActor {
 
     private func expireRequest(_ id: UUID) {
         guard let current = inFlight, current.pending.id == id else { return }
-        // A status notification can consume the same counter as a read. Retry only
-        // after every fragment was sent and acknowledged, with a fresh TX counter.
-        if current.pending.request.opcode == .read, current.chunks.isEmpty,
-           !current.dispatching, !current.awaitingACK, !current.blocked, !current.pending.retried {
+        let op = current.pending.request.opcode
+        let cleanWrite = current.chunks.isEmpty && !current.dispatching && !current.awaitingACK && !current.blocked
+        if op == .read && cleanWrite && !current.pending.retried {
             inFlight = nil
             var retry = current.pending
             retry.retried = true
             queue.insert(retry, at: 0)
+            pumpQueue()
+        } else if cleanWrite && handshake.state == .ready &&
+                    (op == .openAcc || (op == .read && consecutiveReadTimeouts < 5)) {
+            if op == .read { consecutiveReadTimeouts += 1 }
+            inFlight = nil; current.timer.cancel()
+            current.pending.wait.resume(throwing: BLEError.timeout)
             pumpQueue()
         } else { invalidateSession(BLEError.timeout) }
     }
 
     func drainRequests(_ error: any Error) {
         latest = .unavailable(reason: "Disconnected")
+        consecutiveReadTimeouts = 0
         roundTripMs = nil; assembler.reset(); currentNonceDomain = nil
         let current = inFlight; let pending = queue
         inFlight = nil; queue.removeAll()

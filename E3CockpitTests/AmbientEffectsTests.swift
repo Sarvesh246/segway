@@ -48,7 +48,7 @@ final class AmbientEffectsTests: XCTestCase {
         return (actor, link)
     }
 
-    func testHandshakeRestrictsWriteNRToDriveAmbientOnly() throws {
+    func testHandshakeAllowlistsValidatedControlWritesOnly() throws {
         var handshake = HandshakeManager()
         let pre = try handshake.begin(BLETestData.pairing)
         _ = try handshake.reserveTX(for: pre)
@@ -56,16 +56,30 @@ final class AmbientEffectsTests: XCTestCase {
         _ = try handshake.reserveTX(for: auth)
         XCTAssertNil(try handshake.accept(BLETestData.reply(.auth, index: 1), counter: 2))
 
-        let valid = Frame(source: 0x3E, destination: 0x20, opcode: .writeNR, index: 0x8B, payload: Data([3, 0]))
-        XCTAssertEqual(try handshake.reserveTX(for: valid), 3)
-
-        let invalidTargets: [Frame] = [
+        let allowed: [Frame] = [
+            Frame(source: 0x3E, destination: 0x20, opcode: .writeNR, index: 0x8B, payload: Data([3, 0])),
             Frame(source: 0x3E, destination: 0x20, opcode: .writeNR, index: 0x8A, payload: Data([1, 0])),
             Frame(source: 0x3E, destination: 0x20, opcode: .writeNR, index: 0x8C, payload: Data([3, 0])),
             Frame(source: 0x3E, destination: 0x20, opcode: .writeNR, index: 0x8D, payload: Data([1, 0])),
+            Frame(source: 0x3E, destination: 0x20, opcode: .writeNR, index: 0x75, payload: Data([2, 0])),
+            Frame(source: 0x3E, destination: 0x20, opcode: .writeNR, index: 0x7A, payload: Data([1, 0])),
+            Frame(source: 0x3E, destination: 0x20, opcode: .writeNR, index: 0x70, payload: Data([1])),
             Frame(source: 0x3E, destination: 0x21, opcode: .writeNR, index: 0x1C, payload: Data([1, 0])),
+            Frame(source: 0x3E, destination: 0x21, opcode: .openAcc, index: 0x01, payload: Data())
+        ]
+        var expectedCounter: UInt16 = 3
+        for valid in allowed {
+            XCTAssertEqual(try handshake.reserveTX(for: valid), expectedCounter)
+            expectedCounter += 1
+        }
+
+        let invalidTargets: [Frame] = [
+            Frame(source: 0x3E, destination: 0x20, opcode: .writeNR, index: 0x99, payload: Data([1, 0])),
             Frame(source: 0x3E, destination: 0x20, opcode: .writeNR, index: 0x8B, payload: Data([4, 0])),
             Frame(source: 0x3E, destination: 0x20, opcode: .writeNR, index: 0x8B, payload: Data([0, 0])),
+            Frame(source: 0x3E, destination: 0x20, opcode: .writeNR, index: 0x75, payload: Data([4, 0])),
+            Frame(source: 0x3E, destination: 0x20, opcode: .writeNR, index: 0x8D, payload: Data([2, 0])),
+            Frame(source: 0x3E, destination: 0x21, opcode: .openAcc, index: 0x01, payload: Data([1])),
             Frame(source: 0x3E, destination: 0x20, opcode: .write, index: 0x8B, payload: Data([3, 0]))
         ]
         for bad in invalidTargets {
@@ -170,6 +184,32 @@ final class AmbientEffectsTests: XCTestCase {
         XCTAssertEqual(second, .skippedDuplicate)
         if let session = link.current { link.emit(.wrote, for: session) }
         _ = await first.value
+        await actor.releaseToSegwayApp()
+    }
+
+    @MainActor
+    func testRideModeTailLightAndAmbientMasterConfirmViaReadback() async throws {
+        let suite = makeSuite()
+        let (actor, _) = try await connectedActor(suite: suite, drive: 2, enabled: 0)
+
+        let masterOn = await actor.setAmbientEnabled(true, readbackDelay: .milliseconds(10))
+        if case .confirmed(let state, _) = masterOn {
+            XCTAssertEqual(state, "On")
+        } else {
+            XCTFail("Expected confirmed ambient master on, got \(masterOn)")
+        }
+        let sport = await actor.setRideMode(.sport, readbackDelay: .milliseconds(10))
+        if case .confirmed(let modeLabel, _) = sport {
+            XCTAssertEqual(modeLabel, "Sport")
+        } else {
+            XCTFail("Expected confirmed sport mode, got \(sport)")
+        }
+        let tail = await actor.setTailLightMode(.alwaysOn, readbackDelay: .milliseconds(10))
+        if case .confirmed(let label, _) = tail {
+            XCTAssertEqual(label, "Always On")
+        } else {
+            XCTFail("Expected confirmed tail light, got \(tail)")
+        }
         await actor.releaseToSegwayApp()
     }
 }

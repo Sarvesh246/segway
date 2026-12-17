@@ -74,16 +74,21 @@ extension ProvenancedValue {
 }
 
 enum ParkedAction {
-    case connectBLE, release, lock(Bool), headlight(Bool), mode(RideMode), chooseRGB
+    case connectBLE, release, lock(Bool), headlight(Bool), mode(RideMode), chooseRGB, wake
     case chargeGuard(Bool), tonight, walkBack(ParkedCardItem), reviewErrand, copilot
     case open(Drawer)
 
     enum Drawer: String, CaseIterable {
         case planner = "Map & Trip Planner"
-        case controls = "Controls & Presets"
+        case controls = "Scooter Controls & Lights"
         case battery = "Battery & Charging"
-        case history = "Personal Intelligence & History"
+        case history = "Ride History & Insights"
+        case settings = "Settings & Setup"
         case developer = "Developer / Register Lab"
+
+        static var homeCases: [Drawer] {
+            [.planner, .controls, .battery, .history, .settings]
+        }
 
         var icon: String {
             switch self {
@@ -91,6 +96,7 @@ enum ParkedAction {
             case .controls: "slider.horizontal.3"
             case .battery: "battery.75percent"
             case .history: "chart.xyaxis.line"
+            case .settings: "gearshape"
             case .developer: "chevron.left.forwardslash.chevron.right"
             }
         }

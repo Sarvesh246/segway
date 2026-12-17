@@ -84,6 +84,7 @@ struct ScooterTelemetry: Codable, Equatable, Sendable {
         return rideMode.map { $0.rawValue.capitalized }
     }
     var isLocked: ProvenancedValue<Bool>
+    var isScooterAwake: ProvenancedValue<Bool> = .unavailable(reason: "Unavailable")
     var guardModeEnabled: ProvenancedValue<Bool> = .unavailable(reason: "Unavailable")
     var isHeadlightOn: ProvenancedValue<Bool>
     var tailLightMode: ProvenancedValue<TailLightMode> = .unavailable(reason: "Unavailable")
@@ -105,6 +106,7 @@ struct ScooterTelemetry: Codable, Equatable, Sendable {
             batteryTemperatureCelsius: .unavailable(reason: reason),
             rideMode: .unavailable(reason: reason),
             isLocked: .unavailable(reason: reason),
+            isScooterAwake: .unavailable(reason: reason),
             guardModeEnabled: .unavailable(reason: reason),
             isHeadlightOn: .unavailable(reason: reason),
             tailLightMode: .unavailable(reason: reason),

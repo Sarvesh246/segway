@@ -19,70 +19,108 @@ extension ScooterBLEActor {
             await actor.sampleDashboard(session)
         }
         poll(every: .seconds(30)) { actor in
-            let cells = await actor.read(.cellsVolts, session: session, fast: false)
-            await actor.storeCells(cells, session)
+            await actor.sampleCells(session)
         }
     }
 
-    private func storeCells(_ cells: ProvenancedValue<[Double]>, _ id: UUID) {
+    private func sampleCells(_ id: UUID) async {
+        guard latest.isScooterAwake.live != false else { return }
+        let cells = await read(.cellsVolts, session: id, fast: false)
         guard session == id else { return }
-        latest.cellGroupVoltages = cells
+        if cells.live != nil { latest.cellGroupVoltages = cells }
     }
 
     private func sampleSpeed(_ id: UUID) async {
+        guard latest.isScooterAwake.live != false else { return }
         let fast = isRiding == true
         guard fast || (try? registers.resolve(.speedMPH)) != nil else { return }
         if !fast, case .measured(let stamp) = latest.speedMPH.provenance,
            Date().timeIntervalSince(stamp) < 0.55 { return }
         let speed = await read(fast ? fastSpeedKey : .speedMPH, session: id, fast: fast)
-        guard session == id, !fast || isRiding == true else { return }
+        guard session == id, fast == (isRiding == true) else { return }
         latest.speedMPH = speed
-        if let mph = speed.live { setRiding(mph > 0) }
-        else { isRiding = nil }
+        if let mph = speed.live {
+            latest.isScooterAwake = .measured(true, at: Date())
+            setRiding(mph > 0)
+        } else { isRiding = nil }
     }
 
     private func sampleDashboard(_ id: UUID) async {
         let charge = await read(.socPercent, session: id, fast: false)
         guard session == id else { return }
-        latest.stateOfChargePercent = charge
+        if charge.live != nil { latest.stateOfChargePercent = charge }
         let gear = await read(.gear, session: id, fast: false)
         guard session == id else { return }
-        latest.walkMode = gear.map { $0 == .walk }
-        if let mode = gear.live?.riding { latest.rideMode = gear.map { _ in mode } }
-        else { latest.rideMode = .unavailable(reason: gear.live == .walk ? "Walk mode" : "Unknown mode") }
+        if gear.live != nil {
+            latest.walkMode = gear.map { $0 == .walk }
+            if let mode = gear.live?.riding { latest.rideMode = gear.map { _ in mode } }
+            else { latest.rideMode = .unavailable(reason: "Walk mode") }
+        }
+        guard charge.live != nil || gear.live != nil else {
+            await sampleStandby(id)
+            return
+        }
+        latest.isScooterAwake = .measured(true, at: Date())
         let voltage = await read(.voltage, session: id, fast: false)
         guard session == id else { return }
-        latest.batteryVoltage = voltage
+        if voltage.live != nil { latest.batteryVoltage = voltage }
         let distance = await read(.odometerMiles, session: id, fast: false)
         guard session == id else { return }
-        latest.odometerMiles = distance
+        if distance.live != nil { latest.odometerMiles = distance }
         let ambientOn = await read(.ambientEnabled, session: id, fast: false)
         guard session == id else { return }
-        latest.ambient.enabled = ambientOn
+        if ambientOn.live != nil { latest.ambient.enabled = ambientOn }
         let ecoEffect = await read(.ambientEco, session: id, fast: false)
         guard session == id else { return }
-        latest.ambient.eco = ecoEffect
+        if ecoEffect.live != nil { latest.ambient.eco = ecoEffect }
         let driveEffect = await read(.ambientDrive, session: id, fast: false)
         guard session == id else { return }
-        latest.ambient.drive = driveEffect
+        if driveEffect.live != nil { latest.ambient.drive = driveEffect }
         let sportEffect = await read(.ambientSport, session: id, fast: false)
         guard session == id else { return }
-        latest.ambient.sport = sportEffect
+        if sportEffect.live != nil { latest.ambient.sport = sportEffect }
         let tailLight = await read(.tailLightMode, session: id, fast: false)
         guard session == id else { return }
-        latest.tailLightMode = tailLight
+        if tailLight.live != nil { latest.tailLightMode = tailLight }
         let guardMode = await read(.guardModeEnabled, session: id, fast: false)
         guard session == id else { return }
-        latest.guardModeEnabled = guardMode
+        if guardMode.live != nil { latest.guardModeEnabled = guardMode }
         let cycles = await read(.cycles, session: id, fast: false)
         guard session == id else { return }
-        latest.chargeCycles = cycles
+        if cycles.live != nil { latest.chargeCycles = cycles }
         let controllerTemp = await read(.controllerCelsius, session: id, fast: false)
         guard session == id else { return }
-        latest.controllerTemperatureCelsius = controllerTemp
+        if controllerTemp.live != nil { latest.controllerTemperatureCelsius = controllerTemp }
         let batteryTemp = await read(.batteryCelsius, session: id, fast: false)
         guard session == id else { return }
-        latest.batteryTemperatureCelsius = batteryTemp
+        if batteryTemp.live != nil { latest.batteryTemperatureCelsius = batteryTemp }
+        await sampleLockState(id)
+    }
+
+    private func sampleStandby(_ id: UUID) async {
+        let req = Frame(source: ScooterBLEConstants.app, destination: ScooterBLEConstants.ble,
+                        opcode: .read, index: 0x4D, payload: Data([2]))
+        if let opened = try? await enqueue(req), session == id,
+           let frame = try? codec.parse(opened.plain), frame.payload.count >= 2 {
+            let acc = word(frame.payload)
+            latest.isScooterAwake = .measured(acc != 0, at: Date())
+            if acc == 0 {
+                isRiding = false
+                latest.speedMPH = .unavailable(reason: "Scooter in standby")
+            }
+            await sampleLockState(id)
+        }
+    }
+
+    private func sampleLockState(_ id: UUID) async {
+        let req = Frame(source: ScooterBLEConstants.app, destination: ScooterBLEConstants.ble,
+                        opcode: .read, index: 0x1C, payload: Data([2]))
+        guard let opened = try? await enqueue(req), session == id,
+              let frame = try? codec.parse(opened.plain), frame.payload.count >= 2 else { return }
+        let val = word(frame.payload)
+        if val == 0 || val == 1 {
+            latest.isLocked = .measured(val == 1, at: Date())
+        }
     }
 
     private func poll(every interval: Duration, _ work: @escaping @Sendable (ScooterBLEActor) async -> Void) {

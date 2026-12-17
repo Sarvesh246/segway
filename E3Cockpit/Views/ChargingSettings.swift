@@ -45,27 +45,29 @@ struct ChargingSettings: View {
     @State private var failed = false
 
     var body: some View {
-        Section("Apple Shortcuts") {
-            SecureField("HTTPS webhook URL", text: $endpoint)
-                .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                .privacySensitive().disabled(enabled)
-            Button("Save webhook") {
-                failed = !ShortcutEndpoint.save(endpoint)
-                if !failed {
-                    saved = endpoint
-                    enabled = false
+        Section("Charging options") {
+            Toggle("Keep screen awake while charging", isOn: $awake)
+            Text("Prevents auto-lock while plugged in and connected.").drawerNote()
+            DisclosureGroup("Smart Plug Automation (Apple Shortcuts)") {
+                SecureField("HTTPS webhook URL", text: $endpoint)
+                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .privacySensitive().disabled(enabled)
+                Button("Save webhook") {
+                    failed = !ShortcutEndpoint.save(endpoint)
+                    if !failed {
+                        saved = endpoint
+                        enabled = false
+                    }
+                }.disabled(!ShortcutEndpoint.valid(endpoint) || saved == endpoint || enabled)
+                if failed { Text("Couldn’t save to Keychain.").foregroundStyle(DesignSystem.Palette.critical) }
+                Toggle("80% Smart Charge Guard", isOn: $enabled)
+                    .disabled(!enabled && (saved.isEmpty || saved != endpoint))
+                Text("Sends a POST request when battery reaches 80% while active and parked.")
+                    .drawerNote()
+                if let status = ride.webhookStatus {
+                    Text(status).drawerNote()
                 }
-            }.disabled(!ShortcutEndpoint.valid(endpoint) || saved == endpoint || enabled)
-            if failed { Text("Couldn’t save to Keychain.").foregroundStyle(DesignSystem.Palette.critical) }
-            Toggle("80% Smart Charge Guard", isOn: $enabled)
-                .disabled(!enabled && (saved.isEmpty || saved != endpoint))
-            Text("With the app active and speed confirmed at zero, charging at or above 80% triggers an empty POST. Relaunching may repeat it. Set the shortcut to turn the plug off.")
-                .drawerNote()
-            if let status = ride.webhookStatus {
-                Text(status).drawerNote()
             }
-            Toggle("Always-On Charging Screen", isOn: $awake)
-            Text("Keeps this app awake while a connected scooter reports charging.").drawerNote()
         }
         .drawerRows()
         .onAppear {

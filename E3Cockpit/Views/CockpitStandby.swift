@@ -26,9 +26,9 @@ struct CockpitStandby: View {
                 Button {
                     guard !ride.data.moving else { return }
                     exit()
-                    ride.send?(ride.data.connected ? .open(.developer) : .connectBLE)
+                    ride.send?(ride.data.connected ? .open(.settings) : .connectBLE)
                 } label: {
-                    Text(ride.data.connected ? "Connection details" : "Connect")
+                    Text(ride.data.connected ? "Settings & Setup" : "Connect")
                         .frame(maxWidth: .infinity).gloveTapTarget()
                         .foregroundStyle(P.canvas)
                         .background(P.powerDraw, in: DesignSystem.Metrics.capsule)

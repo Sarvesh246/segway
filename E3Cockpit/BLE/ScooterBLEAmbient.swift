@@ -73,20 +73,36 @@ extension ScooterBLEActor {
         _ effect: AmbientEffect,
         readbackDelay: Duration = .milliseconds(350)
     ) async -> AmbientWriteOutcome {
+        await setAmbientEffect(effect, for: .drive, readbackDelay: readbackDelay)
+    }
+
+    func setAmbientEffect(
+        _ effect: AmbientEffect,
+        for mode: RideMode,
+        readbackDelay: Duration = .milliseconds(350)
+    ) async -> AmbientWriteOutcome {
         guard let expectedSession = session, handshake.state == .ready else { return .blockedDisconnected }
         guard hasFreshZeroSpeed else { return .blockedMovingOrStaleSpeed }
         guard latest.ambient.enabled.live == true else { return .blockedMasterDisabled }
-        if latest.ambient.drive.live == effect { return .skippedUnchanged }
+        if latest.ambient.effect(for: mode).live == effect { return .skippedUnchanged }
         guard !hasPendingWriteNR else { return .skippedDuplicate }
         let remaining = ambientCooldown.remaining(at: Date())
         if remaining > 0 { return .skippedCooldown(remainingSeconds: remaining) }
+
+        let register: UInt8
+        let key: RegisterKey<AmbientEffect>
+        switch mode {
+        case .eco: register = 0x8A; key = .ambientEco
+        case .drive: register = 0x8B; key = .ambientDrive
+        case .sport: register = 0x8C; key = .ambientSport
+        }
 
         ambientCooldown.reserve(at: Date())
         let frame = Frame(
             source: ScooterBLEConstants.app,
             destination: ScooterBLEConstants.controller,
             opcode: .writeNR,
-            index: 0x8B,
+            index: register,
             payload: Data([UInt8(effect.rawValue), 0x00])
         )
         do {
@@ -103,9 +119,9 @@ extension ScooterBLEActor {
         do { try await Task.sleep(for: readbackDelay) } catch { return .writeFailed }
         guard session == expectedSession, handshake.state == .ready else { return .blockedDisconnected }
 
-        let readback = await read(.ambientDrive, session: expectedSession, fast: false)
+        let readback = await read(key, session: expectedSession, fast: false)
         guard session == expectedSession else { return .blockedDisconnected }
-        latest.ambient.drive = readback
+        latest.ambient.setEffect(readback, for: mode)
         if readback.live == effect { return .confirmed(effect, at: Date()) }
         return .readbackMismatch(observed: readback.live)
     }

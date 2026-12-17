@@ -9,8 +9,13 @@ final class ProximityManager {
     private static let unlockCooldownSeconds: TimeInterval = 10
 
     let windowSize: Int
+    private var _targetDistanceMeters: Double
     var targetDistanceMeters: Double {
-        didSet { targetDistanceMeters = min(5.0, max(0.5, targetDistanceMeters)) }
+        get { _targetDistanceMeters }
+        set {
+            let clamped = min(5.0, max(0.5, newValue))
+            if clamped != _targetDistanceMeters { _targetDistanceMeters = clamped }
+        }
     }
     var txPowerAt1mDBm: Double
     var pathLossExponent: Double
@@ -38,7 +43,7 @@ final class ProximityManager {
         pathLossExponent: Double = 2.2
     ) {
         self.windowSize = max(1, min(20, windowSize))
-        self.targetDistanceMeters = min(5.0, max(0.5, targetDistanceMeters))
+        self._targetDistanceMeters = min(5.0, max(0.5, targetDistanceMeters))
         self.txPowerAt1mDBm = txPowerAt1mDBm
         self.pathLossExponent = max(1.0, pathLossExponent)
     }

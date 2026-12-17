@@ -41,6 +41,7 @@ final class AppState {
     ) {
         self.ride = ride
         self.bleActor = bleActor
+        self.ride.automation.executor = AppStateCommandBridge(appState: self)
         self.ride.send = { [weak self] action in
             self?.handle(action)
         }
@@ -79,12 +80,22 @@ final class AppState {
             Task { await connectBLE() }
         case .release:
             Task { await releaseToSegwayApp() }
-        case .chooseRGB, .mode:
+        case .chooseRGB:
             guard !isWriteLocked else { return }
             activeDrawer = .controls
-        case .lock, .headlight:
+        case .mode(let mode):
             guard !isWriteLocked else { return }
-            lastBLEError = "Use the scooter button for the headlight or Segway Mobility for the lock."
+            let gear: E3Gear = switch mode { case .eco: .eco; case .drive: .drive; case .sport: .sport }
+            Task { _ = await setRideMode(gear) }
+        case .lock(let locked):
+            guard isBLEConnected, !ride.data.moving else { return }
+            Task { _ = await setScooterLocked(locked) }
+        case .wake:
+            guard isBLEConnected, !ride.data.moving else { return }
+            Task { _ = await wakeScooter() }
+        case .headlight:
+            guard !isWriteLocked else { return }
+            lastBLEError = "Use the handlebar button for the front headlight."
         case .chargeGuard(let enabled):
             guard !isWriteLocked else { return }
             ride.data.charging?.guardEnabled = enabled
@@ -167,28 +178,14 @@ final class AppState {
     }
 
     func releaseToSegwayApp(now: Date = .now) async {
+        bleManager.cancelAutoReconnect()
         releasePauseUntil = now.addingTimeInterval(300)
         await bleActor?.releaseToSegwayApp()
-        handleBLEDisconnected(at: now, reason: "Released to Segway App (5 min pause)")
+        handleBLEDisconnected(at: now, reason: "Paused for Segway app (5 min)")
     }
 
     func canWriteRGB(_ rgb: RGBUnderglow, now: Date = .now) -> Bool {
         ride.automation.canWriteRGB(rgb, now: now)
-    }
-
-    func applyDriveAmbientEffect(_ effect: AmbientEffect) async -> AmbientWriteOutcome {
-        guard let bleActor else { return .blockedDisconnected }
-        let outcome = await bleActor.setDriveAmbientEffect(effect)
-        let (_, tx, rx, sample, rtt) = await bleActor.snapshot()
-        if isBLEConnected {
-            applyLiveTelemetry(sample, tx: tx, rx: rx, rttMs: rtt)
-        }
-        return outcome
-    }
-
-    func ambientCooldownRemaining() async -> TimeInterval {
-        if let bleActor { return await bleActor.ambientCooldownRemaining() }
-        return AmbientCooldownStore().remaining()
     }
 
     func handleScenePhase(_ phase: ScenePhase) {
@@ -197,7 +194,9 @@ final class AppState {
             if let until = releasePauseUntil, Date() >= until {
                 releasePauseUntil = nil
             }
+            Task { await autoConnectIfReady() }
         case .background:
+            bleManager.cancelAutoReconnect()
             if !ride.data.moving {
                 activeDrawer = nil
                 isCopilotPresented = false
@@ -229,6 +228,7 @@ final class AppState {
             rideMode: stale(t.rideMode),
             walkMode: t.walkMode.map { stale($0) },
             isLocked: stale(t.isLocked),
+            isScooterAwake: stale(t.isScooterAwake),
             isHeadlightOn: stale(t.isHeadlightOn),
             underglow: stale(t.underglow),
             ambient: AmbientLighting(

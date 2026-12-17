@@ -8,90 +8,84 @@ struct AmbientEffectsSection: View {
 
     let ride: CockpitRide
     var applyDriveEffect: ((AmbientEffect) async -> AmbientWriteOutcome)?
+    var applyAmbientEffect: ((AmbientEffect, RideMode) async -> AmbientWriteOutcome)? = nil
+    var applyAmbientEnabled: ((Bool) async -> ControlWriteOutcome)? = nil
+    var applyTailLightMode: ((TailLightMode) async -> ControlWriteOutcome)? = nil
     var cooldownRemaining: (() async -> TimeInterval)?
 
+    @State private var selectedMode: RideMode = .drive
     @State private var selectedEffect: AmbientEffect = .rainbow
-    @State private var initializedSelection = false
     @State private var isApplying = false
+    @State private var isTogglingMaster = false
+    @State private var isTogglingTail = false
     @State private var remainingCooldown: TimeInterval = 0
     @State private var outcome: AmbientWriteOutcome?
+    @State private var controlNote: String?
     @State private var outcomeToken = 0
 
     private var ambient: AmbientLighting { ride.data.telemetry.ambient }
     private var connected: Bool { ride.data.connected }
     private var masterOn: Bool { ambient.enabled.live == true }
-    private var unchanged: Bool { ambient.drive.live == selectedEffect }
+    private var currentModeEffect: AmbientEffect? { ambient.effect(for: selectedMode).live }
+    private var unchanged: Bool { currentModeEffect == selectedEffect }
 
     private var canApply: Bool {
-        connected && ride.data.stopped && masterOn && !isApplying &&
-            remainingCooldown <= 0 && !unchanged && applyDriveEffect != nil
+        let handlerAvailable = applyAmbientEffect != nil || (selectedMode == .drive && applyDriveEffect != nil)
+        return connected && ride.data.stopped && masterOn && !isApplying &&
+            remainingCooldown <= 0 && !unchanged && handlerAvailable
     }
 
     var body: some View {
-        Section("Ambient lighting") {
-            LabeledContent("Master status") {
-                TelemetryReadout(reading: ambient.enabled.displayed(connected: connected), font: F.detail) {
-                    Text($0 ? "On" : "Off")
-                }
-            }
-            LabeledContent("Eco") {
-                TelemetryReadout(reading: ambient.eco.displayed(connected: connected), font: F.detail) {
-                    Text($0.label)
-                }
-            }
-            LabeledContent("Drive") {
-                TelemetryReadout(reading: ambient.drive.displayed(connected: connected), font: F.detail) {
-                    Text($0.label)
-                }
-            }
-            LabeledContent("Sport") {
-                TelemetryReadout(reading: ambient.sport.displayed(connected: connected), font: F.detail) {
-                    Text($0.label)
-                }
-            }
-            LabeledContent("Tail light") {
-                TelemetryReadout(reading: ride.data.telemetry.tailLightMode.displayed(connected: connected), font: F.detail) {
-                    Text($0.label)
-                }
-            }
-            LabeledContent("Guard mode") {
-                TelemetryReadout(reading: ride.data.telemetry.guardModeEnabled.displayed(connected: connected), font: F.detail) {
-                    Text($0 ? "On" : "Off")
-                }
-            }
-            Picker("Drive effect", selection: $selectedEffect) {
-                ForEach(AmbientEffect.allCases, id: \.self) { effect in
-                    Text(effect.label).tag(effect)
-                }
-            }
-            .pickerStyle(.segmented)
-            .accessibilityLabel("Drive ambient effect")
+        Section("Lights & Effects") {
+            if connected {
+                Toggle("Deck ambient lights", isOn: Binding(
+                    get: { masterOn },
+                    set: { toggleMaster($0) }
+                ))
+                .disabled(!ride.data.stopped || isTogglingMaster || applyAmbientEnabled == nil)
 
-            Button {
-                apply()
-            } label: {
-                HStack(spacing: S.sm) {
-                    if isApplying { ProgressView().tint(P.canvas) }
-                    Text(buttonTitle)
-                        .font(F.detail)
+                Picker("Tail light", selection: Binding<TailLightMode>(
+                    get: { ride.data.telemetry.tailLightMode.live ?? .flashing },
+                    set: { setTailLight($0) }
+                )) {
+                    ForEach(TailLightMode.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
-                .frame(maxWidth: .infinity)
-                .gloveTapTarget()
-                .foregroundStyle(canApply ? P.canvas : P.textSecondary)
-                .background(canApply ? P.powerDraw : P.surface2, in: RoundedRectangle(cornerRadius: M.controlRadius))
-            }
-            .buttonStyle(.plain)
-            .disabled(!canApply)
-            .accessibilityHint("Writes the selected effect to Drive mode and verifies via Bluetooth readback.")
+                .disabled(!ride.data.stopped || isTogglingTail || applyTailLightMode == nil)
 
-            if let message = outcomeMessage {
-                Text(message.text)
-                    .font(F.pill)
-                    .foregroundStyle(message.tint)
-                    .accessibilityLabel(message.text)
+                Picker("Mode light", selection: $selectedMode) {
+                    ForEach(RideMode.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: selectedMode) { _, mode in
+                    if let live = ambient.effect(for: mode).live { selectedEffect = live }
+                }
+
+                Picker("Effect", selection: $selectedEffect) {
+                    ForEach(AmbientEffect.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .disabled(!masterOn)
+
+                Button { apply() } label: {
+                    HStack(spacing: S.sm) {
+                        if isApplying { ProgressView().tint(P.canvas) }
+                        Text(buttonTitle).font(F.detail)
+                    }
+                    .frame(maxWidth: .infinity).gloveTapTarget()
+                    .foregroundStyle(canApply ? P.canvas : P.textSecondary)
+                    .background(canApply ? P.powerDraw : P.surface2, in: RoundedRectangle(cornerRadius: M.controlRadius))
+                }
+                .buttonStyle(.plain)
+                .disabled(!canApply)
+
+                if let message = outcomeMessage {
+                    Text(message.text).font(F.pill).foregroundStyle(message.tint)
+                } else if let controlNote {
+                    Text(controlNote).drawerNote()
+                }
+            } else {
+                Text("Connect your scooter while parked to customize ambient effects and tail light behavior.").drawerNote()
             }
-            Text("Only Drive ambient writes are verified on E3 Pro. Eco, Sport, and master switch are read-only.")
-                .drawerNote()
         }
         .drawerRows()
         .cockpitHaptic(trigger: outcomeToken)
@@ -101,54 +95,70 @@ struct AmbientEffectsSection: View {
     }
 
     private var buttonTitle: String {
-        if isApplying { return "Applying & verifying…" }
-        if remainingCooldown > 0 {
-            return "Cooldown · \(Int(ceil(remainingCooldown)))s"
-        }
-        if !connected { return "Connect scooter to apply" }
+        if isApplying { return "Applying…" }
+        if remainingCooldown > 0 { return "Wait \(Int(ceil(remainingCooldown)))s" }
         if !ride.data.stopped { return "Park at 0 mph to apply" }
-        if !masterOn { return "Ambient off on scooter" }
-        if unchanged { return "Drive already \(selectedEffect.label)" }
-        return "Apply to Drive"
+        if !masterOn { return "Turn on deck lights above" }
+        if unchanged { return "\(selectedMode.rawValue.capitalized) is \(selectedEffect.label)" }
+        return "Set \(selectedMode.rawValue.capitalized) to \(selectedEffect.label)"
     }
 
     private var outcomeMessage: (text: String, tint: Color)? {
         switch outcome {
-        case .confirmed(let effect, _):
-            ("Confirmed \(effect.label) on Drive via readback.", P.regen)
-        case .skippedUnchanged:
-            ("Drive is already \(selectedEffect.label).", P.textSecondary)
-        case .skippedCooldown(let seconds):
-            ("Wait \(Int(ceil(seconds)))s before another lighting write.", P.caution)
-        case .skippedDuplicate:
-            ("A lighting write is already in progress.", P.caution)
-        case .blockedMovingOrStaleSpeed:
-            ("Park at a confirmed 0 mph before changing lights.", P.caution)
-        case .blockedDisconnected:
-            ("Connect to your E3 Pro to apply lighting effects.", P.textSecondary)
-        case .blockedMasterDisabled:
-            ("Enable ambient lighting in Segway Mobility first.", P.caution)
-        case .writeFailed:
-            ("Bluetooth write failed. Cooldown active for 30s.", P.critical)
-        case .readbackMismatch(let observed):
-            ("Readback reported \(observed?.label ?? "unknown") instead of \(selectedEffect.label).", P.critical)
-        case nil:
-            nil
+        case .confirmed(let effect, _): ("\(selectedMode.rawValue.capitalized) lights set to \(effect.label).", P.regen)
+        case .skippedUnchanged: ("Already set to \(selectedEffect.label).", P.textSecondary)
+        case .skippedCooldown(let seconds): ("Wait \(Int(ceil(seconds)))s before changing lights again.", P.caution)
+        case .skippedDuplicate: ("Update already in progress.", P.caution)
+        case .blockedMovingOrStaleSpeed: ("Park at 0 mph before changing lights.", P.caution)
+        case .blockedDisconnected: ("Connect to your E3 Pro first.", P.textSecondary)
+        case .blockedMasterDisabled: ("Turn on deck ambient lights first.", P.caution)
+        case .writeFailed: ("Couldn't update lights. Try again in 30s.", P.critical)
+        case .readbackMismatch(let observed): ("Scooter reported \(observed?.label ?? "unchanged").", P.caution)
+        case nil: nil
         }
     }
 
     private func syncSelectionFromLive() {
-        guard !initializedSelection, let live = ambient.drive.live else { return }
-        selectedEffect = live
-        initializedSelection = true
+        if let live = ambient.effect(for: selectedMode).live { selectedEffect = live }
+    }
+
+    private func toggleMaster(_ enabled: Bool) {
+        guard let applyAmbientEnabled, !isTogglingMaster else { return }
+        isTogglingMaster = true
+        Task {
+            let res = await applyAmbientEnabled(enabled)
+            isTogglingMaster = false
+            if case .readbackMismatch(let msg) = res { controlNote = msg }
+            else if case .confirmed(let state, _) = res { controlNote = "Deck lights \(state)." }
+            outcomeToken += 1
+        }
+    }
+
+    private func setTailLight(_ mode: TailLightMode) {
+        guard let applyTailLightMode, !isTogglingTail else { return }
+        isTogglingTail = true
+        Task {
+            let res = await applyTailLightMode(mode)
+            isTogglingTail = false
+            if case .confirmed(let label, _) = res { controlNote = "Tail light: \(label)." }
+            else if case .readbackMismatch(let msg) = res { controlNote = msg }
+        }
     }
 
     private func apply() {
-        guard let applyDriveEffect, !isApplying else { return }
+        guard !isApplying else { return }
         isApplying = true
         let target = selectedEffect
+        let mode = selectedMode
         Task {
-            let result = await applyDriveEffect(target)
+            let result: AmbientWriteOutcome
+            if let applyAmbientEffect {
+                result = await applyAmbientEffect(target, mode)
+            } else if mode == .drive, let applyDriveEffect {
+                result = await applyDriveEffect(target)
+            } else {
+                result = .blockedDisconnected
+            }
             isApplying = false
             outcome = result
             outcomeToken += 1

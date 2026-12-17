@@ -32,6 +32,17 @@ final class ProximityManagerTests: XCTestCase {
     }
 
     @MainActor
+    func testMutatingTargetDistanceClampsWithoutRecursion() {
+        let manager = ProximityManager(targetDistanceMeters: 1.0)
+        manager.targetDistanceMeters = 2.5
+        XCTAssertEqual(manager.targetDistanceMeters, 2.5)
+        manager.targetDistanceMeters = 0.1
+        XCTAssertEqual(manager.targetDistanceMeters, 0.5)
+        manager.targetDistanceMeters = 9.0
+        XCTAssertEqual(manager.targetDistanceMeters, 5.0)
+    }
+
+    @MainActor
     func testDisconnectAutoParkAndRackPhoto() throws {
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         let container = try ModelContainer(for: ParkingSpot.self, configurations: config)

@@ -17,7 +17,9 @@ final class ScooterBLEConnectionManager {
     #endif
     var isScanning = false
     var isConnecting = false
+    var autoConnectEnabled = true
     private var monitorTask: Task<Void, Never>?
+    private var reconnectTask: Task<Void, Never>?
 
     init() {
         #if canImport(CoreBluetooth)
@@ -52,9 +54,11 @@ final class ScooterBLEConnectionManager {
         #endif
     }
 
-    func connect(to deviceID: UUID? = nil, appState: AppState) async {
+    func connect(to deviceID: UUID? = nil, appState: AppState, silentIfUnpaired: Bool = false) async {
         #if canImport(CoreBluetooth)
         guard !isConnecting, !appState.isBLEConnected, !appState.ride.data.moving else { return }
+        reconnectTask?.cancel()
+        reconnectTask = nil
         appState.attachBLEActor(actor)
         appState.setBLEError(nil)
         link.onRSSI = { [weak appState] rssi in
@@ -63,8 +67,10 @@ final class ScooterBLEConnectionManager {
 
         let credentials = KeychainCredentialStore.shared
         guard let pairing = try? credentials.loadBLEPairing() else {
-            appState.setBLEError("Import your pairing link or QR code to connect.")
-            if appState.activeDrawer == nil { appState.isCredentialImportPresented = true }
+            if !silentIfUnpaired {
+                appState.setBLEError("Import your pairing link or QR code to connect.")
+                if appState.activeDrawer == nil { appState.isCredentialImportPresented = true }
+            }
             return
         }
 
@@ -90,18 +96,35 @@ final class ScooterBLEConnectionManager {
         let targetID = target.id
         let resolved = Pairing(name: target.handshakeName(fallback: pairing.name),
                                serial: pairing.serial, password: pairing.password)
-        do {
-            try await actor.connect(device: targetID, pairing: resolved)
-            try? credentials.setPeripheralUUID(targetID)
-            if let name = target.name { try? credentials.setString(name, for: .bleName) }
-            appState.markBLEConnected()
-            startSessionMonitor(appState: appState)
-        } catch {
-            appState.handleBLEDisconnected(reason: describe(error))
+        var lastError: (any Error)?
+        for attempt in 0..<3 {
+            guard !Task.isCancelled, !appState.ride.data.moving else { return }
+            do {
+                try await actor.connect(device: targetID, pairing: resolved)
+                try? credentials.setPeripheralUUID(targetID)
+                if let name = target.name { try? credentials.setString(name, for: .bleName) }
+                appState.markBLEConnected()
+                startSessionMonitor(appState: appState)
+                return
+            } catch {
+                lastError = error
+                if !Self.shouldRetryConnect(error) || attempt == 2 { break }
+                try? await Task.sleep(for: .milliseconds(attempt == 0 ? 800 : 1500))
+            }
+        }
+        if let lastError {
+            appState.handleBLEDisconnected(reason: describe(lastError))
         }
         #else
         appState.setBLEError("CoreBluetooth is unavailable on this platform.")
         #endif
+    }
+
+    func cancelAutoReconnect() { reconnectTask?.cancel(); reconnectTask = nil }
+
+    private static func shouldRetryConnect(_ error: any Error) -> Bool {
+        if let ble = error as? BLEError { return ble == .timeout || ble == .disconnected }
+        return (error as? HandshakeError) == .rejected
     }
 
     #if canImport(CoreBluetooth)
@@ -130,8 +153,9 @@ final class ScooterBLEConnectionManager {
                              appState: AppState) async -> DiscoveredScooter? {
         startScan()
         defer { stopScan() }
-        for _ in 0..<60 {
-            do { try await Task.sleep(for: .milliseconds(200)) } catch { return nil }
+        let scanSteps = savedID == nil ? 45 : 8
+        for _ in 0..<scanSteps {
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return nil }
             guard !appState.ride.data.moving else { return nil }
             guard link.state == .poweredOn, isScanning else {
                 appState.setBLEError(Self.unavailableMessage(link.state))
@@ -142,16 +166,18 @@ final class ScooterBLEConnectionManager {
                 return match
             }
         }
+        if let savedID, link.hasPeripheral(id: savedID) {
+            return DiscoveredScooter(id: savedID, localName: savedName)
+        }
         choices = discovered.filter { $0.resemblesScooter || $0.matches(serial) || $0.matches(savedName) }
         if !choices.isEmpty || (savedID == nil && discovered.contains(where: { $0.name != nil })) {
             showingChoices = true
-            appState.setBLEError("No exact serial match. Choose your scooter or retry with the scooter awake.")
+            appState.setBLEError("Choose your scooter below or bring it closer.")
         } else if let savedID {
-            // A previously authenticated device can reconnect without advertising.
-            return DiscoveredScooter(id: savedID)
+            return DiscoveredScooter(id: savedID, localName: savedName)
         } else {
-            let status = discovered.isEmpty ? "No Bluetooth devices detected." : "Bluetooth is working, but no matching scooter appeared."
-            appState.setBLEError(status + " Wake your scooter, close Segway Mobility on nearby phones and retry within a few feet.")
+            let status = discovered.isEmpty ? "No nearby scooters detected." : "No matching scooter appeared."
+            appState.setBLEError(status + " Wake your scooter, close Segway Mobility, and tap Connect.")
         }
         return nil
     }
@@ -165,7 +191,8 @@ final class ScooterBLEConnectionManager {
                 guard !Task.isCancelled else { return }
                 if session == nil {
                     if appState.isBLEConnected {
-                        appState.handleBLEDisconnected(reason: "Scooter BLE session closed.")
+                        appState.handleBLEDisconnected(reason: "Scooter connection closed.")
+                        scheduleAutoReconnect(appState: appState)
                     }
                     return
                 }
@@ -180,16 +207,30 @@ final class ScooterBLEConnectionManager {
         }
     }
 
+    private func scheduleAutoReconnect(appState: AppState) {
+        guard autoConnectEnabled, appState.releasePauseUntil == nil, !appState.ride.data.moving else { return }
+        reconnectTask?.cancel()
+        reconnectTask = Task { [weak self, weak appState] in
+            for delay in [2, 5] {
+                try? await Task.sleep(for: .seconds(delay))
+                guard let self, let appState, !Task.isCancelled, autoConnectEnabled, !appState.isBLEConnected,
+                      !isConnecting, appState.releasePauseUntil == nil, !appState.ride.data.moving else { return }
+                await connect(appState: appState, silentIfUnpaired: true)
+                if appState.isBLEConnected { return }
+            }
+        }
+    }
+
     private func describe(_ error: any Error) -> String {
         switch error {
         case BLEError.released: "Paused for original Segway app (5 min release)."
-        case BLEError.timeout: "BLE handshake timed out. Ensure original Segway app is closed."
-        case BLEError.unavailable: "Bluetooth or the scooter service is unavailable. Check Bluetooth access and the selected scooter."
-        case HandshakeError.identityMismatch: "The scooter’s serial does not match the imported link. Check which scooter you selected."
-        case HandshakeError.missingPairing: "The scooter did not report an existing pairing. Check it in Segway Mobility."
-        case BLEError.disconnected: "Scooter disconnected during handshake."
-        case HandshakeError.authenticationDenied: "Scooter found, but authentication failed. Import the latest pairing link."
-        default: "BLE connection failed: \(error.localizedDescription)"
+        case BLEError.timeout: "Couldn't reach scooter. Make sure Segway Mobility is closed."
+        case BLEError.unavailable: "Bluetooth is unavailable. Check Settings → Bluetooth."
+        case HandshakeError.identityMismatch: "This scooter's serial doesn't match your saved pairing."
+        case HandshakeError.missingPairing: "No pairing key found on scooter. Pair in Segway Mobility first."
+        case BLEError.disconnected: "Scooter disconnected during setup."
+        case HandshakeError.authenticationDenied: "Pairing key didn't match. Import a fresh link."
+        default: "Connection failed: \(error.localizedDescription)"
         }
     }
 

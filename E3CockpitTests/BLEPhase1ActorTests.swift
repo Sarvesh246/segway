@@ -190,6 +190,33 @@ final class BLEPhase1ActorTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(link.disconnects, [old])
     }
 
+    func testStandbySilentControllerKeepsSessionAliveAndOpenAccWakes() async throws {
+        let link = BLETestLink()
+        link.useSharedCounter = true
+        link.silentBoards = [ScooterBLEConstants.controller]
+        link.boardPayloads[0x214D] = Data([0, 0])
+        link.openAccWakesPayload = Data([0x5F, 0x00])
+        let actor = ScooterBLEActor(link: link, registers: try .bundled())
+        try await actor.connect(device: UUID(), pairing: BLETestData.pairing)
+        for _ in 0..<250 {
+            let sample = await actor.snapshot().3
+            if sample.isScooterAwake.live == false { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let standbySession = await actor.snapshot().0
+        XCTAssertNotNil(standbySession)
+        let wake = await actor.wakeScooter(readbackDelay: .milliseconds(10))
+        if case .confirmed(let msg, _) = wake {
+            XCTAssertEqual(msg, "Scooter powered on")
+        } else {
+            XCTFail("Expected scooter powered on, got \(wake)")
+        }
+        let awakeSample = await actor.snapshot().3
+        XCTAssertEqual(awakeSample.isScooterAwake.live, true)
+        XCTAssertEqual(awakeSample.stateOfChargePercent.live, 95)
+        await actor.releaseToSegwayApp()
+    }
+
     private func registers() throws -> (RegisterMap, RegisterKey<Double>, RegisterKey<Double>) {
         let speed = BLETestRegisters.key("speed", register: 0x11, length: 1) { Double($0[$0.startIndex]) }
         let manual = BLETestRegisters.key("manual", register: 0x12, length: 1) { Double($0[$0.startIndex]) }

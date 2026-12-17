@@ -24,24 +24,33 @@ struct BatteryHealthView: View {
                             Text($0.formatted())
                         }
                     }
+                    if let temp = data.telemetry.batteryTemperatureCelsius.displayed(connected: data.connected).value {
+                        LabeledContent("Battery temp") {
+                            Text("\(temp, specifier: "%.0f") °C").telemetryFont()
+                        }
+                    }
+                    if let ctrl = data.telemetry.controllerTemperatureCelsius.displayed(connected: data.connected).value {
+                        LabeledContent("Controller temp") {
+                            Text("\(ctrl, specifier: "%.0f") °C").telemetryFont()
+                        }
+                    }
                 }.drawerRows()
             } else {
-                Section {
-                    Label("Battery data unavailable", systemImage: "battery.0percent").font(F.reading)
-                    Text("Connect your E3 Pro to check pack voltage, charge cycles and cell balance.").drawerNote()
+                Section("Pack") {
+                    Label("Connect to view live battery health", systemImage: "battery.75percent").font(F.detail)
+                    Text("Pack voltage, charge cycles, temperatures, and cell balance appear here when your E3 Pro is awake.").drawerNote()
                 }.drawerRows()
             }
             if data.connected || !log.samples.isEmpty {
                 Section("Voltage sag under load") { sag }.drawerRows()
             }
             if data.connected || data.telemetry.cellGroupVoltages.value != nil {
-                Section("Cell groups") { groups }.drawerRows()
+                Section("Cell balance") { groups }.drawerRows()
             }
-            Section("Battery aging adaptation") { capacity }.drawerRows()
-            Section("Charging habits") {
-                TelemetryReadout(reading: log.habit, font: F.detail) { Text($0) }
-                if log.peaks.isEmpty {
-                    Text("Keep the app connected through unplugging to record a session peak.").drawerNote()
+            Section("Battery health & habits") {
+                capacity
+                if let habit = log.habit.value {
+                    Text(habit).drawerNote()
                 }
             }.drawerRows()
             Section("Live Charging Guard") {
@@ -118,15 +127,17 @@ struct BatteryHealthView: View {
         }
     }
 
-    private var capacity: some View {
+    @ViewBuilder private var capacity: some View {
         let profile = profiles.first
         let estimate = profile?.usableCapacityWh ?? .unavailable(reason: "No model")
         let history = (profile?.capacityHistory ?? []).filter {
             if case .estimated = $0.usableWh.provenance { return true }
             return false
         }.sorted { $0.recordedAt < $1.recordedAt }
-        return VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
-            TelemetryReadout(reading: estimate) { Text("\($0, specifier: "%.1f") Wh usable") }
+        VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
+            if estimate.value != nil {
+                TelemetryReadout(reading: estimate) { Text("\($0, specifier: "%.1f") Wh usable") }
+            }
             if case .estimated(let confidence, let count) = estimate.provenance {
                 Text("\(confidence.formatted(.percent.precision(.fractionLength(0)))) confidence · \(count) samples")
                     .drawerNote().padding(DesignSystem.Spacing.sm)
@@ -143,7 +154,7 @@ struct BatteryHealthView: View {
                 .chartYScale(domain: .automatic(includesZero: false))
                 .drawerPlot()
             } else {
-                Text("Capacity estimates will appear as the model learns from rides.").drawerNote()
+                Text("Usable battery capacity and charging habits appear automatically after a few rides and charges.").drawerNote()
             }
         }
     }

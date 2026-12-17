@@ -21,43 +21,50 @@ struct IntelligenceDashboardView: View {
 
     var body: some View {
         let comparisons = records.map(RideComparison.init)
-        DrawerLayout(title: "Personal Intelligence", moving: ride.data.moving) {
-            Label("Stored on this iPhone", systemImage: "iphone").drawerNote().drawerRows()
-            IntelligenceAccuracySummarySection(records: records)
-            AccuracyChartsSection(rides: comparisons)
-            if let profile = profiles.first {
-                rider(profile)
-                routines(profile)
-                IntelligenceSegmentsAndBinsSection(
-                    segments: segments, bins: profile.seasonalEnergyBins, moving: ride.data.moving,
-                    onPreferenceChange: { seg, pref in save { seg.preferenceFlags.preference = pref } },
-                    onDeleteSegment: { seg in save { context.delete(seg) } },
-                    onDeleteBin: { bin in save { profile.remove(id: bin.id, from: \.seasonalEnergyBins) } }
-                )
-                IntelligenceChargingAndCapacitySection(
-                    profile: profile, moving: ride.data.moving,
-                    onToggleWindow: { win, enabled in
-                        save {
-                            var updated = win
-                            updated.isEnabled = enabled
-                            profile.upsert(updated, in: \.chargingWindows)
-                        }
-                    },
-                    onDeleteWindow: { win in save { profile.remove(id: win.id, from: \.chargingWindows) } }
-                )
-            } else {
-                Section("Learned rider profile") {
-                    Text("No local profile yet.").drawerNote()
-                    Button("Create rider profile") { save { context.insert(IntelligenceProfile()) } }
+        DrawerLayout(title: "Ride History & Insights", moving: ride.data.moving) {
+            if records.isEmpty && profiles.isEmpty {
+                Section("Getting started") {
+                    Label("No recorded rides yet", systemImage: "scooter").font(F.reading)
+                    Text("Your trip history, personalized range accuracy, and favorite stops appear here automatically after your first ride.")
+                        .drawerNote()
+                    Label("All history stays private on this iPhone.", systemImage: "iphone")
+                        .drawerNote()
                 }.drawerRows()
-                Section("Recognized routines") { Text("No routines yet.").drawerNote() }.drawerRows()
+                if !routes.isEmpty || !racks.isEmpty { preferences }
+            } else {
+                Label("Stored on this iPhone", systemImage: "iphone").drawerNote().drawerRows()
+                if !records.isEmpty {
+                    IntelligenceAccuracySummarySection(records: records)
+                    AccuracyChartsSection(rides: comparisons)
+                }
+                if let profile = profiles.first {
+                    rider(profile)
+                    routines(profile)
+                    IntelligenceSegmentsAndBinsSection(
+                        segments: segments, bins: profile.seasonalEnergyBins, moving: ride.data.moving,
+                        onPreferenceChange: { seg, pref in save { seg.preferenceFlags.preference = pref } },
+                        onDeleteSegment: { seg in save { context.delete(seg) } },
+                        onDeleteBin: { bin in save { profile.remove(id: bin.id, from: \.seasonalEnergyBins) } }
+                    )
+                    IntelligenceChargingAndCapacitySection(
+                        profile: profile, moving: ride.data.moving,
+                        onToggleWindow: { win, enabled in
+                            save {
+                                var updated = win
+                                updated.isEnabled = enabled
+                                profile.upsert(updated, in: \.chargingWindows)
+                            }
+                        },
+                        onDeleteWindow: { win in save { profile.remove(id: win.id, from: \.chargingWindows) } }
+                    )
+                }
+                preferences
+                if let profile = profiles.first { resetControls(profile) }
+                Section("Ride history") {
+                    if comparisons.isEmpty { Text("No recorded rides.").drawerNote() }
+                    ForEach(comparisons) { RideHistoryRow(ride: $0) }
+                }.drawerRows()
             }
-            preferences
-            if let profile = profiles.first { resetControls(profile) }
-            Section("Ride history") {
-                if comparisons.isEmpty { Text("No recorded rides.").drawerNote() }
-                ForEach(comparisons) { RideHistoryRow(ride: $0) }
-            }.drawerRows()
         }
         .sheet(item: $editing) { routine in
             RoutineEditor(ride: ride, routine: routine) { updated in

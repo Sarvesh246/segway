@@ -1,14 +1,16 @@
 # E3Cockpit Project State
 
-**Updated** 2026-12-17 · Segway + for iPhone 1.1.3 (5)
+**Updated** 2026-12-17 · Segway + for iPhone 1.1.5 (6)
 
 ## Pairing
 - Import a serial and password link using the secure field. The serial is the fallback BLE name.
-- Discovery checks connected peripherals and both Bluetooth names. Uncertain matches need selection.
+- Discovery checks connected peripherals and cached bonded UUIDs immediately before scanning. Uncertain matches need selection.
+- Auto-connect on app launch/foreground (and transient reconnect on drop) pairs automatically with saved credentials unless paused for Segway Mobility.
+- Standby polling keeps the BLE session alive on `BLE 0x21` (`0x4D` `rAccState`, `0x1C` `rLock`) when the scooter controller (`0x20`) is asleep, and `openAcc` (`0x6A`) wakes the scooter.
 - Confirmed serial match and stored-password authentication on the parked E3 Pro from Windows.
 - Poll speed from rest, publish charge, voltage, odometer, cell groups, ambient lighting state and all four modes. Authenticated
   notifications advance the counter. Fully sent reads get one retry with a new counter.
-- Scoped Drive ambient effect WRITE_NR (0x208B) validates fresh zero speed, master enabled, no duplicates, and a persisted 30-second cooldown, then verifies via 350ms readback.
+- Stationary-only `WRITE_NR` controls with 350ms readback cover ride mode (`0x2075`/`0x2077`), ambient master (`0x208D`), Eco/Drive/Sport ambient effects (`0x208A`/`0x208B`/`0x208C`, 30s cooldown), tail light mode (`0x207A`), lock/unlock (`0x2070`/`0x2071`/`0x211C`), and ride preferences (`0x207F`/`0x2076`/`0x20F3`).
 - Hardware A/B verification on the parked E3 Pro confirmed Eco/Drive/Sport ride modes (0x2075: 3/1/2), Master ambient (0x208D: 0/1), Eco ambient (0x208A: Breathing=1, Flowing=2), Sport ambient (0x208C: Breathing=1, Rainbow=3), Tail Light Mode (0x207A: Flashing=0, Always On=1), Guard Mode (0x20B2 bit 0x0002), charge cycles (0x0759), controller temperature (0x203E), and dual BMS temperatures (0x0796).
 
 ## Branding

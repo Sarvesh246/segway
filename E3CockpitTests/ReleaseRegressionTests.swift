@@ -62,6 +62,7 @@ final class ReleaseRegressionTests: XCTestCase {
         try await render(ControlsPresetsSheet(ride: ride), CGSize(width: 320, height: 548), "Controls")
         try await render(ControlsPresetsSheet(ride: ride), phone, "Controls")
         try await render(ControlsPresetsSheet(ride: ride).environment(\.colorScheme, .light), phone, "Controls-Light")
+        try await render(SettingsSheet(appState: AppState()), phone, "Settings")
         try await render(ScooterMapView(ride: ride).modelContainer(store), phone, "Map")
         ride.data.connected = true
         ride.data.telemetry.rideMode = .measured(.drive, at: .now)

@@ -24,4 +24,5 @@ enum Opcode: UInt8, Sendable {
     case preComm = 0x5B
     case setPwd = 0x5C
     case auth = 0x5D
+    case openAcc = 0x6A
 }

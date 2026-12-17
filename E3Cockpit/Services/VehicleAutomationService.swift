@@ -64,7 +64,7 @@ final class VehicleAutomationService {
 
     static let minimumRGBCooldownSeconds: TimeInterval = 30
 
-    private let executor: (any ScooterCommandExecuting)?
+    var executor: (any ScooterCommandExecuting)?
     private(set) var lastRGBWriteAt: Date?
     private(set) var lastWrittenRGB: RGBUnderglow?
     private(set) var lastUnderglowOutcome: UnderglowWriteOutcome?

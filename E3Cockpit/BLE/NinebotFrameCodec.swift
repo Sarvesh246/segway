@@ -13,6 +13,7 @@ struct Frame: Sendable, Equatable {
         case .read:
             return reply.opcode == .readACK && reply.index == index && reply.payload.count == Int(payload.first ?? 0)
         case .preComm, .setPwd, .auth: return reply.opcode == opcode
+        case .openAcc: return reply.opcode == .openAcc || reply.opcode == .writeACK
         default: return false
         }
     }
@@ -25,6 +26,42 @@ struct Frame: Sendable, Equatable {
             payload.count == 2 &&
             payload[payload.startIndex + 1] == 0x00 &&
             (1...3).contains(payload[payload.startIndex])
+    }
+
+    var isAmbientEffectWrite: Bool {
+        opcode == .writeNR &&
+            source == ScooterBLEConstants.app &&
+            destination == ScooterBLEConstants.controller &&
+            (0x8A...0x8C).contains(index) &&
+            payload.count == 2 &&
+            payload[payload.startIndex + 1] == 0x00 &&
+            (1...3).contains(payload[payload.startIndex])
+    }
+
+    var isAllowedControlWrite: Bool {
+        guard source == ScooterBLEConstants.app else { return false }
+        if opcode == .openAcc {
+            return destination == ScooterBLEConstants.ble && index == 0x01 && payload.isEmpty
+        }
+        guard opcode == .writeNR else { return false }
+        if destination == ScooterBLEConstants.ble {
+            return index == 0x1C && payload.count == 2 &&
+                payload[payload.startIndex + 1] == 0x00 && payload[payload.startIndex] <= 1
+        }
+        guard destination == ScooterBLEConstants.controller else { return false }
+        if index == 0x70 || index == 0x71 {
+            return payload == Data([0x01]) || payload == Data([0x01, 0x00])
+        }
+        guard payload.count == 2, payload[payload.startIndex + 1] == 0x00 else { return false }
+        let value = payload[payload.startIndex]
+        switch index {
+        case 0x75: return value <= 3
+        case 0x76: return value <= 2
+        case 0x77, 0x7A, 0x8D, 0xF3: return value <= 1
+        case 0x7F: return value <= 10
+        case 0x8A, 0x8B, 0x8C: return (1...3).contains(value)
+        default: return false
+        }
     }
 }
 
