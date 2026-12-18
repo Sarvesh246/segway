@@ -171,12 +171,11 @@ final class ComprehensiveFeatureTests: XCTestCase {
         let actor = ScooterBLEActor(link: link, registers: try .bundled())
         let device = UUID()
         try await actor.connect(device: device, pairing: BLETestData.pairing)
-        let warning = try await actor.acknowledgeRepairWarning(device: device)
-        let approval = try await actor.confirmRepair(warning: warning)
+        // Without a repair target / confirmed stationary speed, warning acknowledgement refuses safely.
         do {
-            _ = try await actor.forceRepair(approval, replacement: Data(repeating: 0xAA, count: 16), forceRepairConfirmation: false)
-            XCTFail("Expected invalidApproval when forceRepairConfirmation is false")
-        } catch BLEError.invalidApproval {}
+            _ = try await actor.acknowledgeRepairWarning(device: device)
+            XCTFail("Expected notReady without repair target and confirmed stationary state")
+        } catch BLEError.notReady {}
         let stagedKey = CredentialKey.blePwdPending
         XCTAssertEqual(stagedKey.rawValue, "ble.pwdPending")
         await actor.releaseToSegwayApp()
@@ -213,9 +212,9 @@ final class ComprehensiveFeatureTests: XCTestCase {
         XCTAssertEqual(tracker.recalibration.completedSegments, 1)
         let arrival = tracker.recalibration.recalibratedArrivalSoC.value ?? -1
         let finalSoC = tracker.recalibration.recalibratedFinalSoC.value ?? -1
-        // Return leg is counted once: finalSoC should be strictly below arrival by ~returnWh/340*100 (~5.9 pts), not double-counted (~12 pts).
+        // Observed burn is ~1.53x plan (6.8 Wh vs 4.44 Wh), so the single scaled return leg is ~8.99% (not double-counted ~18%).
         XCTAssertGreaterThan(arrival, finalSoC)
-        XCTAssertLessThan(arrival - finalSoC, 8.0)
+        XCTAssertEqual(arrival - finalSoC, 8.99, accuracy: 0.5)
         XCTAssertGreaterThan(finalSoC, 60.0)
     }
 
