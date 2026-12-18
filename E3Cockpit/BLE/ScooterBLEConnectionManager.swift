@@ -173,8 +173,6 @@ final class ScooterBLEConnectionManager {
         #endif
     }
 
-    func cancelAutoReconnect() { reconnectTask?.cancel(); reconnectTask = nil }
-
     private static func shouldRetryConnect(_ error: any Error) -> Bool {
         if let ble = error as? BLEError { return ble == .timeout || ble == .disconnected }
         return (error as? HandshakeError) == .rejected
