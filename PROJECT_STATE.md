@@ -1,6 +1,6 @@
 # E3Cockpit project state
 
-**Updated 2026-12-18 · Segway + 1.2.3 (11)**
+**Updated 2026-12-18 · Segway + 1.2.4 (12)**
 
 ## Release
 - One iOS 26 app, com.e3cockpit.app, Swift 6, existing Keychain services and SwiftData schema.
@@ -15,18 +15,24 @@
 ## Home and controls
 - Home has an unframed scooter, power state, battery, lock, mode and deck lights.
   Swipe inward from the left for Cockpit and the right for Maps. Settings controls each gesture.
-- Import a private serial/password pairing link or QR. Standby checks BLE 0x214D before polling
-  controller and BMS. Lock checks 0x211C. Wake uses openAcc. Power off uses 0x2079.
-- Confirm zero speed before controller writes. Acknowledged fallback is limited to mode and power.
-  Eco/Drive/Sport readback is 3/1/2 at 0x2075. Walk uses 0x2077.
-- Deck master uses 0x208D. Per-mode 0x208A/B/C effects are change-only with a 30s cooldown.
-  Tail light mode is 0x207A. No confirmed front lamp command. Use the handlebar power button.
+- Import a private serial/password pairing link or QR. Standby checks BLE 0x214D and reconciles
+  with a controller probe (0x20:0xB4/0xB5) before confirming standby; `isScooterAwake` expires after 15s.
+- Adaptive BLE timeouts (2.0s healthy, 3.2s weak signal) and single-request failure handling prevent
+  transient distant-room read timeouts or GATT write errors from tearing down valid CoreBluetooth sessions.
+- Power off (0x20:0x79) handles legitimate hardware BLE disconnects cleanly as `.sent`.
+- Walk mode uses 0x20:0x77. Eco/Drive/Sport attempts 0x20:0x75 with readback and reports if firmware
+  requires the handlebar button. Deck effects (0x20:0x8A/B/C/D) preserve change-only 30s cooldown and
+  drive the scooter hero visualization.
+- Vehicle-scoped `VehicleStateCache` preserves last-known telemetry with `.stale` provenance across drops.
 - Reconnect after a drop no longer cancels itself. Dismissing settings drains in-flight reads.
 - A five-minute release pause lets Segway Mobility connect. Force Re-Pair still requires two confirmations.
 
 ## Maps and history
-- Apple Maps is the default phone map and cycling search provider. Google SDK planning, Places
-  and Routes remain optional. Save keys in Settings. Restart after replacing an active SDK key.
+- Spoken turn-by-turn navigation (`NavigationAnnouncementCoordinator`, `ManeuverAnnouncementPolicy`,
+  `AVNavigationSpeechService`) integrates into `RouteGuidance` with speed-aware thresholds, audio
+  ducking, Siri/Enhanced voice selection, and background `location` + `audio` support.
+- Google Maps diagnostics surface installed sideloaded Bundle IDs, tile status, and user-initiated
+  Places/Routes tests, with non-destructive temporary Apple Maps fallback on tile timeout.
 - The former phase 3 provider restriction is superseded for RideMap and DestinationSearch only.
   TripEngine and RouteGuidance serve direct routes, itinerary previews and Copilot.
 - Shared `EnergyPredictor.rangeBands`, `resolvedCapacityWh`, and `resolvedReservePercent` drive

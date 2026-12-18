@@ -23,12 +23,21 @@ struct MapsSetupCard: View {
             }
 
             if maps.hasSavedKey && !editing {
-                Text("Saved in Keychain. Google must authorize this app separately for maps, places and routes.")
-                    .foregroundStyle(P.textSecondary)
+                Text("Saved in Keychain. Installed Bundle ID: \(MapsState.installedBundleID)")
+                    .foregroundStyle(MapsState.bundleIDMatchesCanonical ? P.textSecondary : P.caution)
+                if !MapsState.bundleIDMatchesCanonical {
+                    Text("Sideloading changed the bundle ID from com.e3cockpit.app. Add \(MapsState.installedBundleID) to your Google API key’s iOS restrictions.")
+                        .font(F.pill).foregroundStyle(P.caution)
+                }
                 if maps.needsRestartForNewKey {
                     Text("Key saved — restart app once to activate Google Maps.")
                         .foregroundStyle(P.caution)
                 }
+                if maps.temporaryAppleFallback {
+                    Button("Resume Google Maps") { maps.temporaryAppleFallback = false }
+                        .foregroundStyle(P.powerDrawAccent)
+                }
+                diagnosticsSection
                 HStack(spacing: S.sm) {
                     Button("Replace key") {
                         saved = false
@@ -45,7 +54,7 @@ struct MapsSetupCard: View {
                     .foregroundStyle(P.caution)
                 }
             } else {
-                Text("Apple Maps works without a key. For Google planning and Copilot, enable Maps SDK for iOS, Places API (New) and Routes API (Bundle ID: com.e3cockpit.app).")
+                Text("Apple Maps works without a key. For Google planning, enable Maps SDK for iOS, Places API (New) and Routes API (Bundle ID: \(MapsState.installedBundleID)).")
                     .foregroundStyle(P.textSecondary)
                 SecureField("Google Maps API key (AIza…)", text: $key)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -89,5 +98,39 @@ struct MapsSetupCard: View {
         .font(F.detail).cockpitCard()
         .buttonStyle(.borderless)
         .onAppear { maps.refresh() }
+    }
+
+    private var diagnosticsSection: some View {
+        VStack(alignment: .leading, spacing: S.xs) {
+            Text("Map tiles: \(maps.tileStatus.rawValue)").font(F.pill).foregroundStyle(P.textSecondary)
+            Text("Search (Places): \(maps.placesDiagnostic)").font(F.pill).foregroundStyle(P.textSecondary)
+            Text("Directions (Routes): \(maps.routesDiagnostic)").font(F.pill).foregroundStyle(P.textSecondary)
+            Button(maps.isTestingDiagnostics ? "Testing…" : "Test Google services") {
+                Task { await runDiagnostics() }
+            }
+            .disabled(maps.isTestingDiagnostics)
+            .foregroundStyle(P.powerDrawAccent)
+        }
+    }
+
+    private func runDiagnostics() async {
+        guard let apiKey = MapsConfiguration.key else { return }
+        maps.isTestingDiagnostics = true
+        defer { maps.isTestingDiagnostics = false }
+        let client = GoogleTripClient(key: apiKey)
+        let origin = GeoCoordinate(latitude: 30.6151563, longitude: -96.3428973)
+        let dest = GeoCoordinate(latitude: 30.618, longitude: -96.340)
+        do {
+            let results = try await client.search("Coffee", near: origin, food: false)
+            maps.placesDiagnostic = results.isEmpty ? "Responded (0 results)" : "Working"
+        } catch {
+            maps.placesDiagnostic = error.localizedDescription
+        }
+        do {
+            _ = try await client.path(from: origin, to: dest, walking: false)
+            maps.routesDiagnostic = "Working"
+        } catch {
+            maps.routesDiagnostic = error.localizedDescription
+        }
     }
 }

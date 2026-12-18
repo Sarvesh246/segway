@@ -9,6 +9,7 @@ struct StopNode: Codable, Equatable, Identifiable, Sendable {
 
     var id: UUID
     var title: String
+    var subtitle: String?
     var coordinate: GeoCoordinate
     var placeID: String?
     private var deadline: Date?
@@ -27,11 +28,12 @@ struct StopNode: Codable, Equatable, Identifiable, Sendable {
     }
 
     init(
-        id: UUID = UUID(), title: String, coordinate: GeoCoordinate, placeID: String? = nil,
+        id: UUID = UUID(), title: String, subtitle: String? = nil, coordinate: GeoCoordinate, placeID: String? = nil,
         timing: Timing = .flexibleErrand, dwellDuration: TimeInterval = 0, preferredRackID: String? = nil
     ) {
         self.id = id
         self.title = title
+        self.subtitle = subtitle
         self.coordinate = coordinate
         self.placeID = placeID
         self.dwellDuration = dwellDuration

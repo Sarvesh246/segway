@@ -28,6 +28,7 @@ struct SettingsSheet: View {
                         QuickJumpStrip(items: [
                             ("connection", "Connection", "antenna.radiowaves.left.and.right"),
                             ("maps", "Maps & Copilot", "map"),
+                            ("voice", "Voice", "speaker.wave.2"),
                             ("gestures", "Cockpit", "speedometer"),
                             ("layers", "Map Layers", "slider.horizontal.3")
                         ]) { id in
@@ -48,11 +49,18 @@ struct SettingsSheet: View {
 
                         MapsSetupCard()
 
+                        NavigationAudioSettingsCard {
+                            appState.ride.speechCoordinator.previewVoice()
+                        }
+                        .id("voice")
+
                         cockpitAndGesturesCard
                             .id("gestures")
 
                         mapLayersCard
                             .id("layers")
+
+                        AdvancedDiagnosticsCard(appState: appState)
                     }
                     .padding(S.lg)
                 }

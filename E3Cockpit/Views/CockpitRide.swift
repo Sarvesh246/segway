@@ -79,6 +79,7 @@ final class CockpitRide {
     var routeEnergyProfile: RouteEnergyProfile?
     var onValidatedFix: ((GeoCoordinate, Date, Double) -> Void)?
     var liveTracker: LiveTripTracker?
+    let speechCoordinator = NavigationAnnouncementCoordinator()
     let cameraController = NavigationCameraController()
     var camera: ProvenancedValue<GoogleMapBridgeView.Camera> = .unavailable(reason: "No location")
     var stop: CockpitStop?
@@ -106,6 +107,7 @@ final class CockpitRide {
 
     func locationLost() {
         camera = camera.displayed(connected: false)
+        if stop != nil { speechCoordinator.handleGPSLost() }
         stop?.ride.distanceMiles = .unavailable(reason: "GPS unavailable")
         stop?.walk?.distanceMiles = .unavailable(reason: "GPS unavailable")
         stop?.ride.turn = .unavailable(reason: "GPS unavailable")

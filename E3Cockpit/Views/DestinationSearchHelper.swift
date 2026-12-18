@@ -12,10 +12,10 @@ struct DestinationMatch: Identifiable {
 enum DestinationSearchProvider {
     @MainActor
     static func search(query: String, near origin: GeoCoordinate?) async throws -> [DestinationMatch] {
-        if MapsState.shared.usesGoogle, let key = MapsConfiguration.key, let origin, origin.isValid {
+        if MapsState.shared.usesGoogle, let key = MapsConfiguration.key {
             let stops = try await GoogleTripClient(key: key).search(query, near: origin, food: false)
             return stops.map {
-                DestinationMatch(title: $0.title, subtitle: nil, coordinate: $0.coordinate)
+                DestinationMatch(title: $0.title, subtitle: $0.subtitle, coordinate: $0.coordinate)
             }
         }
         let request = MKLocalSearch.Request()

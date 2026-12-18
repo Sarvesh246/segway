@@ -5,11 +5,11 @@ extension ScooterBLEActor {
         await read(key, session: session, fast: false)
     }
 
-    func read<T: Sendable>(_ key: RegisterKey<T>, session expected: UUID?, fast: Bool) async -> ProvenancedValue<T> {
+    func read<T: Sendable>(_ key: RegisterKey<T>, session expected: UUID?, fast: Bool, allowStandbyProbe: Bool = false) async -> ProvenancedValue<T> {
         guard let expected, session == expected, handshake.state == .ready,
               !fast || isRiding == true else { return .unavailable(reason: "Not ready") }
         guard let row = try? registers.resolve(key) else { return .unavailable(reason: "Unverified register") }
-        guard latest.isScooterAwake.live != false || row.board == ScooterBLEConstants.ble else {
+        guard allowStandbyProbe || latest.isScooterAwake.live != false || row.board == ScooterBLEConstants.ble else {
             return .unavailable(reason: "Scooter in standby")
         }
         let request = Frame(source: ScooterBLEConstants.app, destination: row.board,
@@ -68,10 +68,59 @@ extension ScooterBLEActor {
     private func cancelRequest(_ id: UUID) {
         if let index = queue.firstIndex(where: { $0.id == id }) {
             queue.remove(at: index).wait.resume(throwing: CancellationError())
-        } else if let pending = inFlight?.pending, pending.id == id, pending.request.opcode != .read {
-            invalidateSession(CancellationError())
+        } else if let pending = inFlight?.pending, pending.id == id {
+            cancelledIDs.insert(id)
+            pending.wait.resume(throwing: CancellationError())
         }
-        // A dismissed view can stop waiting for a read. Drain its reply in order
-        // so an already transmitted frame never tears down the authenticated link.
+        // Drain any already-transmitted frame in order so view dismissal never tears down the BLE link.
+    }
+
+    func completeRequest(_ reply: Opened) {
+        guard let current = inFlight else { return }
+        consecutiveReadTimeouts = 0; signalDegraded = false
+        finishInFlight(current.pending.id, result: .success(reply))
+    }
+
+    func completeWriteOnly() {
+        guard let current = inFlight else { return }
+        consecutiveReadTimeouts = 0; signalDegraded = false
+        finishInFlight(current.pending.id, result: .success(nil))
+    }
+
+    func expireRequest(_ id: UUID) {
+        guard let current = inFlight, current.pending.id == id else { return }
+        let op = current.pending.request.opcode
+        let cleanWrite = current.chunks.isEmpty && !current.dispatching && !current.awaitingACK && !current.blocked
+        if op == .read && cleanWrite && !current.pending.retried {
+            inFlight = nil
+            var retry = current.pending; retry.retried = true
+            queue.insert(retry, at: 0)
+            pumpQueue()
+        } else if handshake.state == .ready && (cleanWrite || (op == .read && consecutiveReadTimeouts < 10)) {
+            if op == .read {
+                consecutiveReadTimeouts += 1
+                if consecutiveReadTimeouts >= 2 { signalDegraded = true }
+            }
+            BLEDiagnosticStore.shared.update {
+                $0.consecutiveTimeouts = consecutiveReadTimeouts
+                $0.queueDepth = queue.count
+            }
+            finishInFlight(id, result: .failure(BLEError.timeout))
+        } else {
+            BLEDiagnosticStore.shared.update { $0.disconnectOrigin = "Request timeout (\(op))" }
+            invalidateSession(BLEError.timeout)
+        }
+    }
+
+    func drainRequests(_ error: any Error) {
+        latest = .unavailable(reason: "Disconnected")
+        consecutiveReadTimeouts = 0; signalDegraded = false
+        roundTripMs = nil; assembler.reset(); currentNonceDomain = nil
+        let current = inFlight; let pending = queue
+        inFlight = nil; queue.removeAll()
+        current?.timer.cancel()
+        if let current, cancelledIDs.remove(current.pending.id) == nil { current.pending.wait.resume(throwing: error) }
+        pending.forEach { if cancelledIDs.remove($0.id) == nil { $0.wait.resume(throwing: error) } }
+        cancelledIDs.removeAll()
     }
 }

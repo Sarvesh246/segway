@@ -46,28 +46,31 @@ struct GoogleTripClient: Sendable {
             struct Name: Decodable { let text: String }
             let id: String
             let displayName: Name
+            let formattedAddress: String?
             let location: GeoCoordinate
         }
         let places: [Place]?
     }
 
-    func search(_ text: String, near origin: GeoCoordinate, food: Bool) async throws -> [StopNode] {
-        let center = ["latitude": origin.latitude, "longitude": origin.longitude]
+    func search(_ text: String, near origin: GeoCoordinate?, food: Bool) async throws -> [StopNode] {
         var body: [String: Any] = [
-            "textQuery": text, "pageSize": food ? 12 : 1,
-            "locationBias": ["circle": ["center": center, "radius": 5_000] as [String: Any]]
+            "textQuery": text, "pageSize": food ? 12 : 10
         ]
+        if let origin, origin.isValid {
+            let center = ["latitude": origin.latitude, "longitude": origin.longitude]
+            body["locationBias"] = ["circle": ["center": center, "radius": 5_000] as [String: Any]]
+        }
         if food {
             body["includedType"] = "restaurant"
             body["strictTypeFiltering"] = true
         }
         let request = try request("https://places.googleapis.com/v1/places:searchText",
-                                  fields: "places.id,places.displayName,places.location", body: body)
+                                  fields: "places.id,places.displayName,places.formattedAddress,places.location", body: body)
         let response: Search = try await fetch(request, service: "Places")
         return (response.places ?? []).compactMap { place in
             guard place.location.isValid, !place.id.isEmpty,
-                  !food || origin.distance(to: place.location) <= 5_000 else { return nil }
-            return StopNode(title: place.displayName.text, coordinate: place.location, placeID: place.id)
+                  !food || (origin.map { $0.distance(to: place.location) <= 5_000 } ?? true) else { return nil }
+            return StopNode(title: place.displayName.text, subtitle: place.formattedAddress, coordinate: place.location, placeID: place.id)
         }
     }
 

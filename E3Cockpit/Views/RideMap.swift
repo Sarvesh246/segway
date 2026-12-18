@@ -55,6 +55,8 @@ struct RideMap: View {
                         .font(DesignSystem.Typography.pill).foregroundStyle(P.caution)
                         .padding(DesignSystem.Spacing.sm).background(P.surface1, in: Capsule())
                         .padding(DesignSystem.Spacing.sm)
+                } else if shouldUseGoogle && mapsState.tileStatus == .timedOut && interactive && !riding {
+                    googleTimeoutCard
                 }
             }
             .task(id: interactive || riding) {
@@ -67,6 +69,33 @@ struct RideMap: View {
                     offline = path.status == .unsatisfied
                 }
             }
+    }
+
+    private var googleTimeoutCard: some View {
+        VStack(spacing: DesignSystem.Spacing.sm) {
+            Label("Google Maps couldn’t load", systemImage: "exclamationmark.triangle")
+                .font(DesignSystem.Typography.detail.bold()).foregroundStyle(P.caution)
+            Text(MapsState.bundleIDMatchesCanonical
+                 ? "Check your Google API key, enabled Maps SDK for iOS, billing, and internet connection."
+                 : "This sideloaded build uses bundle ID \(MapsState.installedBundleID). Add it to your Google API key’s iOS restrictions in Google Cloud.")
+                .font(DesignSystem.Typography.pill).foregroundStyle(P.textSecondary)
+                .multilineTextAlignment(.center)
+            HStack(spacing: DesignSystem.Spacing.sm) {
+                Button("Retry") {
+                    mapsState.tileStatus = .loading
+                    reload += 1
+                }
+                .foregroundStyle(P.powerDrawAccent).gloveTapTarget()
+                Button("Use Apple Maps") {
+                    mapsState.temporaryAppleFallback = true
+                }
+                .foregroundStyle(P.textPrimary).gloveTapTarget()
+            }
+        }
+        .padding(DesignSystem.Spacing.md)
+        .background(P.surface1.opacity(0.96), in: RoundedRectangle(cornerRadius: DesignSystem.Metrics.cardRadius))
+        .overlay(RoundedRectangle(cornerRadius: DesignSystem.Metrics.cardRadius).strokeBorder(P.hairline, lineWidth: 1))
+        .padding(DesignSystem.Spacing.lg)
     }
 
     @ViewBuilder private var mapContent: some View {

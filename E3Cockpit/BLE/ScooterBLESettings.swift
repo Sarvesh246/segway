@@ -7,29 +7,81 @@ struct ScooterControllerSettings: Equatable, Sendable {
 }
 
 extension ScooterBLEActor {
-    func powerOffScooter(readbackDelay: Duration = .milliseconds(500)) async -> ControlWriteOutcome {
+    func wakeScooter(readbackDelay: Duration = .milliseconds(500)) async -> ControlWriteOutcome {
+        guard let expectedSession = session, handshake.state == .ready else { return .blockedDisconnected }
+        guard isRiding != true, latest.isScooterAwake.live != true else { return .blockedMovingOrStaleSpeed }
+        BLEDiagnosticStore.shared.update { $0.lastCommandCategory = "Wake" }
+        let frame = Frame(
+            source: ScooterBLEConstants.app, destination: ScooterBLEConstants.ble,
+            opcode: .openAcc, index: 0x01, payload: Data()
+        )
+        do {
+            try await enqueueWriteNR(frame)
+        } catch AmbientDispatchError.movingOrStaleSpeed {
+            return .blockedMovingOrStaleSpeed
+        } catch {
+            guard session == expectedSession else { return .blockedDisconnected }
+            return .writeFailed
+        }
+        try? await Task.sleep(for: readbackDelay)
+        guard session == expectedSession else { return .blockedDisconnected }
+        for _ in 0..<6 {
+            if await reconcilePowerState(expectedSession) == true { break }
+            guard session == expectedSession else { return .blockedDisconnected }
+            try? await Task.sleep(for: .milliseconds(350))
+        }
+        guard latest.isScooterAwake.live == true else {
+            BLEDiagnosticStore.shared.update { $0.lastCommandOutcome = "Wake unconfirmed" }
+            return .readbackMismatch("Wake not confirmed. Press the scooter power button.")
+        }
+        BLEDiagnosticStore.shared.update { $0.lastCommandOutcome = "Confirmed awake" }
+        if latest.stateOfChargePercent.live != nil {
+            return .confirmed("Scooter powered on", at: Date())
+        }
+        let soc = await read(.socPercent, session: expectedSession, fast: false)
+        if soc.live != nil {
+            latest.stateOfChargePercent = soc
+            latest.isScooterAwake = .measured(true, at: Date())
+            return .confirmed("Scooter powered on", at: Date())
+        }
+        return .sent("Power on reported. Waiting for the controller…", at: Date())
+    }
+
+    func powerOffScooter(readbackDelay: Duration = .milliseconds(600)) async -> ControlWriteOutcome {
         guard let expectedSession = session, handshake.state == .ready else { return .blockedDisconnected }
         guard await ensureFreshZeroSpeed(expectedSession: expectedSession) else { return .blockedMovingOrStaleSpeed }
         guard !hasPendingWriteNR else { return .skippedDuplicate }
+        BLEDiagnosticStore.shared.update { $0.lastCommandCategory = "PowerOff" }
 
         if let failure = await sendControllerWord(index: 0x79, value: 1, expectedSession: expectedSession) {
             return failure
         }
         try? await Task.sleep(for: readbackDelay)
-        guard session == expectedSession else { return .blockedDisconnected }
-        if await sampleStandby(expectedSession) == false {
+        guard session == expectedSession else {
+            BLEDiagnosticStore.shared.update { $0.lastCommandOutcome = "Sent (scooter disconnected)" }
+            return .sent("Power off sent — scooter disconnected.", at: Date())
+        }
+        if await reconcilePowerState(expectedSession) == false {
+            BLEDiagnosticStore.shared.update { $0.lastCommandOutcome = "Confirmed standby" }
             return .confirmed("Scooter powered off", at: Date())
         }
 
+        guard session == expectedSession else {
+            return .sent("Power off sent — scooter disconnected.", at: Date())
+        }
         guard await ensureFreshZeroSpeed(expectedSession: expectedSession) else {
             return .readbackMismatch("Power change unconfirmed. Check the scooter display.")
         }
         await sendControllerWriteAck(index: 0x79, value: 1)
         try? await Task.sleep(for: readbackDelay)
-        guard session == expectedSession else { return .blockedDisconnected }
-        if await sampleStandby(expectedSession) == false {
+        guard session == expectedSession else {
+            return .sent("Power off sent — scooter disconnected.", at: Date())
+        }
+        if await reconcilePowerState(expectedSession) == false {
+            BLEDiagnosticStore.shared.update { $0.lastCommandOutcome = "Confirmed standby" }
             return .confirmed("Scooter powered off", at: Date())
         }
+        BLEDiagnosticStore.shared.update { $0.lastCommandOutcome = "Stayed on" }
         return .readbackMismatch("Scooter stayed on — hold the handlebar power button to turn off.")
     }
 

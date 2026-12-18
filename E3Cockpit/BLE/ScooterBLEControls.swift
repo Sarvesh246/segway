@@ -15,7 +15,7 @@ extension ScooterBLEActor {
     func ensureFreshZeroSpeed(expectedSession: UUID) async -> Bool {
         if hasFreshZeroSpeed { return true }
         guard isRiding != true, latest.isScooterAwake.live != false else { return false }
-        let speed = await read(.speedMPH, session: expectedSession, fast: false)
+        let speed = await read(.speedMPH, session: expectedSession, fast: false, allowStandbyProbe: true)
         guard session == expectedSession else { return false }
         latest.speedMPH = speed
         if let mph = speed.live {
@@ -33,6 +33,11 @@ extension ScooterBLEActor {
         guard let expectedSession = session, handshake.state == .ready else { return .blockedDisconnected }
         guard await ensureFreshZeroSpeed(expectedSession: expectedSession) else { return .blockedMovingOrStaleSpeed }
         guard !hasPendingWriteNR else { return .skippedDuplicate }
+        let alreadyActive = (target == .walk && latest.walkMode?.live == true) ||
+            (target.riding != nil && latest.rideMode.live == target.riding && latest.walkMode?.live != true)
+        if alreadyActive { return .confirmed(target.displayLabel, at: Date()) }
+
+        BLEDiagnosticStore.shared.update { $0.lastCommandCategory = "RideMode(\(target.displayLabel))" }
 
         // Handle Walk mode via documented wPedestrianMode (0x20:0x77) first.
         if target == .walk || latest.walkMode?.live == true {
@@ -45,6 +50,7 @@ extension ScooterBLEActor {
                 if let mode = target.riding, let pairedEffect, latest.ambient.enabled.live == true {
                     _ = await setAmbientEffect(pairedEffect, for: mode, readbackDelay: readbackDelay)
                 }
+                BLEDiagnosticStore.shared.update { $0.lastCommandOutcome = "Confirmed \(target.displayLabel)" }
                 return .confirmed(target.displayLabel, at: Date())
             }
         }
@@ -66,15 +72,19 @@ extension ScooterBLEActor {
             }
             if let gear = readback.live {
                 updateGearState(readback)
+                BLEDiagnosticStore.shared.update { $0.lastModeRead = gear.displayLabel }
                 if gear == target {
                     if let mode = gear.riding, let pairedEffect, latest.ambient.enabled.live == true {
                         _ = await setAmbientEffect(pairedEffect, for: mode, readbackDelay: readbackDelay)
                     }
+                    BLEDiagnosticStore.shared.update { $0.lastCommandOutcome = "Confirmed \(gear.displayLabel)" }
                     return .confirmed(gear.displayLabel, at: Date())
                 }
-                return .readbackMismatch("Stayed in \(gear.displayLabel) — use the handlebar button for Eco/Drive/Sport.")
+                BLEDiagnosticStore.shared.update { $0.lastCommandOutcome = "Readback stayed \(gear.displayLabel)" }
+                return .readbackMismatch("Your E3 Pro switches Eco, Drive, and Sport from the handlebar button (double-press).")
             }
         }
+        BLEDiagnosticStore.shared.update { $0.lastCommandOutcome = "Unconfirmed" }
         return .readbackMismatch("Scooter did not confirm mode change.")
     }
 
@@ -130,6 +140,7 @@ extension ScooterBLEActor {
         }
         guard !hasPendingWriteNR else { return .skippedDuplicate }
 
+        BLEDiagnosticStore.shared.update { $0.lastCommandCategory = locked ? "Lock" : "Unlock" }
         let bleFrame = Frame(
             source: ScooterBLEConstants.app, destination: ScooterBLEConstants.ble,
             opcode: .writeNR, index: 0x1C, payload: Data([locked ? 1 : 0, 0x00])
@@ -140,7 +151,6 @@ extension ScooterBLEActor {
         )
         do {
             try await enqueueWriteNR(standby ? bleFrame : mcuFrame)
-            if !standby { try? await enqueueWriteNR(bleFrame) }
         } catch AmbientDispatchError.movingOrStaleSpeed {
             return .blockedMovingOrStaleSpeed
         } catch {
@@ -149,43 +159,20 @@ extension ScooterBLEActor {
         try? await Task.sleep(for: readbackDelay)
         guard session == expectedSession else { return .blockedDisconnected }
         if await sampleLockCheck(expectedSession) == locked {
+            BLEDiagnosticStore.shared.update { $0.lastCommandOutcome = "Confirmed \(locked ? "Locked" : "Unlocked")" }
             return .confirmed(locked ? "Locked" : "Unlocked", at: Date())
         }
+        if !standby {
+            try? await enqueueWriteNR(bleFrame)
+            try? await Task.sleep(for: readbackDelay)
+            guard session == expectedSession else { return .blockedDisconnected }
+            if await sampleLockCheck(expectedSession) == locked {
+                BLEDiagnosticStore.shared.update { $0.lastCommandOutcome = "Confirmed \(locked ? "Locked" : "Unlocked")" }
+                return .confirmed(locked ? "Locked" : "Unlocked", at: Date())
+            }
+        }
+        BLEDiagnosticStore.shared.update { $0.lastCommandOutcome = "Lock mismatch" }
         return .readbackMismatch("Lock change unconfirmed. Check the scooter before leaving.")
-    }
-
-    func wakeScooter(readbackDelay: Duration = .milliseconds(600)) async -> ControlWriteOutcome {
-        guard let expectedSession = session, handshake.state == .ready else { return .blockedDisconnected }
-        guard isRiding != true, latest.isScooterAwake.live == false else { return .blockedMovingOrStaleSpeed }
-        let frame = Frame(
-            source: ScooterBLEConstants.app, destination: ScooterBLEConstants.ble,
-            opcode: .openAcc, index: 0x01, payload: Data()
-        )
-        do {
-            try await enqueueWriteNR(frame)
-        } catch AmbientDispatchError.movingOrStaleSpeed {
-            return .blockedMovingOrStaleSpeed
-        } catch {
-            guard session == expectedSession else { return .blockedDisconnected }
-            return .writeFailed
-        }
-        try? await Task.sleep(for: readbackDelay)
-        guard session == expectedSession else { return .blockedDisconnected }
-        for _ in 0..<4 {
-            if await sampleStandby(expectedSession) == true { break }
-            guard session == expectedSession else { return .blockedDisconnected }
-            try? await Task.sleep(for: .milliseconds(300))
-        }
-        guard latest.isScooterAwake.live == true else {
-            return .readbackMismatch("Wake not confirmed. Press the scooter power button.")
-        }
-        let soc = await read(.socPercent, session: expectedSession, fast: false)
-        if soc.live != nil {
-            latest.stateOfChargePercent = soc
-            latest.isScooterAwake = .measured(true, at: Date())
-            return .confirmed("Scooter powered on", at: Date())
-        }
-        return .sent("Power on reported. Waiting for the controller…", at: Date())
     }
 
     private func updateGearState(_ readback: ProvenancedValue<E3Gear>) {

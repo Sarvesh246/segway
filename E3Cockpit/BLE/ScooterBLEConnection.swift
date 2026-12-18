@@ -187,8 +187,14 @@ extension ScooterBLEActor {
         }
         guard id == session else { return }
         switch event {
-        case .closed: invalidateSession(BLEError.disconnected, alreadyClosed: true)
-        case .failed(let error): invalidateSession(error)
+        case .closed:
+            BLEDiagnosticStore.shared.record(category: "BLE", message: "Peripheral closed connection")
+            BLEDiagnosticStore.shared.update { $0.disconnectOrigin = "Peripheral closed" }
+            invalidateSession(BLEError.disconnected, alreadyClosed: true)
+        case .failed(let error):
+            BLEDiagnosticStore.shared.record(category: "BLE", message: "Link failed: \(error)")
+            BLEDiagnosticStore.shared.update { $0.disconnectOrigin = "Link failure: \(error)" }
+            invalidateSession(error)
         case .ready(let size, _):
             guard handshake.state == .idle, linkWaiter != nil else { return }
             guard size > 0 else { invalidateSession(BLEError.unavailable); return }

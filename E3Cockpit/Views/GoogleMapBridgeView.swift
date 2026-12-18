@@ -93,6 +93,7 @@ struct GoogleMapBridgeView: UIViewRepresentable {
         func mapViewDidFinishTileRendering(_ mapView: GMSMapView) {
             didFinishTiles = true
             tileErrorPill?.isHidden = true
+            MapsState.shared.tileStatus = .rendered
         }
     }
 
@@ -111,6 +112,10 @@ struct GoogleMapBridgeView: UIViewRepresentable {
         }
         let options = GMSMapViewOptions()
         options.frame = host.bounds
+        let initialTarget = camera.target.isValid
+            ? camera.target.location
+            : CLLocationCoordinate2D(latitude: 30.6151563, longitude: -96.3428973)
+        options.camera = GMSCameraPosition(target: initialTarget, zoom: camera.zoom, bearing: camera.bearing, viewingAngle: camera.tilt)
         let map = GMSMapView(options: options)
         map.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         map.overrideUserInterfaceStyle = .dark
@@ -124,18 +129,20 @@ struct GoogleMapBridgeView: UIViewRepresentable {
         map.delegate = context.coordinator
         pin(map, inside: host)
         context.coordinator.map = map
+        MapsState.shared.tileStatus = .loading
 
         let diag = overlayPill(
-            "Map still loading. Check your connection.",
+            "Loading Google Maps…",
             icon: "map", tint: P.textSecondary, in: host
         )
-        diag.isHidden = true
+        diag.isHidden = !interactive && !riding
         context.coordinator.tileErrorPill = diag
         let coord = context.coordinator
         Task { @MainActor [weak diag, weak coord] in
-            try? await Task.sleep(for: .seconds(4))
+            try? await Task.sleep(for: .seconds(6))
             guard let diag, let coord, !coord.didFinishTiles else { return }
-            diag.isHidden = false
+            diag.isHidden = true
+            MapsState.shared.tileStatus = .timedOut
         }
         return host
     }

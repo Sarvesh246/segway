@@ -56,6 +56,8 @@ final class RouteGuidance {
         publish()
         ride.guidanceID = plan.id
         ride.cameraController.recenter()
+        let firstInstruction = stages.first?.ride.steps.first?.instruction
+        ride.speechCoordinator.startRoute(routeID: plan.id, destination: stages.first?.stop.title ?? "destination", firstInstruction: firstInstruction)
         if ride.liveTracker?.isTracking != true {
             let tracker = LiveTripTracker(ride: ride, location: location)
             ride.liveTracker = tracker
@@ -67,6 +69,7 @@ final class RouteGuidance {
 
     private func end() {
         replanTask?.cancel()
+        ride?.speechCoordinator.endRoute()
         if let tracker = ride?.liveTracker, tracker.isTracking { _ = tracker.stopTracking() }
         stages = []; plan = nil; lastFix = nil; offRouteCount = 0
         ride?.onValidatedFix = nil
@@ -99,6 +102,7 @@ final class RouteGuidance {
             }
         }
         let path = walking ? (returning ? stage.back : stage.walk) : stage.ride
+        let speedMPH = ride?.data.connected == true ? ride?.data.telemetry.speedMPH.live : nil
         if let path {
             progress = path.progress(at: here)
             let threshold = max(15, min(35, accuracy + 15))
@@ -113,6 +117,24 @@ final class RouteGuidance {
             } else {
                 offRouteCount = 0
             }
+            let distToStep = path.steps.indices.contains(step) ? here.distance(to: path.steps[step].end) : nil
+            let arrived = (here.distance(to: stage.rack) <= 18 && !walking && stage.walk == nil) ||
+                (path.points.last.map { here.distance(to: $0) <= 18 } == true && (progress?.remainingFraction ?? 1) < 0.1)
+            if arrived {
+                ride?.speechCoordinator.handleArrival(
+                    legIndex: index,
+                    destination: returning ? stage.rackName : stage.stop.title,
+                    hasNextStop: stages.indices.contains(index + 1)
+                )
+            } else {
+                ride?.speechCoordinator.updateProgress(
+                    stepIndex: step,
+                    steps: path.steps,
+                    distanceToStepMeters: distToStep,
+                    speedMPH: speedMPH,
+                    offRoute: !walking && offRouteCount >= 2
+                )
+            }
         }
         publish(now: date)
     }
@@ -122,6 +144,7 @@ final class RouteGuidance {
         let targetIndex = index
         let targetStage = stages[targetIndex]
         lastReplanAt = date
+        ride?.speechCoordinator.handleRerouting()
         replanTask?.cancel()
         replanTask = Task { [weak self] in
             guard let updated = await replanHandler(here, targetStage), !Task.isCancelled else { return }
@@ -131,6 +154,7 @@ final class RouteGuidance {
             if targetIndex == self.index && !self.walking {
                 self.progress = self.lastFix.flatMap { updated.ride.progress(at: $0) }
                 self.step = 0; self.offRouteCount = 0; self.publish()
+                self.ride?.speechCoordinator.handleRouteUpdated(firstInstruction: updated.ride.steps.first?.instruction)
             }
         }
     }

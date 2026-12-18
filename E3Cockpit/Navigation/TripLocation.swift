@@ -53,6 +53,8 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
                     update(point(fix), fix.timestamp, fix.course, fix.horizontalAccuracy)
                     expire(after: fix.timestamp)
                 }
+                location.allowsBackgroundLocationUpdates = true
+                location.pausesLocationUpdatesAutomatically = false
                 manager.startUpdatingLocation()
                 if CLLocationManager.headingAvailable() {
                     manager.headingFilter = 3
@@ -123,6 +125,8 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
         self.update = update
         self.failure = failure
         if update == nil {
+            location.allowsBackgroundLocationUpdates = false
+            location.pausesLocationUpdatesAutomatically = true
             location.stopUpdatingLocation()
             location.stopUpdatingHeading()
         }

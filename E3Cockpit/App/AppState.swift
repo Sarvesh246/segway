@@ -49,6 +49,15 @@ final class AppState {
         self.ride.send = { [weak self] action in
             self?.handle(action)
         }
+        if let pairing = try? KeychainCredentialStore.shared.loadBLEPairing() {
+            restoreCachedStateIfNeeded(for: pairing.serial)
+        }
+    }
+
+    func restoreCachedStateIfNeeded(for serial: Data) {
+        guard ride.data.telemetry.stateOfChargePercent.value == nil,
+              let cached = VehicleStateCache.restoreStaleTelemetry(for: serial) else { return }
+        ride.data.telemetry = cached
     }
 
     func attachBLEActor(_ actor: ScooterBLEActor) {
@@ -124,8 +133,10 @@ final class AppState {
         let location = parked && ride.showPosition ? ride.camera.live?.target : nil
         isBLEConnected = false
         lastBLEError = reason
-        controlMessage = nil
-        controlMessageIsError = false
+        if controlMessage?.contains("Power off sent") != true {
+            controlMessage = nil
+            controlMessageIsError = false
+        }
         txCounter = txCounter.displayed(connected: false)
         rxCounter = rxCounter.displayed(connected: false)
         lastRTTMilliseconds = lastRTTMilliseconds.displayed(connected: false)

@@ -6,7 +6,7 @@ enum BLEError: Error, Sendable, Equatable {
 }
 
 enum LinkEvent: Sendable, Equatable {
-    case ready(maxWriteBytes: Int, withResponse: Bool), received(Data), writable, wrote, closed, failed(BLEError)
+    case ready(maxWriteBytes: Int, withResponse: Bool), received(Data), writable, wrote, writeFailed, closed, failed(BLEError)
 }
 
 @MainActor protocol GATTLink: AnyObject, Sendable {

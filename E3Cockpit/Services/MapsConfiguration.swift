@@ -74,8 +74,29 @@ final class MapsState {
     private(set) var isSDKActive = false
     private(set) var needsRestartForNewKey = false
     private(set) var keyVersion = 0
+    var tileStatus: TileRenderStatus = .idle
+    var temporaryAppleFallback = false
+    var placesDiagnostic: String = "Untested"
+    var routesDiagnostic: String = "Untested"
+    var isTestingDiagnostics = false
+
+    enum TileRenderStatus: String, Sendable {
+        case idle = "Not loaded yet"
+        case loading = "Loading tiles…"
+        case rendered = "Tiles loaded"
+        case timedOut = "Timed out (black screen)"
+    }
+
+    static var installedBundleID: String {
+        Bundle.main.bundleIdentifier ?? "unknown"
+    }
+
+    static var bundleIDMatchesCanonical: Bool {
+        installedBundleID == "com.e3cockpit.app"
+    }
+
     var usesGoogle: Bool {
-        provider == .google && hasSavedKey && isSDKActive && !needsRestartForNewKey
+        provider == .google && hasSavedKey && isSDKActive && !needsRestartForNewKey && !temporaryAppleFallback
     }
 
     var provider: MapProvider {
@@ -157,5 +178,7 @@ final class MapsState {
         try? store.delete(.googleMapsAPIKey)
         refresh()
         needsRestartForNewKey = isSDKActive
+        temporaryAppleFallback = false
+        tileStatus = .idle
     }
 }

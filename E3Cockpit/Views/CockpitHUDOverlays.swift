@@ -175,10 +175,37 @@ struct CockpitActionCluster: View {
     let onRecenter: () -> Void
     let onEndRoute: () -> Void
     let onNextStop: () -> Void
+    @AppStorage("nav.audio.mode") private var audioModeRaw = VoiceGuidanceMode.full.rawValue
+
+    private var audioMode: VoiceGuidanceMode {
+        VoiceGuidanceMode(rawValue: audioModeRaw) ?? .full
+    }
 
     var body: some View {
         let route = ride.stop != nil && ride.navigate != nil
         VStack(spacing: S.sm) {
+            if route {
+                floatingButton(
+                    icon: audioMode.icon,
+                    tint: audioMode == .muted ? P.caution : P.powerDrawAccent,
+                    label: "Voice guidance: \(audioMode.label)",
+                    enabled: true
+                ) {
+                    let next: VoiceGuidanceMode = switch audioMode {
+                    case .full: .alertsOnly
+                    case .alertsOnly: .muted
+                    case .muted: .full
+                    }
+                    audioModeRaw = next.rawValue
+                    if next == .muted { ride.speechCoordinator.endRoute() }
+                }
+                if audioMode != .muted {
+                    floatingButton(icon: "arrow.counterclockwise", tint: P.textPrimary,
+                                   label: "Repeat instruction", enabled: true) {
+                        ride.speechCoordinator.repeatCurrentInstruction()
+                    }
+                }
+            }
             floatingButton(icon: "location.fill", tint: ride.cameraController.isAutoFollowing ? P.textPrimary : P.powerDrawAccent,
                            label: "Recenter", enabled: ride.showPosition, action: onRecenter)
             if route && ride.hasNext {

@@ -128,14 +128,8 @@ extension AppState {
         await bleManager.connect(appState: self, silentIfUnpaired: true)
     }
 
-    func applyDriveAmbientEffect(_ effect: AmbientEffect) async -> AmbientWriteOutcome {
-        await setAmbientEffect(effect, for: .drive)
-    }
-
-    func ambientCooldownRemaining() async -> TimeInterval {
-        if let bleActor { return await bleActor.ambientCooldownRemaining() }
-        return AmbientCooldownStore().remaining()
-    }
+    func applyDriveAmbientEffect(_ effect: AmbientEffect) async -> AmbientWriteOutcome { await setAmbientEffect(effect, for: .drive) }
+    func ambientCooldownRemaining() async -> TimeInterval { if let bleActor { return await bleActor.ambientCooldownRemaining() }; return AmbientCooldownStore().remaining() }
 
     func setRideMode(_ gear: E3Gear) async -> ControlWriteOutcome {
         guard let bleActor else { return record(.blockedDisconnected) }
@@ -186,6 +180,11 @@ extension AppState {
     func powerOffScooter() async -> ControlWriteOutcome {
         guard let bleActor else { return record(.blockedDisconnected) }
         let outcome = await bleActor.powerOffScooter()
+        if case .sent(let msg, _) = outcome, !isBLEConnected {
+            controlMessage = msg
+            controlMessageIsError = false
+            return outcome
+        }
         await syncFromActor(bleActor)
         return record(outcome)
     }

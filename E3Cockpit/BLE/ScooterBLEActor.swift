@@ -33,6 +33,8 @@ actor ScooterBLEActor {
     var queue: [BLEPendingRequest] = []
     var inFlight: BLEInFlightRequest?
     var consecutiveReadTimeouts = 0
+    var signalDegraded = false
+    var cancelledIDs: Set<UUID> = []
 
     init(link: any GATTLink, registers: RegisterMap,
          now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
@@ -92,7 +94,8 @@ actor ScooterBLEActor {
                 pumpQueue(); return
             }
         }
-        let deadline = ContinuousClock.now + .milliseconds(1500)
+        let timeoutMs = signalDegraded ? 3200 : 2000
+        let deadline = ContinuousClock.now + .milliseconds(timeoutMs)
         let timer = Task { [weak self] in
             do { try await ContinuousClock().sleep(until: deadline) } catch { return }
             await self?.expireRequest(pending.id)
@@ -158,6 +161,13 @@ actor ScooterBLEActor {
             guard writeWithResponse, inFlight?.awaitingACK == true else { return }
             inFlight?.awaitingACK = false
             advanceWrite(session)
+        case .writeFailed:
+            guard let current = inFlight else { return }
+            if handshake.state == .ready {
+                consecutiveReadTimeouts += 1
+                if consecutiveReadTimeouts >= 2 { signalDegraded = true }
+                finishInFlight(current.pending.id, result: .failure(BLEError.timeout))
+            } else { invalidateSession(BLEError.disconnected) }
         case .writable:
             guard !writeWithResponse else { return }
             inFlight?.earlyWake = true
@@ -199,49 +209,18 @@ actor ScooterBLEActor {
         } catch { invalidateSession(error) }
     }
 
-    private func completeRequest(_ reply: Opened) {
-        guard let current = inFlight else { return }
-        consecutiveReadTimeouts = 0
-        inFlight = nil; current.timer.cancel()
-        if case .opened(let c) = current.pending.wait { c.resume(returning: reply) }
-        if handshake.state == .ready { pumpQueue() }
-    }
-
-    private func completeWriteOnly() {
-        guard let current = inFlight else { return }
-        consecutiveReadTimeouts = 0
-        inFlight = nil; current.timer.cancel()
-        if case .writeOnly(let c) = current.pending.wait { c.resume() }
-        if handshake.state == .ready { pumpQueue() }
-    }
-
-    private func expireRequest(_ id: UUID) {
+    func finishInFlight(_ id: UUID, result: Result<Opened?, any Error>) {
         guard let current = inFlight, current.pending.id == id else { return }
-        let op = current.pending.request.opcode
-        let cleanWrite = current.chunks.isEmpty && !current.dispatching && !current.awaitingACK && !current.blocked
-        if op == .read && cleanWrite && !current.pending.retried {
-            inFlight = nil
-            var retry = current.pending
-            retry.retried = true
-            queue.insert(retry, at: 0)
-            pumpQueue()
-        } else if cleanWrite && handshake.state == .ready &&
-                    (op == .openAcc || op == .write || (op == .read && consecutiveReadTimeouts < 3)) {
-            if op == .read { consecutiveReadTimeouts += 1 }
-            inFlight = nil; current.timer.cancel()
-            current.pending.wait.resume(throwing: BLEError.timeout)
-            pumpQueue()
-        } else { invalidateSession(BLEError.timeout) }
-    }
-
-    func drainRequests(_ error: any Error) {
-        latest = .unavailable(reason: "Disconnected")
-        consecutiveReadTimeouts = 0
-        roundTripMs = nil; assembler.reset(); currentNonceDomain = nil
-        let current = inFlight; let pending = queue
-        inFlight = nil; queue.removeAll()
-        current?.timer.cancel()
-        current?.pending.wait.resume(throwing: error)
-        pending.forEach { $0.wait.resume(throwing: error) }
+        inFlight = nil; current.timer.cancel()
+        if cancelledIDs.remove(id) == nil {
+            switch result {
+            case .success(let opened):
+                if case .opened(let c) = current.pending.wait, let opened { c.resume(returning: opened) }
+                else if case .writeOnly(let c) = current.pending.wait { c.resume() }
+            case .failure(let error):
+                current.pending.wait.resume(throwing: error)
+            }
+        }
+        if handshake.state == .ready { pumpQueue() }
     }
 }

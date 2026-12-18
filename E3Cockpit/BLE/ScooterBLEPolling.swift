@@ -11,26 +11,33 @@ extension ScooterBLEActor {
         sample.rideMode = sample.rideMode.expiring(after: 15, now: now)
         sample.walkMode = sample.walkMode?.expiring(after: 15, now: now)
         sample.ambient.enabled = sample.ambient.enabled.expiring(after: 15, now: now)
+        sample.isScooterAwake = sample.isScooterAwake.expiring(after: 15, now: now)
         sample.batteryVoltage = sample.batteryVoltage.expiring(after: 15, now: now)
         return (session, handshake.lastTX, handshake.lastRX, sample, roundTripMs)
     }
 
-    func startPolling(session: UUID) {
-        latest = .unavailable(reason: "Waiting for scooter")
-        if (try? registers.resolve(.socPercent)) != nil {
-            pollTasks.append(Task { [weak self] in
-                guard let self else { return }
-                await self.sampleStandby(session)
-                await self.sampleSpeed(session)
-                await self.beginTelemetry(session)
-            })
-        } else {
-            pollTasks.append(Task { [weak self] in
-                guard let self else { return }
-                await self.sampleSpeed(session)
-                await self.beginTelemetry(session)
-            })
+    func ingestSignalQuality(rssi: Int) {
+        guard rssi != 127, (-120...0).contains(rssi) else { return }
+        if rssi < -84 {
+            signalDegraded = true
+        } else if rssi > -78, consecutiveReadTimeouts == 0 {
+            signalDegraded = false
         }
+        let degraded = signalDegraded
+        BLEDiagnosticStore.shared.update {
+            $0.rssiDBm = rssi
+            $0.phase = degraded ? .degraded : .healthy
+        }
+    }
+
+    func startPolling(session: UUID) {
+        latest = .unavailable(reason: "Checking scooter…")
+        pollTasks.append(Task { [weak self] in
+            guard let self else { return }
+            await self.reconcilePowerState(session)
+            await self.sampleSpeed(session)
+            await self.beginTelemetry(session)
+        })
     }
 
     private func beginTelemetry(_ id: UUID) {
@@ -40,10 +47,12 @@ extension ScooterBLEActor {
             await actor.sampleSpeed(session)
         }
         poll(every: .milliseconds(2500)) { actor, tick in
-            if tick > 0 { await actor.refreshPowerIfMapped(session) }
-            await actor.sampleDashboard(session, full: tick % 5 == 0)
+            if actor.signalDegraded && tick % 2 != 0 { return }
+            if tick > 0 { await actor.reconcilePowerState(session) }
+            await actor.sampleDashboard(session, full: !actor.signalDegraded && tick % 5 == 0)
         }
         poll(every: .seconds(30)) { actor, _ in
+            guard !actor.signalDegraded else { return }
             await actor.sampleCells(session)
         }
     }
@@ -64,19 +73,66 @@ extension ScooterBLEActor {
         guard latest.isScooterAwake.live != false else { return }
         let fast = isRiding == true
         guard fast || (try? registers.resolve(.speedMPH)) != nil else { return }
+        let minInterval: TimeInterval = signalDegraded ? 2.6 : 1.2
         if !fast, case .measured(let stamp) = latest.speedMPH.provenance,
-           Date().timeIntervalSince(stamp) < 0.55 { return }
+           Date().timeIntervalSince(stamp) < minInterval { return }
         let speed = await read(fast ? fastSpeedKey : .speedMPH, session: id, fast: fast)
         guard session == id, latest.isScooterAwake.live != false, fast == (isRiding == true) else { return }
-        latest.speedMPH = speed
-        if let mph = speed.live {
+        if speed.live != nil {
+            latest.speedMPH = speed
             latest.isScooterAwake = .measured(true, at: Date())
-            setRiding(mph != 0)
-        } else if !fast { isRiding = nil }
+            setRiding(speed.live != 0)
+        } else if !fast {
+            isRiding = nil
+        }
     }
 
-    private func refreshPowerIfMapped(_ id: UUID) async {
-        if (try? registers.resolve(.socPercent)) != nil { await sampleStandby(id) }
+    @discardableResult
+    func reconcilePowerState(_ id: UUID) async -> Bool? {
+        guard session == id else { return nil }
+        let acc = await readBLEWord(index: 0x4D, session: id)
+        guard session == id else { return nil }
+        if let acc, acc != 0 {
+            latest.isScooterAwake = .measured(true, at: Date())
+            BLEDiagnosticStore.shared.update { $0.lastPowerState = "Awake (0x4D=\(acc))" }
+            if latest.isLocked.live == nil { await sampleLockState(id) }
+            return true
+        }
+        // Controller evidence overrides an un-updated or zero 0x4D standby reading.
+        let hasSOC = (try? registers.resolve(.socPercent)) != nil
+        if hasSOC {
+            let soc = await read(.socPercent, session: id, fast: false, allowStandbyProbe: true)
+            guard session == id else { return nil }
+            if soc.live != nil {
+                latest.stateOfChargePercent = soc
+                latest.isScooterAwake = .measured(true, at: Date())
+                BLEDiagnosticStore.shared.update { $0.lastPowerState = "Awake (MCU SoC probe)" }
+                if latest.isLocked.live == nil { await sampleLockState(id) }
+                return true
+            }
+        } else if (try? registers.resolve(.speedMPH)) != nil {
+            let speed = await read(.speedMPH, session: id, fast: false, allowStandbyProbe: true)
+            guard session == id else { return nil }
+            if let mph = speed.live {
+                latest.speedMPH = speed
+                latest.isScooterAwake = .measured(true, at: Date())
+                setRiding(mph != 0)
+                BLEDiagnosticStore.shared.update { $0.lastPowerState = "Awake (MCU speed probe)" }
+                return true
+            }
+        }
+        guard let acc, acc == 0 else { return nil }
+        guard isRiding != true else { return nil }
+        if latest.isScooterAwake.live != false {
+            let savedLock = latest.isLocked
+            latest = .unavailable(reason: "Scooter in standby")
+            latest.isLocked = savedLock
+        }
+        isRiding = false
+        latest.isScooterAwake = .measured(false, at: Date())
+        BLEDiagnosticStore.shared.update { $0.lastPowerState = "Standby (confirmed)" }
+        await sampleLockState(id)
+        return false
     }
 
     private func sampleDashboard(_ id: UUID, full: Bool) async {
@@ -152,18 +208,7 @@ extension ScooterBLEActor {
 
     @discardableResult
     func sampleStandby(_ id: UUID) async -> Bool? {
-        guard session == id, let acc = await readBLEWord(index: 0x4D, session: id) else { return nil }
-        if acc == 0 {
-            // Never let a contradictory power response clear the moving interlock.
-            guard isRiding != true else { return nil }
-            if latest.isScooterAwake.live != false {
-                latest = .unavailable(reason: "Scooter in standby")
-            }
-            isRiding = false
-        }
-        latest.isScooterAwake = .measured(acc != 0, at: Date())
-        if acc == 0 || latest.isLocked.live == nil { await sampleLockState(id) }
-        return acc != 0
+        await reconcilePowerState(id)
     }
 
     private func sampleLockState(_ id: UUID) async {
