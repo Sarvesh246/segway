@@ -16,7 +16,7 @@ final class ReleaseRegressionTests: XCTestCase {
         state.markBLEConnected()
         XCTAssertTrue(state.isWriteLocked)
         var telemetry = ScooterTelemetry.unavailable(reason: "Test")
-        telemetry.speedMPH = .measured(0.1, at: .now)
+        telemetry.speedMPH = .measured(1.0, at: .now)
         state.applyLiveTelemetry(telemetry)
         state.handle(.open(.battery))
         XCTAssertNil(state.activeDrawer)

@@ -95,7 +95,7 @@ final class CopilotProviderTests: XCTestCase {
         XCTAssertEqual(entry.scooterSource, .stale(lastMeasured: date))
         XCTAssertNil(entry.details?.returnCharge.value)
         ride.copilot.entries = [entry]
-        ride.data.telemetry.speedMPH = .measured(0.01, at: .now)
+        ride.data.telemetry.speedMPH = .measured(1.0, at: .now)
         XCTAssertFalse(ride.data.moving)
         XCTAssertTrue(ride.data.telemetry.speedMPH.displayed(connected: false).provenance.isStale)
         ride.data.connected = true
