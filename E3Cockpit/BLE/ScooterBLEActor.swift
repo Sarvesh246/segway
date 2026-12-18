@@ -126,7 +126,7 @@ actor ScooterBLEActor {
                 guard nonceDomains.insert(domain).inserted else { throw CryptoError.replay }
                 currentNonceDomain = domain
             }
-            let plain = codec.build(pending.request)
+            let plain = try codec.build(pending.request)
             let wire = try crypto.seal(plain, using: context, counter: counter)
             if handshake.state == .ready, pending.request.opcode == .read,
                case let .sn(_, challenge) = context,
