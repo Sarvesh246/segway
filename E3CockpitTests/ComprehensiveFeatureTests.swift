@@ -141,7 +141,12 @@ final class ComprehensiveFeatureTests: XCTestCase {
 
         // A powered-off central emits .failed rather than .closed; both must clear `closing`.
         link.emit(.failed(.unavailable), for: firstSession)
-        let closedCheck = await actor.session
+        var closedCheck: UUID? = firstSession
+        for _ in 0..<50 {
+            closedCheck = await actor.session
+            if closedCheck == nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
         XCTAssertNil(closedCheck)
 
         // Reconnect immediately without waiting for the 4s fallback timer.
