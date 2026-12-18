@@ -15,6 +15,8 @@ struct CachedVehicleState: Codable, Sendable, Equatable {
     var ambientSportRaw: UInt16?
     var tailLightRaw: UInt16?
     var odometerMiles: Double?
+    /// When each field was last actually measured.
+    var measuredAt: [String: Date]? = nil
 }
 
 enum VehicleStateCache {
@@ -22,22 +24,32 @@ enum VehicleStateCache {
 
     static func save(_ telemetry: ScooterTelemetry, serial: Data, at date: Date = .now) {
         let key = storageKey(for: serial)
-        var cached = loadRaw(for: key) ?? CachedVehicleState(serialHash: key, savedAt: date)
-        cached.savedAt = date
-        if let v = telemetry.stateOfChargePercent.live { cached.socPercent = v }
-        if let v = telemetry.batteryVoltage.live { cached.batteryVoltage = v }
-        if let v = telemetry.isScooterAwake.live { cached.isScooterAwake = v }
-        if let v = telemetry.isLocked.live { cached.isLocked = v }
-        if let v = telemetry.rideMode.live {
-            cached.rideModeRaw = switch v { case .drive: 1; case .sport: 2; case .eco: 3 }
+        let existing = loadRaw(for: key)
+        var cached = existing ?? CachedVehicleState(serialHash: key, savedAt: date)
+        var stamps = cached.measuredAt ?? [:]
+        func keep<V: Sendable>(_ reading: ProvenancedValue<V>, _ field: String, _ assign: (V) -> Void) {
+            guard let value = reading.live, case .measured(let stamp) = reading.provenance else { return }
+            assign(value)
+            stamps[field] = stamp
         }
-        if let v = telemetry.walkMode?.live { cached.walkMode = v }
-        if let v = telemetry.ambient.enabled.live { cached.ambientEnabled = v }
-        if let v = telemetry.ambient.eco.live { cached.ambientEcoRaw = v.rawValue }
-        if let v = telemetry.ambient.drive.live { cached.ambientDriveRaw = v.rawValue }
-        if let v = telemetry.ambient.sport.live { cached.ambientSportRaw = v.rawValue }
-        if let v = telemetry.tailLightMode.live { cached.tailLightRaw = v.rawValue }
-        if let v = telemetry.odometerMiles.live { cached.odometerMiles = v }
+        keep(telemetry.stateOfChargePercent, "soc") { cached.socPercent = $0 }
+        keep(telemetry.batteryVoltage, "volts") { cached.batteryVoltage = $0 }
+        keep(telemetry.isScooterAwake, "awake") { cached.isScooterAwake = $0 }
+        keep(telemetry.isLocked, "locked") { cached.isLocked = $0 }
+        keep(telemetry.rideMode, "mode") { cached.rideModeRaw = switch $0 { case .drive: 1; case .sport: 2; case .eco: 3 } }
+        if let walk = telemetry.walkMode { keep(walk, "walk") { cached.walkMode = $0 } }
+        keep(telemetry.ambient.enabled, "ambient") { cached.ambientEnabled = $0 }
+        keep(telemetry.ambient.eco, "eco") { cached.ambientEcoRaw = $0.rawValue }
+        keep(telemetry.ambient.drive, "drive") { cached.ambientDriveRaw = $0.rawValue }
+        keep(telemetry.ambient.sport, "sport") { cached.ambientSportRaw = $0.rawValue }
+        keep(telemetry.tailLightMode, "tail") { cached.tailLightRaw = $0.rawValue }
+        keep(telemetry.odometerMiles, "odometer") { cached.odometerMiles = $0 }
+        // Speed polls arrive about once a second; only write when a value changed or 30 s passed.
+        var comparable = cached
+        comparable.measuredAt = existing?.measuredAt
+        guard comparable != existing || date.timeIntervalSince(cached.savedAt) >= 30 else { return }
+        cached.savedAt = date
+        cached.measuredAt = stamps
         if let data = try? JSONEncoder().encode(cached) {
             UserDefaults.standard.set(data, forKey: key)
         }
@@ -45,30 +57,30 @@ enum VehicleStateCache {
 
     static func restoreStaleTelemetry(for serial: Data) -> ScooterTelemetry? {
         guard let cached = loadRaw(for: storageKey(for: serial)) else { return nil }
-        let at = cached.savedAt
+        func at(_ field: String) -> Date { cached.measuredAt?[field] ?? cached.savedAt }
         var t = ScooterTelemetry.unavailable(reason: "Last known")
-        if let soc = cached.socPercent { t.stateOfChargePercent = .stale(soc, lastMeasured: at) }
-        if let v = cached.batteryVoltage { t.batteryVoltage = .stale(v, lastMeasured: at) }
-        if let awake = cached.isScooterAwake { t.isScooterAwake = .stale(awake, lastMeasured: at) }
-        if let locked = cached.isLocked { t.isLocked = .stale(locked, lastMeasured: at) }
+        if let soc = cached.socPercent { t.stateOfChargePercent = .stale(soc, lastMeasured: at("soc")) }
+        if let v = cached.batteryVoltage { t.batteryVoltage = .stale(v, lastMeasured: at("volts")) }
+        if let awake = cached.isScooterAwake { t.isScooterAwake = .stale(awake, lastMeasured: at("awake")) }
+        if let locked = cached.isLocked { t.isLocked = .stale(locked, lastMeasured: at("locked")) }
         if let raw = cached.rideModeRaw, let gear = E3Gear(rawValue: raw)?.riding {
-            t.rideMode = .stale(gear, lastMeasured: at)
+            t.rideMode = .stale(gear, lastMeasured: at("mode"))
         }
-        if let walk = cached.walkMode { t.walkMode = .stale(walk, lastMeasured: at) }
-        if let on = cached.ambientEnabled { t.ambient.enabled = .stale(on, lastMeasured: at) }
+        if let walk = cached.walkMode { t.walkMode = .stale(walk, lastMeasured: at("walk")) }
+        if let on = cached.ambientEnabled { t.ambient.enabled = .stale(on, lastMeasured: at("ambient")) }
         if let raw = cached.ambientEcoRaw, let eff = AmbientEffect(rawValue: raw) {
-            t.ambient.eco = .stale(eff, lastMeasured: at)
+            t.ambient.eco = .stale(eff, lastMeasured: at("eco"))
         }
         if let raw = cached.ambientDriveRaw, let eff = AmbientEffect(rawValue: raw) {
-            t.ambient.drive = .stale(eff, lastMeasured: at)
+            t.ambient.drive = .stale(eff, lastMeasured: at("drive"))
         }
         if let raw = cached.ambientSportRaw, let eff = AmbientEffect(rawValue: raw) {
-            t.ambient.sport = .stale(eff, lastMeasured: at)
+            t.ambient.sport = .stale(eff, lastMeasured: at("sport"))
         }
         if let raw = cached.tailLightRaw, let tail = TailLightMode(rawValue: raw) {
-            t.tailLightMode = .stale(tail, lastMeasured: at)
+            t.tailLightMode = .stale(tail, lastMeasured: at("tail"))
         }
-        if let odo = cached.odometerMiles { t.odometerMiles = .stale(odo, lastMeasured: at) }
+        if let odo = cached.odometerMiles { t.odometerMiles = .stale(odo, lastMeasured: at("odometer")) }
         return t
     }
 

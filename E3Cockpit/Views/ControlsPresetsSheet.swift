@@ -11,7 +11,6 @@ struct ControlsPresetsSheet: View {
     var applyDriveEffect: ((AmbientEffect) async -> AmbientWriteOutcome)? = nil
     var applyAmbientEffect: ((AmbientEffect, RideMode) async -> AmbientWriteOutcome)? = nil
     var applyAmbientEnabled: ((Bool) async -> ControlWriteOutcome)? = nil
-    var applyRideMode: ((E3Gear) async -> ControlWriteOutcome)? = nil
     var applyTailLightMode: ((TailLightMode) async -> ControlWriteOutcome)? = nil
     var applyScooterSetting: ((UInt8, UInt16) async -> ControlWriteOutcome)? = nil
     var loadScooterSettings: (() async -> ScooterControllerSettings?)? = nil
@@ -25,19 +24,8 @@ struct ControlsPresetsSheet: View {
     @State private var loaded: ScooterControllerSettings?
     private var ready: Bool { ride.data.connected && ride.data.telemetry.isScooterAwake.live == true }
     @State private var lastPreset = ""
-    @State private var modeStatus: String?
+    @State private var powerTaps = 0
     @State private var prefStatus: String?
-    @State private var isUpdatingMode = false
-
-    private var currentGear: E3Gear? {
-        if ride.data.telemetry.walkMode?.live == true { return .walk }
-        switch ride.data.telemetry.rideMode.live {
-        case .eco: return .eco
-        case .drive: return .drive
-        case .sport: return .sport
-        case nil: return nil
-        }
-    }
 
     var body: some View {
         NavigationStack {
@@ -64,7 +52,8 @@ struct ControlsPresetsSheet: View {
                         .id("lights")
 
                         if ready {
-                            preferencesCard.id("tuning").disabled(saving || ride.automation.isApplyingPreset)
+                            preferencesCard.id("tuning")
+                                .disabled(saving || ride.automation.isApplyingPreset || !ride.data.stopped)
                             presetsCard.id("presets").disabled(saving || ride.automation.isApplyingPreset || !ride.data.stopped)
                         }
                     }.padding(S.lg)
@@ -78,8 +67,14 @@ struct ControlsPresetsSheet: View {
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
         }
-        .preferredColorScheme(.dark).tint(P.powerDrawAccent)
-        .cockpitHaptic(trigger: lastPreset)
+        .obsidianSheetChrome()
+        .tint(P.powerDrawAccent)
+        .cockpitHaptic(DesignSystem.Haptics.selection, trigger: lastPreset)
+        .cockpitHaptic(DesignSystem.Haptics.selection, trigger: traction)
+        .cockpitHaptic(DesignSystem.Haptics.selection, trigger: recovery)
+        .cockpitHaptic(DesignSystem.Haptics.impact, trigger: powerTaps)
+        .animation(DesignSystem.Motion.snappy, value: ready)
+        .animation(DesignSystem.Motion.snappy, value: saving)
         .task(id: ready) { await reload() }
     }
 
@@ -94,27 +89,31 @@ struct ControlsPresetsSheet: View {
     }
 
     private var rideModeCard: some View {
-        VStack(alignment: .leading, spacing: S.md) {
-            Label("Ride mode", systemImage: "speedometer").font(F.reading)
+        VStack(alignment: .leading, spacing: S.sm) {
+            HStack {
+                Label("Ride mode", systemImage: "speedometer").font(F.reading)
+                Spacer()
+                if ready, let label = ride.data.telemetry.modeLabel.live {
+                    Text(label)
+                        .font(F.pill)
+                        .foregroundStyle(P.textPrimary)
+                        .padding(.horizontal, S.sm)
+                        .padding(.vertical, 2)
+                        .background(P.surface2, in: M.capsule)
+                        .overlay(M.capsule.strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
+                }
+            }
             if ready {
-                HStack(spacing: S.sm) {
-                    ForEach([E3Gear.eco, .drive, .sport], id: \.rawValue) { gear in
-                        modeButton(gear)
-                    }
-                }
-                modeButton(.walk)
-                if isUpdatingMode {
-                    Label("Updating mode…", systemImage: "clock").font(F.pill).foregroundStyle(P.textSecondary)
-                } else if let modeStatus {
-                    Text(modeStatus).font(F.pill).foregroundStyle(P.textSecondary)
-                } else if let label = ride.data.telemetry.modeLabel.live {
-                    Text("Active: \(label)").font(F.pill).foregroundStyle(P.textSecondary)
-                }
+                Text("Switch Eco, Drive, or Sport using the handlebar button.")
+                    .font(F.pill).foregroundStyle(P.textSecondary)
             } else {
                 Text(ride.data.connected ? "Turn on the scooter to change ride settings." : "Connect while parked to change ride settings.")
                     .font(F.pill).foregroundStyle(P.textSecondary)
                 if ride.data.connected && ride.data.telemetry.isScooterAwake.live == false {
-                    Button { ride.send?(.wake) } label: {
+                    Button {
+                        powerTaps += 1
+                        ride.send?(.wake)
+                    } label: {
                         Text("Turn on scooter").frame(maxWidth: .infinity).gloveTapTarget()
                             .foregroundStyle(P.canvas).background(P.regen, in: M.capsule)
                     }
@@ -122,18 +121,6 @@ struct ControlsPresetsSheet: View {
             }
         }
         .cockpitCard()
-    }
-
-    private func modeButton(_ gear: E3Gear) -> some View {
-        let active = currentGear == gear
-        return Button { updateMode(gear) } label: {
-            Label(gear.displayLabel, systemImage: active ? "checkmark.circle.fill" : "circle")
-                .frame(maxWidth: .infinity).gloveTapTarget()
-                .foregroundStyle(active ? P.canvas : P.textPrimary)
-                .background(active ? P.powerDraw : P.surface2,
-                            in: RoundedRectangle(cornerRadius: M.controlRadius))
-        }
-        .disabled(isUpdatingMode || applyRideMode == nil || active)
     }
 
     private var preferencesCard: some View {
@@ -165,8 +152,14 @@ struct ControlsPresetsSheet: View {
                     ForEach(["Low", "Medium", "High"], id: \.self) { Text($0) }
                 }.pickerStyle(.segmented)
             }
-            if loaded?.kickStartMPH == nil || loaded?.tractionControl == nil || loaded?.recoveryLevel == nil {
-                Button("Refresh scooter settings") { Task { await reload() } }.foregroundStyle(P.powerDrawAccent)
+            if saving {
+                HStack(spacing: S.sm) {
+                    ObsidianInlineProgressRing(size: 13)
+                    Text("Updating scooter…").font(F.pill).foregroundStyle(P.textSecondary)
+                }
+            } else if loaded?.kickStartMPH == nil || loaded?.tractionControl == nil || loaded?.recoveryLevel == nil {
+                Button { Task { await reload() } } label: { Text("Refresh scooter settings").gloveTapTarget() }
+                    .foregroundStyle(P.powerDrawAccent)
             }
             if let prefStatus { Text(prefStatus).font(F.pill).foregroundStyle(P.textSecondary) }
         }
@@ -182,18 +175,8 @@ struct ControlsPresetsSheet: View {
         }.cockpitCard()
     }
 
-    private func updateMode(_ gear: E3Gear) {
-        guard let applyRideMode, !ride.data.moving, !isUpdatingMode else { return }
-        isUpdatingMode = true; modeStatus = nil
-        Task {
-            let outcome = await applyRideMode(gear)
-            isUpdatingMode = false
-            modeStatus = outcomeMessage(outcome, verb: "Switched to", fail: "Couldn't switch mode. Try again.")
-        }
-    }
-
     private func writePref(index: UInt8, value: UInt16, label: String) {
-        guard ride.data.connected, !ride.data.moving, let applyScooterSetting else { return }
+        guard ride.data.stopped, let applyScooterSetting else { return }
         saving = true
         Task {
             let outcome = await applyScooterSetting(index, value)
@@ -231,9 +214,9 @@ struct ControlsPresetsSheet: View {
     }
 
     private func preset(_ item: VehicleAutomationService.Preset, symbol: String) -> some View {
-        let active = loaded?.tractionControl == true && loaded?.kickStartMPH == item.startMPH && loaded?.recoveryLevel == item.recoveryLevel && currentGear?.riding == item.expectedRideMode
+        let active = loaded?.tractionControl == true && loaded?.kickStartMPH == item.startMPH && loaded?.recoveryLevel == item.recoveryLevel
         return Button {
-            guard !ride.data.moving else { return }
+            guard ride.data.stopped else { return }
             lastPreset = item.rawValue
             Task { await ride.automation.applyPreset(item, ride: ride); await reload() }
         } label: {

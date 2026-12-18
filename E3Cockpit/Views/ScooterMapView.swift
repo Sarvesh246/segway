@@ -32,9 +32,18 @@ struct ScooterMapView: View {
     @State private var selection: UUID?
     @State private var inset: CGFloat = 0
 
-    init(ride: CockpitRide, selected: UUID? = nil) {
+    private let startSearching: Bool
+    private let onClose: (() -> Void)?
+
+    init(ride: CockpitRide, selected: UUID? = nil, startSearching: Bool = false, onClose: (() -> Void)? = nil) {
         self.ride = ride
+        self.startSearching = startSearching
+        self.onClose = onClose
         _selection = State(initialValue: selected)
+    }
+
+    private func close() {
+        if let onClose { onClose() } else { dismiss() }
     }
 
     private var session: TripPlanning { ride.planning }
@@ -130,7 +139,7 @@ struct ScooterMapView: View {
         .sheet(isPresented: $search) { DestinationSearch(ride: ride) }
         .sheet(item: $destination) { stop in DestinationSearch(ride: ride, destination: stop) }
         .sheet(isPresented: $planner) { MultiStopPlannerSheet(ride: ride) }
-        .sheet(isPresented: $copilot) { CopilotSheetView(ride: ride, onStart: { dismiss() }) }
+        .sheet(isPresented: $copilot) { CopilotSheetView(ride: ride, onStart: { close() }) }
         .onChange(of: ride.data.moving) { _, moving in
             if moving {
                 planner = false; selection = nil; copilot = false
@@ -145,6 +154,7 @@ struct ScooterMapView: View {
         .onAppear {
             if mapsState.hasSavedKey { _ = GoogleMapBridgeView.configured }
             liveSession.start(ride: ride)
+            if startSearching { search = true }
         }
         .onChange(of: mapsState.provider) { selection = nil }
         .onChange(of: mode) { selection = nil }
@@ -181,7 +191,7 @@ struct ScooterMapView: View {
     private func toolbar(compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: S.xs) {
             HStack {
-                Button { dismiss() } label: {
+                Button { close() } label: {
                     Image(systemName: "xmark").gloveTapTarget().background(P.surface1, in: Circle())
                 }.accessibilityLabel("Close map")
                 if compact { sources }

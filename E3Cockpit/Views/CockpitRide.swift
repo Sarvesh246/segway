@@ -50,7 +50,9 @@ final class CockpitRide {
     enum Thermal: String, Sendable { case normal, warm, hot }
     enum RouteAction { case end, next }
 
+    static let batteryLogKey = "battery.log"
     var batteryLog = BatteryLog()
+    @ObservationIgnored private var batteryLogSavedAt = Date.distantPast
     var webhookStatus: String?
     var energyBaselines = EnergyBaselines()
     var learnedCapacityWh: P3<Double> = .unavailable(reason: "No learned capacity")
@@ -59,6 +61,7 @@ final class CockpitRide {
             batteryLog.record(data.telemetry, connected: data.connected,
                               pluggedIn: data.charging?.pluggedIn.live, watts: watts)
             refreshLiveRange()
+            persistBatteryLog()
         }
     }
     let planning = TripPlanning()
@@ -75,6 +78,7 @@ final class CockpitRide {
     }
 
     var historyError: String?
+    var pendingRideSummary: RideSummary?
     var predictedTrip = TripMetrics.unavailable(reason: "Free ride")
     var routeEnergyProfile: RouteEnergyProfile?
     var onValidatedFix: ((GeoCoordinate, Date, Double) -> Void)?
@@ -86,12 +90,31 @@ final class CockpitRide {
     var nativeRoute = false
     var guidanceID: UUID?
     var hasNext = false
+    /// True once the final rack of a guided route has been reached.
+    var arrivedAtFinalStop = false
+    var offRoute = false
+    /// Set only while a route planner can rebuild the active leg.
+    var requestReroute: (() -> Void)?
     /// Combined motor/controller severity from the telemetry engine.
     var thermal: ProvenancedValue<Thermal> = .unavailable(reason: "No thermal assessment")
     /// Set by the telemetry adapter once the source's current convention is known.
-    var positiveMeansDraw: Bool?
+    var positiveMeansDraw: Bool? = UserDefaults.standard.object(forKey: "telemetry.positiveMeansDraw") as? Bool
+    @ObservationIgnored private var powerSignVotes = (positive: 0, total: 0)
     var send: ((ParkedAction) -> Void)?
     var navigate: ((RouteAction) -> Void)?
+
+    /// Riding is mostly motor draw, so learn the sign from a clear majority. One downhill regen
+    /// sample must never decide it.
+    func learnPowerDirection(_ rawWatts: Double) {
+        guard positiveMeansDraw == nil, abs(rawWatts) > 15 else { return }
+        powerSignVotes.total += 1
+        if rawWatts > 0 { powerSignVotes.positive += 1 }
+        guard powerSignVotes.total >= 20 else { return }
+        let share = Double(powerSignVotes.positive) / Double(powerSignVotes.total)
+        guard share >= 0.85 || share <= 0.15 else { return }
+        positiveMeansDraw = share >= 0.85
+        UserDefaults.standard.set(positiveMeansDraw, forKey: "telemetry.positiveMeansDraw")
+    }
 
     var autoActivate: Bool {
         data.connected && (data.telemetry.speedMPH.live ?? 0) > 2
@@ -101,6 +124,14 @@ final class CockpitRide {
         guard let positiveMeansDraw else { return .unavailable(reason: "Unknown power direction") }
         return data.telemetry.powerWatts.displayed(connected: data.connected)
             .map { positiveMeansDraw ? $0 : -$0 }
+    }
+
+    /// Sag samples and charge peaks outlive an app relaunch.
+    private func persistBatteryLog() {
+        guard !batteryLog.samples.isEmpty || !batteryLog.peaks.isEmpty,
+              Date().timeIntervalSince(batteryLogSavedAt) > 15, let encoded = batteryLog.encoded() else { return }
+        batteryLogSavedAt = .now
+        UserDefaults.standard.set(encoded, forKey: Self.batteryLogKey)
     }
 
     var headlight: Bool? { data.connected ? data.telemetry.isHeadlightOn.live : nil }
@@ -180,6 +211,16 @@ extension CockpitRide {
             historyError = "Couldn’t save this ride. Check available iPhone storage."
             return
         }
+        pendingRideSummary = RideSummary(
+            id: record.id,
+            startedAt: start,
+            endedAt: date,
+            distanceMiles: tracker.distanceMiles,
+            startSoCPercent: tracker.baselineSoC,
+            endSoCPercent: actual.arrivalSoCPercent,
+            energyWh: actual.energyWh,
+            comparison: RideComparison(record)
+        )
         guard completed, tracker.observations.mode != nil else { return }
         let learning = IntelligenceCoordinator(modelContext: context, observedSpeeds: tracker.observations.speeds)
         let result = learning.processCompletedRide(record, batteryLog: batteryLog)
@@ -216,6 +257,11 @@ extension CockpitRide {
             )
             nextRange = bands.map { .init(optimistic: $0.optimistic, realistic: $0.realistic, conservative: $0.conservative) }
         }
-        if data.range != nextRange { data.range = nextRange }
+        if data.range != nextRange {
+            var next = data
+            if let band = data.range.value { next.lastRange = .stale(band, lastMeasured: .now) }
+            next.range = nextRange
+            data = next
+        }
     }
 }

@@ -90,7 +90,7 @@ extension ScooterBLEActor {
 
     func setAmbientEnabled(
         _ enabled: Bool,
-        readbackDelay: Duration = .milliseconds(350)
+        readbackDelay: Duration = .milliseconds(80)
     ) async -> ControlWriteOutcome {
         guard let expectedSession = session, handshake.state == .ready else { return .blockedDisconnected }
         guard await ensureFreshZeroSpeed(expectedSession: expectedSession) else { return .blockedMovingOrStaleSpeed }
@@ -98,12 +98,16 @@ extension ScooterBLEActor {
         if latest.ambient.enabled.live == enabled {
             return .confirmed(enabled ? "On" : "Off", at: Date())
         }
+        guard reserveFlashWrite(0x8D) else {
+            return .readbackMismatch("Wait a few seconds before changing deck lights again.")
+        }
         if let failure = await sendControllerWord(index: 0x8D, value: enabled ? 1 : 0, expectedSession: expectedSession) {
             return failure
         }
         try? await Task.sleep(for: readbackDelay)
         guard session == expectedSession else { return .blockedDisconnected }
-        let readback = await read(.ambientEnabled, session: expectedSession, fast: false)
+        let readback = await read(.ambientEnabled, session: expectedSession, fast: false, priority: true)
+        guard session == expectedSession else { return .blockedDisconnected }
         latest.ambient.enabled = readback
         if readback.live == enabled { return .confirmed(enabled ? "On" : "Off", at: Date()) }
         guard let actual = readback.live else { return .readbackMismatch("Deck light change unconfirmed.") }
@@ -112,18 +116,22 @@ extension ScooterBLEActor {
 
     func setTailLightMode(
         _ mode: TailLightMode,
-        readbackDelay: Duration = .milliseconds(350)
+        readbackDelay: Duration = .milliseconds(80)
     ) async -> ControlWriteOutcome {
         guard let expectedSession = session, handshake.state == .ready else { return .blockedDisconnected }
         guard await ensureFreshZeroSpeed(expectedSession: expectedSession) else { return .blockedMovingOrStaleSpeed }
         guard !hasPendingWriteNR else { return .skippedDuplicate }
         if latest.tailLightMode.live == mode { return .confirmed(mode.label, at: Date()) }
+        guard reserveFlashWrite(0x7A) else {
+            return .readbackMismatch("Wait a few seconds before changing the tail light again.")
+        }
         if let failure = await sendControllerWord(index: 0x7A, value: mode.rawValue, expectedSession: expectedSession) {
             return failure
         }
         try? await Task.sleep(for: readbackDelay)
         guard session == expectedSession else { return .blockedDisconnected }
-        let readback = await read(.tailLightMode, session: expectedSession, fast: false)
+        let readback = await read(.tailLightMode, session: expectedSession, fast: false, priority: true)
+        guard session == expectedSession else { return .blockedDisconnected }
         latest.tailLightMode = readback
         if readback.live == mode { return .confirmed(mode.label, at: Date()) }
         return .readbackMismatch("Tail light remained \(readback.live?.label ?? "unchanged").")
@@ -131,7 +139,7 @@ extension ScooterBLEActor {
 
     func setScooterLocked(
         _ locked: Bool,
-        readbackDelay: Duration = .milliseconds(350)
+        readbackDelay: Duration = .milliseconds(80)
     ) async -> ControlWriteOutcome {
         guard let expectedSession = session, handshake.state == .ready else { return .blockedDisconnected }
         let standby = latest.isScooterAwake.live == false && isRiding != true
@@ -173,6 +181,14 @@ extension ScooterBLEActor {
         }
         BLEDiagnosticStore.shared.update { $0.lastCommandOutcome = "Lock mismatch" }
         return .readbackMismatch("Lock change unconfirmed. Check the scooter before leaving.")
+    }
+
+    /// Short flash-wear throttle for on/off settings. Underglow effects keep their 30 s cooldown.
+    private func reserveFlashWrite(_ register: UInt8) -> Bool {
+        let instant = ContinuousClock.now
+        if let last = flashWrites[register], instant < last + .seconds(3) { return false }
+        flashWrites[register] = instant
+        return true
     }
 
     private func updateGearState(_ readback: ProvenancedValue<E3Gear>) {

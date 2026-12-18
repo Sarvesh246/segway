@@ -125,7 +125,12 @@ enum PlanPasses {
             result.remaining[visit.stop.id] = batteryEvidence.value(energy)
             result.visits.append(.init(stop: visit.stop, arrival: arrival, departure: result.finish,
                                        remainingSoCPercent: soc, rackID: visit.access?.rack.id))
-            result.minimum = soc
+            // The lowest charge along the way, not simply the last visit's.
+            if result.visits.count == 1 || soc.value == nil {
+                result.minimum = soc
+            } else if let lowest = result.minimum.value, let value = soc.value, value < lowest {
+                result.minimum = soc
+            }
             result.fresh = result.fresh && clock.hasFreshPlanningValue && soc.hasFreshPlanningValue
                 && (visit.rule.deadline?.hasFreshPlanningValue ?? true)
                 && (visit.rule.minimumDwell.hasFreshPlanningValue)

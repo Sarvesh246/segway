@@ -139,7 +139,9 @@ struct SegmentObservations {
             anchor = nil
             return
         }
-        if !mixed {
+        // One dropped mode poll isn't a mode change.
+        let dropped = telemetry.rideMode.live == nil && mode?.live != nil
+        if !mixed && !dropped {
             if let previous = mode, previous.live != telemetry.rideMode.live {
                 mixed = true
                 mode = .unavailable(reason: "Multiple modes")

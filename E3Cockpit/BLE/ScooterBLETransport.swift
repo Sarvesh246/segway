@@ -18,6 +18,18 @@ enum LinkEvent: Sendable, Equatable {
     func disconnect(session: UUID)
 }
 
+@MainActor protocol BackgroundGATTLink: GATTLink {
+    func pauseRSSIPoll()
+    func resumeRSSIPoll()
+    func queuePendingBackgroundConnect(device: UUID)
+}
+
+extension BackgroundGATTLink {
+    func pauseRSSIPoll() {}
+    func resumeRSSIPoll() {}
+    func queuePendingBackgroundConnect(device: UUID) {}
+}
+
 final class BLECommandGate: Sendable {
     private let active = Mutex(true)
 
@@ -54,6 +66,7 @@ struct BLEPendingRequest {
     let request: Frame
     let fast: Bool
     var retried = false
+    var probe = false
     let wait: ReplyWait
 }
 

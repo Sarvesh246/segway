@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftData
 import SwiftUI
 
 @MainActor
@@ -10,26 +11,87 @@ final class AppState {
         case cockpit
     }
 
+    static let releasePauseKey = "ble.releasePauseUntil"
+
     let ride: CockpitRide
     private(set) var bleActor: ScooterBLEActor?
-    let bleManager = ScooterBLEConnectionManager()
+    let bleManager: ScooterBLEConnectionManager
+    @ObservationIgnored let defaults: UserDefaults
 
     var isCockpitManuallyPresented = false
     var isPlannerPresented = false
+    /// True when Maps was opened from "Where to?" and should show search immediately.
+    var mapsOpensSearch = false
     var isCopilotPresented = false
     var isCredentialImportPresented = false
     var activeDrawer: ParkedAction.Drawer?
+    /// A scooter-changing link waiting for the rider to approve it.
+    var pendingLinkRoute: SegwayPlusRoute?
 
-    private(set) var isBLEConnected = false
-    private(set) var releasePauseUntil: Date?
-    private(set) var txCounter: ProvenancedValue<UInt16> = .unavailable(reason: "BLE offline")
-    private(set) var rxCounter: ProvenancedValue<UInt16> = .unavailable(reason: "BLE offline")
-    private(set) var lastRTTMilliseconds: ProvenancedValue<Double> = .unavailable(reason: "BLE offline")
+    var isBLEConnected = false
+    var releasePauseUntil: Date? {
+        didSet { defaults.set(releasePauseUntil, forKey: Self.releasePauseKey) }
+    }
+    var txCounter: ProvenancedValue<UInt16> = .unavailable(reason: "BLE offline")
+    var rxCounter: ProvenancedValue<UInt16> = .unavailable(reason: "BLE offline")
+    var lastRTTMilliseconds: ProvenancedValue<Double> = .unavailable(reason: "BLE offline")
     private(set) var lastBLEError: String?
+    enum CommandFeedback: Equatable, Sendable {
+        case none, success, error
+    }
+
     var controlBusy = false
+    @ObservationIgnored private var controlGeneration = 0
     @ObservationIgnored var controlExpiry: Task<Void, Never>?
     var controlMessage: String?
     var controlMessageIsError = false
+    private(set) var commandFeedbackID = 0
+    private(set) var commandFeedback: CommandFeedback = .none
+
+    @ObservationIgnored var telemetrySerial: Data?
+    /// Set by the app once local storage opens, so parking can match and keep rack photos.
+    @ObservationIgnored var modelContainer: ModelContainer? {
+        didSet { restoreParkedPhoto() }
+    }
+
+    func dismissControlMessage() {
+        controlExpiry?.cancel()
+        controlMessage = nil
+        controlMessageIsError = false
+    }
+
+    func emitCommandMessage(_ message: String, isError: Bool, feedback: CommandFeedback = .none) {
+        controlMessage = message
+        controlMessageIsError = isError
+        if feedback != .none {
+            commandFeedback = feedback
+            commandFeedbackID &+= 1
+        }
+        controlExpiry?.cancel()
+        controlExpiry = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(2_200)) } catch { return }
+            self?.controlMessage = nil
+            self?.controlMessageIsError = false
+        }
+    }
+
+    /// One scooter command at a time. The token stops an old task releasing a newer command's lock.
+    func beginControl() -> Int? {
+        guard !controlBusy else { return nil }
+        controlBusy = true
+        controlGeneration &+= 1
+        return controlGeneration
+    }
+
+    func endControl(_ token: Int) {
+        if token == controlGeneration { controlBusy = false }
+    }
+
+    func exclusive<T: Sendable>(busy: T, _ operation: @MainActor () async -> T) async -> T {
+        guard let token = beginControl() else { return busy }
+        defer { endControl(token) }
+        return await operation()
+    }
 
     var routeMode: RouteMode {
         (isCockpitManuallyPresented || ride.autoActivate || ride.data.moving) ? .cockpit : .parked
@@ -39,22 +101,46 @@ final class AppState {
         !ride.data.stopped || !isBLEConnected
     }
 
+    var isReleasePaused: Bool {
+        (releasePauseUntil ?? .distantPast) > Date()
+    }
+
+    var isBackgroundRideActive: Bool {
+        ride.liveTracker?.allowsBackgroundLocationUpdates == true
+            || ride.liveTracker?.isTracking == true
+            || ride.data.moving
+    }
+
     init(
         ride: CockpitRide = CockpitRide(),
-        bleActor: ScooterBLEActor? = nil
+        bleActor: ScooterBLEActor? = nil,
+        bleManager: ScooterBLEConnectionManager = ScooterBLEConnectionManager(),
+        defaults: UserDefaults = .standard
     ) {
         self.ride = ride
         self.bleActor = bleActor
+        self.bleManager = bleManager
+        self.defaults = defaults
+        let pause = defaults.object(forKey: Self.releasePauseKey) as? Date
+        self.releasePauseUntil = pause.flatMap { $0 > Date() ? $0 : nil }
+        // Bluetooth restoration can call back before SwiftUI reports a scene phase.
+        self.bleManager.lastAppState = self
         self.ride.automation.executor = AppStateCommandBridge(appState: self)
         self.ride.send = { [weak self] action in
             self?.handle(action)
         }
+        if let saved = defaults.data(forKey: CockpitRide.batteryLogKey) { ride.batteryLog.restore(from: saved) }
         if let pairing = try? KeychainCredentialStore.shared.loadBLEPairing() {
             restoreCachedStateIfNeeded(for: pairing.serial)
         }
     }
 
     func restoreCachedStateIfNeeded(for serial: Data) {
+        // Never show one scooter's readings after pairing another.
+        if let previous = telemetrySerial, previous != serial {
+            ride.data.telemetry = .unavailable(reason: "Waiting for scooter")
+        }
+        telemetrySerial = serial
         guard ride.data.telemetry.stateOfChargePercent.value == nil,
               let cached = VehicleStateCache.restoreStaleTelemetry(for: serial) else { return }
         ride.data.telemetry = cached
@@ -101,71 +187,20 @@ final class AppState {
         rxCounter = .measured(rx, at: date)
     }
 
-    func applyLiveTelemetry(_ telemetry: ScooterTelemetry, tx: UInt16? = nil, rx: UInt16? = nil, rttMs: Double? = nil) {
-        let date = Date()
-        isBLEConnected = true
-        if let tx { txCounter = .measured(tx, at: date) }
-        if let rx { rxCounter = .measured(rx, at: date) }
-        if let rttMs { lastRTTMilliseconds = .measured(rttMs, at: date) }
-        var next = ride.data
-        next.connected = true
-        // A missed poll while riding isn't evidence of a stop.
-        next.awaitingStop = telemetry.speedMPH.live.map { $0 != 0 } ?? next.moving
-        next.telemetry = telemetry
-        ride.data = next
-        if next.moving {
-            if next.parking != nil {
-                ride.data.parking = nil
-                ride.data.photo = nil
-            }
-            activeDrawer = nil
-            isPlannerPresented = false
-            isCredentialImportPresented = false
-            isCopilotPresented = false
-            bleManager.showingChoices = false
-        }
-        if ride.autoActivate { presentCockpit() }
-    }
-
-    func handleBLEDisconnected(at date: Date = .now, reason: String? = nil) {
-        let wasConnected = isBLEConnected
-        let parked = ride.data.stopped || ride.data.telemetry.isScooterAwake.live == false
-        let location = parked && ride.showPosition ? ride.camera.live?.target : nil
-        isBLEConnected = false
-        lastBLEError = reason
-        if controlMessage?.contains("Power off sent") != true {
-            controlMessage = nil
-            controlMessageIsError = false
-        }
-        txCounter = txCounter.displayed(connected: false)
-        rxCounter = rxCounter.displayed(connected: false)
-        lastRTTMilliseconds = lastRTTMilliseconds.displayed(connected: false)
-        ride.data.awaitingStop = false
-        ride.data.connected = false
-        ride.planning.maps.removeAll()
-        ride.planning.result = nil
-        ride.data.telemetry = Self.markStale(ride.data.telemetry, fallbackDate: date)
-        ride.proximity.recordDisconnectAutoPark(
-            wasConnected: wasConnected,
-            lastCoordinate: location,
-            at: date,
-            ride: ride
-        )
-        if var charging = ride.data.charging {
-            charging.pluggedIn = charging.pluggedIn.displayed(connected: false)
-            charging.watts = charging.watts.displayed(connected: false)
-            charging.eighty = charging.eighty.displayed(connected: false)
-            charging.full = charging.full.displayed(connected: false)
-            ride.data.charging = charging
-        }
-    }
-
     func releaseToSegwayApp(now: Date = .now) async {
         guard !ride.data.moving else { return }
-        bleManager.cancelAutoReconnect()
+        // Stop the monitor first so the deliberate disconnect isn't reported as a drop.
+        bleManager.stopSessionMonitor()
         releasePauseUntil = now.addingTimeInterval(300)
         await bleActor?.releaseToSegwayApp()
         handleBLEDisconnected(at: now, reason: "Paused for Segway app (5 min)")
+    }
+
+    func resumeFromSegwayPause() async {
+        releasePauseUntil = nil
+        await bleActor?.endReleasePause()
+        setBLEError(nil)
+        await connectBLE()
     }
 
     func canWriteRGB(_ rgb: RGBUnderglow, now: Date = .now) -> Bool {
@@ -178,49 +213,17 @@ final class AppState {
             if let until = releasePauseUntil, Date() >= until {
                 releasePauseUntil = nil
             }
-            Task { await autoConnectIfReady() }
+            bleManager.handleScenePhase(.active, appState: self, keepAliveForRide: isBackgroundRideActive)
+            if !isBLEConnected {
+                Task { await autoConnectIfReady() }
+            }
         case .background:
-            bleManager.cancelAutoReconnect()
+            bleManager.handleScenePhase(.background, appState: self, keepAliveForRide: isBackgroundRideActive)
             // Preserve the current sheet when switching apps to copy a key or pairing link.
         case .inactive:
-            break
+            bleManager.handleScenePhase(.inactive, appState: self, keepAliveForRide: isBackgroundRideActive)
         @unknown default:
             break
         }
-    }
-
-    private static func markStale(_ t: ScooterTelemetry, fallbackDate: Date) -> ScooterTelemetry {
-        func stale<V: Sendable>(_ v: ProvenancedValue<V>) -> ProvenancedValue<V> {
-            switch v.provenance {
-            case .measured(let measuredAt):
-                return v.value.map { .stale($0, lastMeasured: measuredAt) } ?? v
-            case .estimated, .stale, .unavailable:
-                return v
-            }
-        }
-        return ScooterTelemetry(
-            speedMPH: stale(t.speedMPH),
-            batteryVoltage: stale(t.batteryVoltage),
-            batteryCurrentAmps: stale(t.batteryCurrentAmps),
-            powerWatts: stale(t.powerWatts),
-            stateOfChargePercent: stale(t.stateOfChargePercent),
-            controllerTemperatureCelsius: stale(t.controllerTemperatureCelsius),
-            batteryTemperatureCelsius: stale(t.batteryTemperatureCelsius),
-            rideMode: stale(t.rideMode),
-            walkMode: t.walkMode.map { stale($0) },
-            isLocked: stale(t.isLocked),
-            isScooterAwake: stale(t.isScooterAwake),
-            isHeadlightOn: stale(t.isHeadlightOn),
-            underglow: stale(t.underglow),
-            ambient: AmbientLighting(
-                enabled: stale(t.ambient.enabled),
-                eco: stale(t.ambient.eco),
-                drive: stale(t.ambient.drive),
-                sport: stale(t.ambient.sport)
-            ),
-            odometerMiles: stale(t.odometerMiles),
-            chargeCycles: stale(t.chargeCycles),
-            cellGroupVoltages: stale(t.cellGroupVoltages)
-        )
     }
 }

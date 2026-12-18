@@ -73,11 +73,27 @@ final class TripSources: TripSourcing {
     }
 
     func search(_ text: String, near origin: GeoCoordinate, food: Bool = false) async throws -> [StopNode] {
-        try await client.search(text, near: origin, food: food)
+        do {
+            return try await client.search(text, near: origin, food: food)
+        } catch {
+            // Only an API failure falls back; a missing key still explains how to add one.
+            try Task.checkCancellation()
+            guard client.configured, suppliedClient == nil else { throw error }
+            let matches = try await DestinationSearchProvider.search(query: text, near: origin)
+            return matches.map { StopNode(title: $0.title, subtitle: $0.subtitle, coordinate: $0.coordinate) }
+        }
     }
 
     func path(from a: GeoCoordinate, to b: GeoCoordinate, walking: Bool) async throws -> TripEngine.Path {
         if a == b { return .init(points: [a], steps: [], seconds: 0, miles: 0) }
-        return try await client.path(from: a, to: b, walking: walking)
+        do {
+            return try await client.path(from: a, to: b, walking: walking)
+        } catch {
+            try Task.checkCancellation()
+            guard client.configured, suppliedClient == nil,
+                  let path = try await DestinationSearchProvider.applePath(from: a, to: b, walking: walking)
+            else { throw error }
+            return path
+        }
     }
 }

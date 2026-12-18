@@ -80,10 +80,12 @@ final class ParkingRepository {
     func attachPhoto(_ data: Data?, filename: String = "rack-photo", to id: String,
                      parkedAt coordinate: GeoCoordinate? = nil) throws -> String {
         if let data { try Self.validatePhoto(data) }
+        let data = data.map(Self.compressedPhoto)
         let spot: ParkingSpot
         if let coordinate, data != nil {
             try checkCoordinate(coordinate)
-            if let nearby = nearestMatch(to: coordinate, among: try racks()) {
+            // Never replace another rack's saved photo just because it is close by.
+            if let nearby = nearestMatch(to: coordinate, among: try racks()), nearby.localPhotoData == nil {
                 spot = nearby
             } else {
                 spot = ParkingSpot(id: UUID().uuidString, source: .user, coordinate: coordinate, name: "Parked E3 Pro")

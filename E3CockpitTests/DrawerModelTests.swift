@@ -19,7 +19,7 @@ final class DrawerModelTests: XCTestCase {
         let later = next.addingTimeInterval(61)
         t.batteryVoltage = .measured(39, at: later)
         log.record(t, connected: true, pluggedIn: false, watts: .measured(300, at: later))
-        XCTAssertEqual(log.samples.count, 1)
+        XCTAssertEqual(log.samples.count, 1, "No recent idle voltage, so no new sample")
     }
 
     func testGroupDeltaRetainsSourceAndGroupOrder() throws {

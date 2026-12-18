@@ -1,6 +1,14 @@
 import Foundation
 
 actor NavigationQuotaGate {
+    /// One gate for every paid request in the app, so caps and circuit breaking are shared.
+    static let shared = NavigationQuotaGate(budgets: [
+        .googleRoutes: .init(dailyCap: 300, monthlyCap: 5_000),
+        .googlePlaces: .init(dailyCap: 150, monthlyCap: 3_000),
+        .googleWeather: .init(dailyCap: 100, monthlyCap: 2_000),
+        .googleElevation: .init(dailyCap: 100, monthlyCap: 2_000)
+    ])
+
     private struct FlightKey: Hashable {
         let service: QuotaService
         let operation: String
@@ -12,6 +20,8 @@ actor NavigationQuotaGate {
     private final class InFlight {
         var subscribers: [UUID: CheckedContinuation<NavigationHTTPResponse, Error>] = [:]
         var task: Task<Void, Never>?
+        let units: Int
+        init(units: Int) { self.units = units }
     }
 
     private let transport: NavigationTransport
@@ -67,7 +77,7 @@ actor NavigationQuotaGate {
                 do {
                     let request = try makeRequest()
                     try reserve(service: service, units: max(1, units))
-                    let flight = InFlight()
+                    let flight = InFlight(units: max(1, units))
                     flight.subscribers[id] = subscriber
                     flights[key] = flight
                     flight.task = Task {
@@ -78,11 +88,16 @@ actor NavigationQuotaGate {
                                 tripCircuit(for: service, until: parseRetryAfter(response.header("Retry-After"), now: clock()))
                                 result = .failure(NavigationFailure.quota)
                             } else {
+                                // Rejected credentials aren't billed.
+                                if response.statusCode == 401 || response.statusCode == 403 {
+                                    refund(service: service, units: flight.units)
+                                }
                                 result = .success(response)
                             }
                         } catch is CancellationError {
                             result = .failure(CancellationError())
                         } catch {
+                            if flights[key] === flight { refund(service: service, units: flight.units) }
                             result = .failure((error as? NavigationFailure) ?? .offline)
                         }
                         guard flights[key] === flight else { return }
@@ -101,8 +116,10 @@ actor NavigationQuotaGate {
     }
 
     func tripCircuit(for service: QuotaService, until date: Date? = nil) {
-        let floor = clock().addingTimeInterval(900)
-        state.cooldownUntil[service] = max(date ?? floor, floor)
+        let now = clock()
+        // Honour the server's Retry-After, within one second to one day.
+        let until = date.map { min(max($0, now.addingTimeInterval(1)), now.addingTimeInterval(86_400)) }
+        state.cooldownUntil[service] = until ?? now.addingTimeInterval(900)
         persist()
     }
 
@@ -112,7 +129,18 @@ actor NavigationQuotaGate {
         if flight.subscribers.isEmpty {
             flight.task?.cancel()
             flights[key] = nil
+            refund(service: key.service, units: flight.units)
         }
+    }
+
+    /// Returns units for requests that never reached a billable response. Open-Meteo keeps its
+    /// rate-limit stamps because those count attempts.
+    private func refund(service: QuotaService, units: Int) {
+        guard service != .openMeteo else { return }
+        state.rollover(clock())
+        state.dayCounts[service] = max(0, state.dayCounts[service, default: 0] - units)
+        state.monthCounts[service] = max(0, state.monthCounts[service, default: 0] - units)
+        persist()
     }
 
     private func reserve(service: QuotaService, units: Int) throws {
@@ -133,7 +161,7 @@ actor NavigationQuotaGate {
         let d = state.dayCounts[service, default: 0]
         let m = state.monthCounts[service, default: 0]
         guard d + units <= budget.dailyCap, m + units <= budget.monthlyCap else {
-            state.cooldownUntil[service] = d + units > budget.dailyCap ? nextUTCDay(after: now) : nextUTCMonth(after: now)
+            state.cooldownUntil[service] = d + units > budget.dailyCap ? nextBillingDay(after: now) : nextBillingMonth(after: now)
             persist()
             throw NavigationFailure.quota
         }
@@ -164,15 +192,14 @@ actor NavigationQuotaGate {
         return fmt.date(from: raw)
     }
 
-    private func nextUTCDay(after date: Date) -> Date {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+    /// Google quotas reset at midnight Pacific time.
+    private func nextBillingDay(after date: Date) -> Date {
+        let cal = QuotaPersistedState.billingCalendar
         return cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: date)) ?? date.addingTimeInterval(86400)
     }
 
-    private func nextUTCMonth(after date: Date) -> Date {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+    private func nextBillingMonth(after date: Date) -> Date {
+        let cal = QuotaPersistedState.billingCalendar
         let start = cal.date(from: cal.dateComponents([.year, .month], from: date)) ?? date
         return cal.date(byAdding: .month, value: 1, to: start) ?? date.addingTimeInterval(2_592_000)
     }

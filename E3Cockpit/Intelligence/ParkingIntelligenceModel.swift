@@ -176,7 +176,7 @@ struct ParkingIntelligenceModel: Sendable {
             return true
         }
         if count >= Self.minGatingSamples {
-            let z = abs(x - prevMean) / sqrt(max(variance, 1e-6))
+            let z = abs(x - prevMean) / max(sqrt(max(variance, 0)), 20)
             if z > Self.outlierSigmaLimit { return false }
         }
         let nextMean = (1.0 - Self.emaAlpha) * prevMean + Self.emaAlpha * x

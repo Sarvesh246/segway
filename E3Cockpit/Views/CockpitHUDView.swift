@@ -45,7 +45,7 @@ struct CockpitHUDView: View {
                             recenter += 1
                         },
                         onEndRoute: {
-                            ride.finishRecording(in: context.container, completed: false)
+                            ride.finishRecording(in: context.container, completed: ride.arrivedAtFinalStop)
                             ride.navigate?(.end)
                             exit()
                         },

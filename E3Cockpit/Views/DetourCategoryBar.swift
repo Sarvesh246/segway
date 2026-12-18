@@ -33,11 +33,20 @@ struct DetourCategoryBar: View {
                     }
                 }
             }
-            if isLoading { ProgressView("Looking for stops…").font(F.pill) }
+            if isLoading {
+                RoundedRectangle(cornerRadius: S.xs, style: .continuous)
+                    .fill(P.surface2.opacity(0.6))
+                    .frame(height: 6)
+                    .padding(.horizontal, S.sm)
+                    .obsidianShimmer()
+                    .transition(.opacity)
+                    .accessibilityLabel("Looking for stops")
+            }
             if let error {
                 Text(error).font(F.pill).foregroundStyle(P.caution)
             }
         }
+        .animation(DesignSystem.Motion.snappy, value: isLoading)
         .padding(S.xs)
         .background(P.surface1, in: RoundedRectangle(cornerRadius: M.controlRadius))
         .overlay(RoundedRectangle(cornerRadius: M.controlRadius).strokeBorder(P.hairline, lineWidth: M.hairlineWidth))

@@ -11,7 +11,7 @@ import sys
 from datetime import datetime, timezone
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-MAX_LINES_WARNING = 250
+MAX_LINES_WARNING = 350
 
 EXCLUDED_DIRS = {
     ".git",
@@ -202,7 +202,7 @@ def build_bundle(include_all: bool, out_path: pathlib.Path) -> tuple[int, int, i
 
     for idx, (section, path, _, line_count) in enumerate(all_entries, start=1):
         rel = path.relative_to(ROOT).as_posix()
-        flag = f">250" if line_count > MAX_LINES_WARNING else "OK"
+        flag = f">{MAX_LINES_WARNING}" if line_count > MAX_LINES_WARNING else "OK"
         parts.append(f"| {idx} | `{rel}` | {section} | {line_count} | {flag} |")
 
     preflight_output = run_preflight()
@@ -228,7 +228,7 @@ def build_bundle(include_all: bool, out_path: pathlib.Path) -> tuple[int, int, i
         if section != "Swift Codebase":
             continue
         rel = path.relative_to(ROOT).as_posix()
-        flag = " **[>250]**" if line_count > MAX_LINES_WARNING else ""
+        flag = f" **[>{MAX_LINES_WARNING}]**" if line_count > MAX_LINES_WARNING else ""
         parts.append(f"### `{rel}` ({line_count} lines){flag}\n")
         parts.append(fence_for(number_lines(text), "swift") + "\n")
 

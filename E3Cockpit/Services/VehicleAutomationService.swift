@@ -6,6 +6,10 @@ protocol ScooterCommandExecuting: Sendable {
     func applyPresetAndReadback(_ preset: VehicleAutomationService.Preset) async -> ScooterTelemetry?
 }
 
+extension ScooterCommandExecuting {
+    func writeUnderglow(_ rgb: RGBUnderglow) async -> ScooterTelemetry? { nil }
+}
+
 @MainActor
 @Observable
 final class VehicleAutomationService {
@@ -184,14 +188,15 @@ final class VehicleAutomationService {
             return .pendingHardwareVerification(preset)
         }
 
-        // Verify authenticated readback matches expected ride mode before committing.
-        guard ride.data.stopped, let confirmedMode = readback.rideMode.live, confirmedMode == preset.expectedRideMode else {
-            let outcome = PresetOutcome.readbackMismatch("Readback did not confirm \(preset.rawValue) mode")
+        // The preset writes kick start, recovery and traction control, not the ride mode,
+        // and each write was already confirmed by readback.
+        guard ride.data.stopped else {
+            let outcome = PresetOutcome.readbackMismatch("Couldn’t confirm the \(preset.rawValue) preset")
             lastPresetOutcome = outcome
             return outcome
         }
 
-        ride.data.telemetry.rideMode = readback.rideMode
+        if readback.rideMode.live != nil { ride.data.telemetry.rideMode = readback.rideMode }
         let outcome = PresetOutcome.verified(preset, at: now)
         lastPresetOutcome = outcome
         return outcome

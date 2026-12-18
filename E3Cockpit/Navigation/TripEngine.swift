@@ -33,6 +33,8 @@ enum TripEngine {
         let capacity: ProvenancedValue<Double>
         let rates: EnergyBaselines
         let reserve: ProvenancedValue<Double>
+        /// Weather and terrain relative to the flat baseline; 1 when unknown.
+        var conditions: Double = 1
 
         var rate: ProvenancedValue<Double> {
             guard let mode = mode.value else { return .unavailable(reason: "Ride mode unknown") }
@@ -61,7 +63,7 @@ enum TripEngine {
             guard let rate = rate.value, rate.isFinite, rate > 0 else {
                 return .unavailable(reason: "No energy baseline")
             }
-            return prediction(miles * rate)
+            return prediction(miles * rate * conditions)
         }
 
         func remaining(_ miles: Double) -> ProvenancedValue<Double> {

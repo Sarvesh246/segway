@@ -7,6 +7,8 @@ import UIKit
 final class ProximityManager {
     private static let autoParkMatchRadiusMeters: Double = 25
     private static let unlockCooldownSeconds: TimeInterval = 10
+    /// An RSSI average older than this says nothing about where the rider is now.
+    private static let rssiLifetimeSeconds: TimeInterval = 10
 
     let windowSize: Int
     private var _targetDistanceMeters: Double
@@ -21,6 +23,7 @@ final class ProximityManager {
     var pathLossExponent: Double
 
     private var rssiWindow: [Int] = []
+    private var lastSampleAt: Date?
     private var lastUnlockTriggeredAt: Date?
 
     private(set) var filteredRSSI: ProvenancedValue<Double> = .unavailable(reason: "No RSSI samples")
@@ -51,6 +54,10 @@ final class ProximityManager {
     func ingestRSSI(_ rssi: Int, at date: Date = .now) {
         // CoreBluetooth reports 127 when RSSI is unavailable.
         guard rssi != 127, (-120...0).contains(rssi) else { return }
+        if let lastSampleAt, date.timeIntervalSince(lastSampleAt) > Self.rssiLifetimeSeconds {
+            rssiWindow.removeAll()
+        }
+        lastSampleAt = date
         rssiWindow.append(rssi)
         if rssiWindow.count > windowSize {
             rssiWindow.removeFirst(rssiWindow.count - windowSize)
@@ -66,6 +73,7 @@ final class ProximityManager {
         now: Date = .now
     ) -> Bool {
         guard enabled, isLocked == true, !isMoving, isWithinUnlockRange else { return false }
+        guard let lastSampleAt, abs(now.timeIntervalSince(lastSampleAt)) <= Self.rssiLifetimeSeconds else { return false }
         if let lastUnlockTriggeredAt,
            now.timeIntervalSince(lastUnlockTriggeredAt) < Self.unlockCooldownSeconds {
             return false
@@ -79,6 +87,7 @@ final class ProximityManager {
 
     func resetRSSI(reason: String = "BLE offline") {
         rssiWindow.removeAll()
+        lastSampleAt = nil
         if case .measured(let measuredAt) = filteredRSSI.provenance, let value = filteredRSSI.value {
             filteredRSSI = .stale(value, lastMeasured: measuredAt)
         } else {
@@ -112,9 +121,6 @@ final class ProximityManager {
                 title = nearest.spot.name ?? nearest.spot.nearbyBuildingKey ?? "Bike Rack"
                 source = nearest.spot.source
                 zoneRule = nearest.spot.zoneRule
-            } else if let created = try? repository.addRack(at: coordinate, name: title) {
-                spotID = created.id
-                source = created.source
             }
         }
 
@@ -134,6 +140,11 @@ final class ProximityManager {
         lastAutoParkedSpot = item
         ride?.data.parking = item
         return item
+    }
+
+    func restorePhoto(for card: ParkedCardItem, repository: ParkingRepository, ride: CockpitRide) {
+        guard card.localPhotoFilename != nil, let data = (try? repository.rack(id: card.id))?.localPhotoData else { return }
+        ride.data.photo = UIImage(data: data)
     }
 
     func attachRackPhoto(

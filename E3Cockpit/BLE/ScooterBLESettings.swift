@@ -7,9 +7,10 @@ struct ScooterControllerSettings: Equatable, Sendable {
 }
 
 extension ScooterBLEActor {
-    func wakeScooter(readbackDelay: Duration = .milliseconds(500)) async -> ControlWriteOutcome {
+    func wakeScooter(readbackDelay: Duration = .milliseconds(150)) async -> ControlWriteOutcome {
         guard let expectedSession = session, handshake.state == .ready else { return .blockedDisconnected }
-        guard isRiding != true, latest.isScooterAwake.live != true else { return .blockedMovingOrStaleSpeed }
+        guard isRiding != true else { return .blockedMovingOrStaleSpeed }
+        if latest.isScooterAwake.live == true { return .confirmed("Scooter is already on", at: Date()) }
         BLEDiagnosticStore.shared.update { $0.lastCommandCategory = "Wake" }
         let frame = Frame(
             source: ScooterBLEConstants.app, destination: ScooterBLEConstants.ble,
@@ -25,10 +26,12 @@ extension ScooterBLEActor {
         }
         try? await Task.sleep(for: readbackDelay)
         guard session == expectedSession else { return .blockedDisconnected }
-        for _ in 0..<6 {
+        // Bound the whole wait; a silent controller must not freeze the controls.
+        let deadline = ContinuousClock.now + .seconds(6)
+        while ContinuousClock.now < deadline {
             if await reconcilePowerState(expectedSession) == true { break }
             guard session == expectedSession else { return .blockedDisconnected }
-            try? await Task.sleep(for: .milliseconds(350))
+            try? await Task.sleep(for: .milliseconds(180))
         }
         guard latest.isScooterAwake.live == true else {
             BLEDiagnosticStore.shared.update { $0.lastCommandOutcome = "Wake unconfirmed" }
@@ -38,7 +41,7 @@ extension ScooterBLEActor {
         if latest.stateOfChargePercent.live != nil {
             return .confirmed("Scooter powered on", at: Date())
         }
-        let soc = await read(.socPercent, session: expectedSession, fast: false)
+        let soc = await read(.socPercent, session: expectedSession, fast: false, priority: true)
         if soc.live != nil {
             latest.stateOfChargePercent = soc
             latest.isScooterAwake = .measured(true, at: Date())
@@ -47,7 +50,7 @@ extension ScooterBLEActor {
         return .sent("Power on reported. Waiting for the controller…", at: Date())
     }
 
-    func powerOffScooter(readbackDelay: Duration = .milliseconds(600)) async -> ControlWriteOutcome {
+    func powerOffScooter(readbackDelay: Duration = .milliseconds(200)) async -> ControlWriteOutcome {
         guard let expectedSession = session, handshake.state == .ready else { return .blockedDisconnected }
         guard await ensureFreshZeroSpeed(expectedSession: expectedSession) else { return .blockedMovingOrStaleSpeed }
         guard !hasPendingWriteNR else { return .skippedDuplicate }
@@ -88,7 +91,7 @@ extension ScooterBLEActor {
     func writeControllerSetting(
         index: UInt8,
         value: UInt16,
-        readbackDelay: Duration = .milliseconds(250)
+        readbackDelay: Duration = .milliseconds(100)
     ) async -> ControlWriteOutcome {
         guard let expectedSession = session, handshake.state == .ready else { return .blockedDisconnected }
         guard await ensureFreshZeroSpeed(expectedSession: expectedSession) else { return .blockedMovingOrStaleSpeed }

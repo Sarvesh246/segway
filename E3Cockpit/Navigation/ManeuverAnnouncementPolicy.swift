@@ -21,6 +21,12 @@ struct ManeuverAnnouncementPolicy: Sendable {
         announcedArrivalLeg = nil
     }
 
+    mutating func beginLeg() {
+        spokenStages.removeAll()
+        announcedOffRoute = false
+        announcedArrivalLeg = nil
+    }
+
     mutating func startPrompt(routeID: UUID, destination: String, firstInstruction: String?) -> String? {
         guard startedRouteID != routeID else { return nil }
         reset(routeID: routeID)

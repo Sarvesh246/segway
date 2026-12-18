@@ -103,12 +103,12 @@ final class Stage6PlanningHost {
         case .reorder(let stops):
             activeStops = stops
         case .apply(let proposal):
-            apply(proposal.change)
+            apply(proposal.change, ride: ride, profile: profile)
         }
         await recalculateAll(ride: ride, originOverride: originOverride, profile: profile)
     }
 
-    private func apply(_ change: RelaxationProposal.Change) {
+    private func apply(_ change: RelaxationProposal.Change, ride: CockpitRide, profile: IntelligenceProfile?) {
         switch change {
         case .changeRideMode(let mode):
             activeMode = mode
@@ -121,7 +121,12 @@ final class Stage6PlanningHost {
                 activeStops[idx].timing = .fixedDeadline(date)
             }
         case .chargeBeforeDeparture(let targetPercent):
-            if let pct = targetPercent.value { prechargeWh = .estimated(pct / 100 * EnergyPredictor.priorCapacityWh, confidence: 0.7, sampleCount: 0) }
+            // The target is the finishing level, so only the difference from today's charge is added.
+            let capacity = EnergyPredictor.resolvedCapacityWh(learned: profile?.usableCapacityWh).value
+                ?? EnergyPredictor.priorCapacityWh
+            if let pct = targetPercent.value, let current = ride.data.telemetry.stateOfChargePercent.value {
+                prechargeWh = .estimated(max(0, min(100, pct) - current) / 100 * capacity, confidence: 0.7, sampleCount: 0)
+            }
         }
     }
 

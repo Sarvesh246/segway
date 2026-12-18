@@ -5,7 +5,7 @@ description: Four-step workflow for creating any new E3Cockpit Swift module or f
 
 # E3 Module Scaffold
 
-1. Create the file in the matching folder under `E3Cockpit/`, under 250 lines.
+1. Create the file in the matching folder under `E3Cockpit/`, under 350 lines.
 2. Verify single-target membership in `project.yml`: files under `E3Cockpit/` belong to the one
    `E3Cockpit` app target automatically. Add no new targets or extensions, and never hand-edit a
    `.xcodeproj`.

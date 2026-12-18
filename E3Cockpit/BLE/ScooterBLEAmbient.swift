@@ -97,7 +97,6 @@ extension ScooterBLEActor {
         case .sport: register = 0x8C; key = .ambientSport
         }
 
-        ambientCooldown.reserve(at: Date())
         let frame = Frame(
             source: ScooterBLEConstants.app,
             destination: ScooterBLEConstants.controller,

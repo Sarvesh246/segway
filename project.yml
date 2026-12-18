@@ -31,6 +31,10 @@ targets:
         CFBundleShortVersionString: "1.2.4"
         CFBundleVersion: "12"
         GoogleMapsAPIKey: $(GOOGLE_MAPS_API_KEY)
+        CFBundleURLTypes:
+          - CFBundleURLName: com.e3cockpit.app.url
+            CFBundleURLSchemes:
+              - segwayplus
         UILaunchScreen: {}
         UIBackgroundModes:
           - bluetooth-central

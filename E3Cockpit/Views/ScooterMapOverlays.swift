@@ -39,7 +39,10 @@ struct ExploreBubblePill: View {
             .padding(.horizontal, S.md).padding(.vertical, S.sm)
             .background(P.surface1, in: M.capsule)
             .overlay(M.capsule.strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
+            .gloveTapTarget()
         }
+        .accessibilityHint("Changes how the riding range is drawn")
+        .cockpitHaptic(DesignSystem.Haptics.selection, trigger: mode)
     }
 }
 

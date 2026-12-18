@@ -1,15 +1,15 @@
 import Foundation
 
-struct RideComparison: Identifiable {
+struct RideComparison: Identifiable, Sendable {
     enum Metric: String, CaseIterable {
         case arrival = "ETA"
-        case charge = "Arrival SoC"
+        case charge = "Arrival battery"
         case efficiency = "Energy"
 
         var unit: String {
             switch self {
             case .arrival: "min"
-            case .charge: "pp"
+            case .charge: "%"
             case .efficiency: "Wh/mi"
             }
         }
@@ -40,7 +40,13 @@ struct RideComparison: Identifiable {
                   let distance = miles.value, distance.isFinite, distance > 0 else {
                 return .unavailable(reason: "No measured ride distance")
             }
-            return compare(predicted.energyWh, actual.energyWh) { ($1 - $0) / distance }
+            var outcome = actual.energyWh
+            // Battery-derived energy is an estimate anchored by a measured charge reading.
+            if case .estimated = outcome.provenance, case .measured(let stamp) = actual.arrivalSoCPercent.provenance,
+               let value = outcome.value {
+                outcome = .measured(value, at: stamp)
+            }
+            return compare(predicted.energyWh, outcome) { ($1 - $0) / distance }
         }
     }
 

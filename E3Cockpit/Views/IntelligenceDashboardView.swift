@@ -23,12 +23,12 @@ struct IntelligenceDashboardView: View {
         let comparisons = records.map(RideComparison.init)
         DrawerLayout(title: "Ride History & Insights", moving: ride.data.moving) {
             if records.isEmpty && profiles.isEmpty {
-                Section("Getting started") {
-                    Label("No recorded rides yet", systemImage: "scooter").font(F.reading)
-                    Text("Ride at least 50 meters with GPS, then exit the cockpit or end your route to save a ride here.")
-                        .drawerNote()
-                    Label("All history stays private on this iPhone.", systemImage: "iphone")
-                        .drawerNote()
+                Section {
+                    ObsidianEmptyState(
+                        icon: "scooter",
+                        title: "No recorded rides yet",
+                        subtitle: "Ride at least 50 m with GPS to save history privately on this iPhone."
+                    )
                 }.drawerRows()
                 if !routes.isEmpty || !racks.isEmpty { preferences }
             } else {
@@ -37,7 +37,8 @@ struct IntelligenceDashboardView: View {
                     IntelligenceAccuracySummarySection(records: records)
                     AccuracyChartsSection(rides: comparisons)
                 }
-                if let profile = profiles.first {
+                // A profile without any ride only holds starting guesses; don't show them as learned.
+                if let profile = profiles.first, !records.isEmpty {
                     rider(profile)
                     routines(profile)
                     IntelligenceSegmentsAndBinsSection(
@@ -61,7 +62,13 @@ struct IntelligenceDashboardView: View {
                 preferences
                 if let profile = profiles.first { resetControls(profile) }
                 Section("Ride history") {
-                    if comparisons.isEmpty { Text("No recorded rides.").drawerNote() }
+                    if comparisons.isEmpty {
+                        ObsidianEmptyState(
+                            icon: "clock.arrow.circlepath",
+                            title: "No recorded rides yet",
+                            subtitle: "Completed rides of 50 m or more appear here."
+                        )
+                    }
                     ForEach(comparisons) { RideHistoryRow(ride: $0) }
                 }.drawerRows()
             }
@@ -72,7 +79,11 @@ struct IntelligenceDashboardView: View {
                 save { profile.upsert(updated, in: \.routines) }
             }
         }
-        .alert("Couldn’t save the change", isPresented: $failed) { Button("Retry") { save {} } }
+        .alert("Couldn’t save the change", isPresented: $failed) {
+            // The change is still pending in the store; retrying saves it.
+            Button("Try again") { Task { save {} } }
+            Button("OK", role: .cancel) {}
+        }
     }
 
     @ViewBuilder private func rider(_ profile: IntelligenceProfile) -> some View {
@@ -80,16 +91,16 @@ struct IntelligenceDashboardView: View {
             ForEach(RideMode.allCases, id: \.self) { mode in
                 reading(mode.rawValue.capitalized, profile.energyBaselines[mode], "Wh/mi")
             }
-            reading("Prep time", profile.prepOverhead, "s")
-            reading("Exit time", profile.exitOverhead, "s")
+            reading("Prep time", profile.prepOverhead.map { $0 / 60 }, "min")
+            reading("Exit time", profile.exitOverhead.map { $0 / 60 }, "min")
             let sampleAlert = prepModel.departureAlert(
                 latestDeparture: Date().addingTimeInterval(1_800),
                 prepOverhead: profile.prepOverhead, exitOverhead: profile.exitOverhead
             )
             if let total = sampleAlert.totalOverheadSeconds.value {
-                Text("Total departure buffer: \(Int(total.rounded())) s").drawerNote()
+                Text("Total departure buffer: \(Int((total / 60).rounded(.up))) min").drawerNote()
             }
-            Text("Zero samples indicate a starting estimate.").drawerNote()
+            Text("Values with no rides behind them are starting estimates.").drawerNote()
         }.drawerRows()
         Section("Adaptive reserve & weights") {
             let reserve = profile.resolvedReserve
@@ -108,10 +119,13 @@ struct IntelligenceDashboardView: View {
             LabeledContent("Maximum", value: reserve.maximumSoCPercent.map { $0.formatted() + "%" } ?? "Default")
             LabeledContent("Uncertainty weight", value: reserve.uncertaintyWeight?.formatted() ?? "Default")
             let w = profile.resolvedWeights
-            Text(String(format: "Weights · Time %.0f%% · Energy %.0f%% · Walk %.0f%%",
-                        (w.travelTime ?? 0.25) * 100, (w.energy ?? 0.25) * 100, (w.walking ?? 0.25) * 100))
+            Text("Route priorities · Time \(share(w.travelTime)) · Energy \(share(w.energy)) · Walking \(share(w.walking)) · Preferred paths \(share(w.preferredSegments))")
                 .drawerNote()
         }.drawerRows()
+    }
+
+    private func share(_ weight: Double?) -> String {
+        weight.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "default"
     }
 
     private func reading(_ name: String, _ value: ProvenancedValue<Double>, _ unit: String) -> some View {
@@ -130,8 +144,7 @@ struct IntelligenceDashboardView: View {
                     VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
                         Label(routine.name, systemImage: "pencil")
                         TelemetryReadout(reading: routine.typicalDepartureMinuteOfDay, font: F.pill) {
-                            Text(String(format: "%02d:%02d", $0 / 60, $0 % 60)
-                                 + " · \(routineEngine.dayPattern(for: routine).rawValue) · \(routine.timeZoneID)")
+                            Text("\(ClockText.minute($0)) · \(routineEngine.dayPattern(for: routine).rawValue)")
                         }
                     }
                 }
@@ -158,7 +171,7 @@ struct IntelligenceDashboardView: View {
                 VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
                     LabeledContent(rack.name ?? rack.id, value: rack.buildingFavoriteKey ?? "")
                     TelemetryReadout(reading: rack.estimatedWalkDuration, font: F.pill) {
-                        Text("\(Int($0.rounded())) s walk")
+                        Text("\(max(1, Int(($0 / 60).rounded()))) min walk")
                     }
                     if let alert = parkingModel.fasterRackAlert(currentSpot: rack, candidates: racks, destinationKey: rack.buildingFavoriteKey) {
                         Text(alert.reason).font(F.pill).foregroundStyle(P.caution)

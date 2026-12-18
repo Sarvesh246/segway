@@ -28,8 +28,7 @@ struct DrawerLayout<Content: View>: View {
             }
         }
         .tint(DesignSystem.Palette.powerDrawAccent)
-        .preferredColorScheme(.dark)
-        .presentationDragIndicator(.visible)
+        .obsidianSheetChrome()
         .onChange(of: moving, initial: true) { _, moving in
             if moving { dismiss() }
         }

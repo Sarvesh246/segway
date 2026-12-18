@@ -12,6 +12,7 @@ struct NavigationAudioSettingsCard: View {
     @AppStorage("nav.audio.rate") private var speechRate = Double(AVSpeechUtteranceDefaultSpeechRate)
     @AppStorage("nav.audio.duck") private var duckOtherAudio = true
     @State private var voices: [NavigationVoiceCatalog.Option] = []
+    @Environment(\.scenePhase) private var phase
     let onPreview: () -> Void
 
     private var mode: VoiceGuidanceMode {
@@ -33,7 +34,7 @@ struct NavigationAudioSettingsCard: View {
                 if !voices.isEmpty {
                     Picker("Voice", selection: $voiceID) {
                         Text("Best available").tag("")
-                        ForEach(voices.prefix(12)) { option in
+                        ForEach(voices) { option in
                             Text("\(option.name) (\(option.qualityLabel))").tag(option.id)
                         }
                     }
@@ -59,6 +60,10 @@ struct NavigationAudioSettingsCard: View {
         .cockpitCard()
         .onAppear {
             if voices.isEmpty { voices = NavigationVoiceCatalog.availableOptions() }
+        }
+        .onChange(of: phase) { _, value in
+            // Voices downloaded in iOS Settings appear on return.
+            if value == .active { voices = NavigationVoiceCatalog.availableOptions() }
         }
     }
 }

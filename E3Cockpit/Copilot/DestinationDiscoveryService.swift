@@ -40,7 +40,18 @@ final class DestinationDiscoveryService {
     private let energyPredictor = EnergyPredictor()
 
     private(set) var cachedEnterprise: [String: EnterprisePlacePayload] = [:]
-    private(set) var monthlyEnterpriseFetches = 0
+    private(set) var monthlyEnterpriseFetches = 0 {
+        didSet {
+            guard persistsUsage else { return }
+            UserDefaults.standard.set(monthlyEnterpriseFetches, forKey: Self.usageKey())
+        }
+    }
+    private var persistsUsage = false
+
+    private static func usageKey(_ date: Date = .now) -> String {
+        let parts = QuotaPersistedState.billingCalendar.dateComponents([.year, .month], from: date)
+        return "copilot.enterpriseFetches.\(parts.year ?? 0)-\(parts.month ?? 0)"
+    }
 
     init(
         credentials: KeychainCredentialStore = .shared,
@@ -50,6 +61,9 @@ final class DestinationDiscoveryService {
         self.credentials = credentials
         self.transport = transport
         self.modelContext = modelContext
+        // The monthly cap must survive relaunches.
+        self.monthlyEnterpriseFetches = UserDefaults.standard.integer(forKey: Self.usageKey())
+        self.persistsUsage = true
     }
 
     func discover(
@@ -120,6 +134,7 @@ final class DestinationDiscoveryService {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(apiKey, forHTTPHeaderField: "X-Goog-Api-Key")
         req.setValue(Self.proFieldMask, forHTTPHeaderField: "X-Goog-FieldMask")
+        req.setValue(Bundle.main.bundleIdentifier, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
         let body: [String: Any] = [
             "textQuery": query,
             "maxResultCount": 12,
@@ -141,6 +156,7 @@ final class DestinationDiscoveryService {
         req.httpMethod = "GET"
         req.setValue(apiKey, forHTTPHeaderField: "X-Goog-Api-Key")
         req.setValue(Self.enterpriseFieldMask, forHTTPHeaderField: "X-Goog-FieldMask")
+        req.setValue(Bundle.main.bundleIdentifier, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
         guard let (data, res) = try? await transport.data(for: req),
               let http = res as? HTTPURLResponse, (200..<300).contains(http.statusCode),
               let decoded = try? JSONDecoder().decode(EnterprisePlacePayload.self, from: data) else {

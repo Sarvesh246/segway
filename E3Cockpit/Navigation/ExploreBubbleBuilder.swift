@@ -9,6 +9,8 @@ enum ExploreBubbleBuilder {
         let mode: ReachMode
     }
 
+    static let detourFactor = 1.25
+
     static func build(
         origin: GeoCoordinate,
         bands: TripMapSnapshot.Bands?,
@@ -19,8 +21,8 @@ enum ExploreBubbleBuilder {
         if let realistic = bands?.realistic,
            let rawPoints = realistic.boundary.value,
            rawPoints.count >= 3 {
-            let hull = convexHull(rawPoints.filter(\.isValid))
-            let smooth = chaikinSmooth(hull, iterations: 2)
+            // Smooth the contour itself; a convex hull would fill in places the streets can't reach.
+            let smooth = chaikinSmooth(rawPoints.filter(\.isValid), iterations: 2)
             if smooth.count >= 3 {
                 let env = ReachabilityEnvelope(
                     origin: origin,
@@ -35,7 +37,9 @@ enum ExploreBubbleBuilder {
 
         // Physics-adjusted range perimeter fallback when outside local OSM graph.
         guard let oneWay = fallbackOneWayMiles.value, oneWay > 0.05 else { return nil }
-        let radiusMiles = mode == .roundTrip ? oneWay * 0.5 : oneWay
+        // Streets wander about 25% further than a straight line.
+        let straight = oneWay / detourFactor
+        let radiusMiles = mode == .roundTrip ? straight * 0.5 : straight
         let radiusMeters = radiusMiles * EnergyPredictor.metersPerMile
         let ring = circlePerimeter(around: origin, radiusMeters: radiusMeters, vertices: 36)
         let env = ReachabilityEnvelope(
@@ -54,35 +58,6 @@ enum ExploreBubbleBuilder {
             let bearing = (Double(i) / Double(vertices)) * 360.0
             return center.offset(meters: radiusMeters, bearingDegrees: bearing)
         }
-    }
-
-    /// Andrew's monotone chain convex hull to eliminate stray internal/radial spikes.
-    static func convexHull(_ points: [GeoCoordinate]) -> [GeoCoordinate] {
-        let sorted = points.sorted {
-            $0.longitude != $1.longitude ? $0.longitude < $1.longitude : $0.latitude < $1.latitude
-        }
-        guard sorted.count >= 3 else { return sorted }
-        func cross(_ o: GeoCoordinate, _ a: GeoCoordinate, _ b: GeoCoordinate) -> Double {
-            (a.longitude - o.longitude) * (b.latitude - o.latitude)
-                - (a.latitude - o.latitude) * (b.longitude - o.longitude)
-        }
-        var lower: [GeoCoordinate] = []
-        for p in sorted {
-            while lower.count >= 2, cross(lower[lower.count - 2], lower[lower.count - 1], p) <= 0 {
-                lower.removeLast()
-            }
-            lower.append(p)
-        }
-        var upper: [GeoCoordinate] = []
-        for p in sorted.reversed() {
-            while upper.count >= 2, cross(upper[upper.count - 2], upper[upper.count - 1], p) <= 0 {
-                upper.removeLast()
-            }
-            upper.append(p)
-        }
-        lower.removeLast()
-        upper.removeLast()
-        return lower + upper
     }
 
     private static func chaikinSmooth(_ ring: [GeoCoordinate], iterations: Int) -> [GeoCoordinate] {

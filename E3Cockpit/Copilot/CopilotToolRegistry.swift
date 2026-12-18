@@ -94,10 +94,11 @@ final class CopilotToolRegistry {
     }
 
     private static func coordProp(_ desc: String) -> GeminiSchemaProperty {
-        GeminiSchemaProperty(type: "OBJECT", description: desc, items: .object(
+        GeminiSchemaProperty(
+            type: "OBJECT", description: desc,
             properties: ["latitude": .init(type: "NUMBER"), "longitude": .init(type: "NUMBER")],
             required: ["latitude", "longitude"]
-        ))
+        )
     }
 
     private static let stopArrayProp = GeminiSchemaProperty(

@@ -114,6 +114,13 @@ final class IntelligenceProfile {
     var resolvedWeights: TripTradeOffWeights { tradeOffWeights ?? .init() }
     var resolvedReserve: AdaptiveReserveParameters { adaptiveReserve ?? .init() }
     var chargingWindows: [ChargingWindow]
+    /// Outlier-gate variances must survive relaunches alongside the sample counts they belong to.
+    var learningVarianceData: Data?
+
+    var learningVariances: [String: Double] {
+        get { learningVarianceData.flatMap { try? JSONDecoder().decode([String: Double].self, from: $0) } ?? [:] }
+        set { learningVarianceData = try? JSONEncoder().encode(newValue) }
+    }
 
     init(id: UUID = UUID()) {
         self.id = id

@@ -79,7 +79,13 @@ final class SegmentPerformanceStore: SegmentPerformanceProviding {
             return makeEstimate(speed: exact.emaSpeedMPH, wh: exact.emaWhPerMile, multiplier: mult, dismount: dismount)
         }
         let targetRegime = TimeRegime.classify(date: date, timeZone: timeZone)
-        if let pooled = Self.pool(matching.filter { $0.sampleCount > 0 && Self.regime(for: $0) == targetRegime }) {
+        let similar = matching.filter { stat in
+            guard stat.sampleCount > 0, let day = stat.weekday else { return false }
+            let weekend = day == .saturday || day == .sunday
+            // Buckets span both rush and off-peak hours, so weekdays also match on time of day.
+            return targetRegime == .weekend ? weekend : (!weekend && stat.timeOfDay == tod)
+        }
+        if let pooled = Self.pool(similar) {
             return makeEstimate(speed: pooled.speed, wh: pooled.wh, multiplier: mult, dismount: dismount)
         }
         if let pooled = Self.pool(matching.filter { $0.sampleCount > 0 }) {
@@ -95,25 +101,24 @@ final class SegmentPerformanceStore: SegmentPerformanceProviding {
     func observe(segmentHash: String, at date: Date, timeZone: TimeZone, observedSpeedMPH: Double?, observedWhPerMile: Double?) -> (accepted: Bool, outlierRejected: Bool) {
         let (wd, tod) = Self.bucket(at: date, timeZone: timeZone)
         let key = BucketKey(hash: segmentHash, weekday: wd.rawValue, tod: tod.rawValue)
+        let speedInput = observedSpeedMPH.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        let energyInput = observedWhPerMile.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        // Don't store empty rows when there is nothing to learn.
+        guard speedInput != nil || energyInput != nil || statsByKey[key] != nil else { return (false, false) }
         let stat = statsByKey[key] ?? createStat(hash: segmentHash, weekday: wd, timeOfDay: tod, key: key)
         let dismount = stat.preferenceFlags.requiresDismount || statsByKey.values.contains { $0.segmentHash == segmentHash && $0.preferenceFlags.requiresDismount }
         if dismount { stat.preferenceFlags.requiresDismount = true }
 
         var anyAccepted = false, anyRejected = false
-        if let rawSpeed = observedSpeedMPH, rawSpeed.isFinite, rawSpeed > 0 {
+        if let rawSpeed = speedInput {
             let speed = dismount ? min(rawSpeed, Self.walkingSpeedMPH) : min(max(rawSpeed, 1.0), 25.0)
-            if Self.applyEMA(observation: speed, mean: &stat.emaSpeedMPH, variance: &stat.speedVariance, count: stat.sampleCount) { anyAccepted = true } else { anyRejected = true }
+            if Self.applyEMA(observation: speed, mean: &stat.emaSpeedMPH, variance: &stat.speedVariance, count: stat.emaSpeedMPH.sampleCountValue, minSigma: 1.5) { anyAccepted = true } else { anyRejected = true }
         }
-        if let rawWh = observedWhPerMile, rawWh.isFinite, rawWh > 0 {
+        if let rawWh = energyInput {
             let wh = min(max(rawWh, 3.0), 60.0)
-            if Self.applyEMA(observation: wh, mean: &stat.emaWhPerMile, variance: &stat.whPerMileVariance, count: stat.sampleCount) { anyAccepted = true } else { anyRejected = true }
+            if Self.applyEMA(observation: wh, mean: &stat.emaWhPerMile, variance: &stat.whPerMileVariance, count: stat.emaWhPerMile.sampleCountValue, minSigma: 3.0) { anyAccepted = true } else { anyRejected = true }
         }
-        if anyAccepted {
-            stat.sampleCount += 1
-            let conf = Self.confidence(for: stat.sampleCount)
-            if let v = stat.emaSpeedMPH.value { stat.emaSpeedMPH = .estimated(dismount ? min(v, Self.walkingSpeedMPH) : v, confidence: conf, sampleCount: stat.sampleCount) }
-            if let v = stat.emaWhPerMile.value { stat.emaWhPerMile = .estimated(v, confidence: conf, sampleCount: stat.sampleCount) }
-        }
+        if anyAccepted { stat.sampleCount += 1 }
         return (anyAccepted, anyRejected)
     }
 
@@ -186,12 +191,6 @@ final class SegmentPerformanceStore: SegmentPerformanceProviding {
         return (wd, tod)
     }
 
-    private static func regime(for stat: SegmentStat) -> TimeRegime {
-        guard let wd = stat.weekday, let tod = stat.timeOfDay else { return .weekdayOffPeak }
-        if wd == .saturday || wd == .sunday { return .weekend }
-        return (tod == .morning || tod == .afternoon) ? .weekdayRush : .weekdayOffPeak
-    }
-
     private static func pool(_ stats: [SegmentStat]) -> (speed: P3<Double>, wh: P3<Double>)? {
         guard stats.contains(where: { $0.sampleCount > 0 }) else { return nil }
         let sStats = stats.filter { $0.emaSpeedMPH.value != nil }, wStats = stats.filter { $0.emaWhPerMile.value != nil }
@@ -209,14 +208,15 @@ final class SegmentPerformanceStore: SegmentPerformanceProviding {
 
     private static func confidence(for count: Int) -> Double { Double(count) / Double(count + 5) }
 
-    private static func applyEMA(observation x: Double, mean: inout P3<Double>, variance: inout P3<Double>, count: Int) -> Bool {
+    private static func applyEMA(observation x: Double, mean: inout P3<Double>, variance: inout P3<Double>,
+                                 count: Int, minSigma: Double) -> Bool {
         guard count > 0, let prevMean = mean.value else {
             mean = .estimated(x, confidence: confidence(for: 1), sampleCount: 1)
             variance = .estimated(0, confidence: confidence(for: 1), sampleCount: 1)
             return true
         }
         let prevVar = variance.value ?? 0
-        if count >= minGatingSamples, abs(x - prevMean) / sqrt(max(prevVar, 1e-6)) > outlierSigmaLimit { return false }
+        if count >= minGatingSamples, abs(x - prevMean) / max(sqrt(max(prevVar, 0)), minSigma) > outlierSigmaLimit { return false }
         let nextMean = (1 - emaAlpha) * prevMean + emaAlpha * x
         let nextVar = (1 - emaAlpha) * prevVar + emaAlpha * (x - prevMean) * (x - nextMean)
         let n = count + 1

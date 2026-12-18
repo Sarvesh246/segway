@@ -7,13 +7,24 @@ struct GoogleTripClient: Sendable {
     private let transport: Transport
     var configured: Bool { !key.isEmpty && !key.hasPrefix("$(") }
 
-    init(key: String? = MapsConfiguration.key,
-         transport: @escaping Transport = { request in
-             let (data, response) = try await URLSession.shared.data(for: request)
-             return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
-         }) {
-        self.key = key?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        self.transport = transport
+    init(key: String? = MapsConfiguration.key, transport: Transport? = nil) {
+        let resolved = key?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.key = resolved
+        self.transport = transport ?? Self.gated(by: .shared, key: resolved)
+    }
+
+    /// Production requests pass through the shared quota gate.
+    private static func gated(by gate: NavigationQuotaGate, key: String) -> Transport {
+        { request in
+            let service: QuotaService = request.url?.host?.hasPrefix("places") == true ? .googlePlaces : .googleRoutes
+            let response = try await gate.execute(
+                service: service,
+                operation: request.url?.path ?? "",
+                normalizedInput: String(decoding: request.httpBody ?? Data(), as: UTF8.self),
+                credentialScope: key
+            ) { request }
+            return (response.data, response.statusCode)
+        }
     }
 
     private func request(_ url: String, fields: String, body: [String: Any]) throws -> URLRequest {

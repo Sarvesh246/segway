@@ -10,7 +10,7 @@ enum ChargeWindowCalculator {
     static func proposal(_ frame: PlanningFrame, evaluation: PlanEvaluation) throws -> ChargeWindowProposal? {
         guard let supply = frame.intent.supply else { return nil }
         let energy = frame.intent.energy
-        let battery = try PlanningBattery(energy)
+        let battery = try PlanningBattery(energy, credit: frame.prechargeWh)
         try validatePlanningDate(supply.availableFrom.value)
         try validatePlanningDate(supply.availableUntil.value)
         try validatePlanningNumber(supply.netWatts.value)
@@ -25,8 +25,10 @@ enum ChargeWindowCalculator {
               let charge = energy.chargePercent.value, evidence.value(initial).hasFreshPlanningValue else {
             throw PlanningSearchError.incomplete
         }
-        let need = max(0, reserve + costs - initial)
-        guard need > 0 else { return nil }
+        let shortfall = max(0, reserve + costs - initial - battery.chargeCredit)
+        guard shortfall > 0 else { return nil }
+        // The proposal replaces any earlier credit, so it covers the total amount to add.
+        let need = shortfall + battery.chargeCredit
         guard supply.availableFrom.hasFreshPlanningValue, supply.availableUntil.hasFreshPlanningValue,
               supply.netWatts.hasFreshPlanningValue, supply.ceilingPercent.hasFreshPlanningValue,
               let from = supply.availableFrom.value, let until = supply.availableUntil.value,

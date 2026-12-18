@@ -82,6 +82,7 @@ struct CockpitTelemetryCluster: View {
 
     let ride: CockpitRide
     let metric: Bool
+    @Environment(\.verticalSizeClass) private var verticalSize
 
     var body: some View {
         let speed = ride.data.telemetry.speedMPH.displayed(connected: ride.data.connected)
@@ -91,23 +92,34 @@ struct CockpitTelemetryCluster: View {
         VStack(alignment: .leading, spacing: S.xs) {
             HStack(alignment: .firstTextBaseline, spacing: S.xs) {
                 Text(displayedSpeed.live.map { $0.formatted(.number.precision(.fractionLength($0 > 0 && $0 < 1 ? 1 : 0))) } ?? "—")
-                    .font(F.instrument).monospacedDigit()
+                    .font(verticalSize == .compact ? DesignSystem.HUD.compactSpeed : DesignSystem.HUD.speed)
+                    .minimumScaleFactor(DesignSystem.HUD.fit)
+                    .lineLimit(1)
                     .foregroundStyle(speed.provenance.isStale ? P.staleText : P.textPrimary)
+                    .contentTransition(.numericText())
+                    .animation(DesignSystem.Motion.numeric, value: displayedSpeed.live.map { Int(($0 * 10).rounded()) })
                 Text(metric ? "KM/H" : "MPH")
                     .font(F.pill).foregroundStyle(P.textSecondary)
                 if let soc = charge.live {
                     Text("· \(soc, format: .number.precision(.fractionLength(0)))%")
                         .font(F.detail).monospacedDigit()
-                        .foregroundStyle(soc <= (ride.data.reserve.value ?? 20) ? P.critical : P.regen)
+                        .foregroundStyle(ride.data.reserve.value.map { soc <= $0 } == true ? P.critical : P.regen)
+                        .contentTransition(.numericText())
+                        .animation(DesignSystem.Motion.numeric, value: Int(soc.rounded()))
                 }
             }
             if ride.data.connected && speed.live == nil {
                 Text("Waiting for speed…").font(F.pill).foregroundStyle(P.caution)
             } else if charge.provenance.isStale {
-                Text("Battery offline").font(F.pill).foregroundStyle(P.staleText)
+                Text(charge.provenance.relativeStaleLabel()).font(F.pill).foregroundStyle(P.staleText)
             }
-            if ride.watts.live != nil {
-                CompactPowerBar(watts: ride.watts)
+            statusBadges
+            if let watts = ride.watts.live {
+                HStack(spacing: S.sm) {
+                    CompactPowerBar(watts: ride.watts)
+                    Text("\(watts, format: .number.precision(.fractionLength(0))) W")
+                        .font(F.pill).foregroundStyle(P.textSecondary)
+                }
             }
             if let stop = ride.stop {
                 stopPills(stop)
@@ -122,19 +134,55 @@ struct CockpitTelemetryCluster: View {
         .monospacedDigit()
     }
 
+    @ViewBuilder private var statusBadges: some View {
+        let mode = ride.data.telemetry.modeLabel.displayed(connected: ride.data.connected)
+        let heat = ride.thermal.live
+        if mode.value != nil || ride.offRoute || (heat != nil && heat != .normal) {
+            HStack(spacing: S.xs) {
+                if let name = mode.value {
+                    badge(name, mode.provenance.isStale ? P.staleText : P.textPrimary)
+                }
+                if ride.offRoute { badge("Off route", P.caution) }
+                if let heat, heat != .normal { badge(heat == .hot ? "Hot" : "Warm", heat == .hot ? P.critical : P.caution) }
+            }
+        }
+        if ride.offRoute, let reroute = ride.requestReroute, !ride.data.moving {
+            Button { reroute() } label: {
+                Label("Reroute", systemImage: "arrow.triangle.2.circlepath")
+                    .font(F.detail).foregroundStyle(P.powerDrawAccent).gloveTapTarget()
+            }
+        }
+    }
+
+    private func badge(_ text: String, _ tint: Color) -> some View {
+        Text(text).font(F.pill).foregroundStyle(tint)
+            .padding(.horizontal, S.sm).padding(.vertical, S.xs)
+            .background(P.surface2, in: M.capsule)
+    }
+
     @ViewBuilder private func stopPills(_ stop: CockpitStop) -> some View {
+        if let eta = stop.eta.value {
+            Text("ETA \(eta.formatted(date: .omitted, time: .shortened))")
+                .font(F.detail)
+                .foregroundStyle(stop.eta.provenance.isStale ? P.staleText : P.textPrimary)
+        }
         HStack(spacing: S.xs) {
             if let arrival = stop.arrivalPercent.value {
-                Text("Arr \(arrival, format: .number.precision(.fractionLength(0)))%")
+                Text("Arrive \(arrival, format: .number.precision(.fractionLength(0)))%")
                     .foregroundStyle(P.powerDrawAccent)
+                    .contentTransition(.numericText())
+                    .animation(DesignSystem.Motion.numeric, value: Int(arrival.rounded()))
             }
             if stop.roundTrip, let ret = stop.finalPercent.value {
-                Text("· Ret \(ret, format: .number.precision(.fractionLength(0)))%")
+                Text("· Home \(ret, format: .number.precision(.fractionLength(0)))%")
                     .foregroundStyle(P.regen)
+                    .contentTransition(.numericText())
+                    .animation(DesignSystem.Motion.numeric, value: Int(ret.rounded()))
             }
             if let buf = stop.bufferMinutes.value {
                 Text(buf == 0 ? "· On time" : (buf > 0 ? "· +\(buf)m" : "· \(buf)m"))
                     .foregroundStyle(buf < 0 ? P.critical : P.textSecondary)
+                    .contentTransition(.numericText())
             }
         }
         .font(F.pill)
@@ -163,6 +211,9 @@ private struct CompactPowerBar: View {
             .clipShape(DesignSystem.Metrics.capsule)
         }
         .frame(width: 132, height: S.sm)
+        .accessibilityElement()
+        .accessibilityLabel(draw ? "Power draw" : "Regenerating")
+        .accessibilityValue(value.map { "\(Int(abs($0).rounded())) watts" } ?? "Unavailable")
     }
 }
 
@@ -176,6 +227,7 @@ struct CockpitActionCluster: View {
     let onEndRoute: () -> Void
     let onNextStop: () -> Void
     @AppStorage("nav.audio.mode") private var audioModeRaw = VoiceGuidanceMode.full.rawValue
+    @Environment(\.verticalSizeClass) private var verticalSize
 
     private var audioMode: VoiceGuidanceMode {
         VoiceGuidanceMode(rawValue: audioModeRaw) ?? .full
@@ -183,39 +235,55 @@ struct CockpitActionCluster: View {
 
     var body: some View {
         let route = ride.stop != nil && ride.navigate != nil
-        VStack(spacing: S.sm) {
+        // Landscape has no room for one tall column of five 56 pt buttons.
+        if verticalSize == .compact {
+            HStack(alignment: .bottom, spacing: S.sm) {
+                VStack(spacing: S.sm) { voiceButtons(route) }
+                VStack(spacing: S.sm) { routeButtons(route) }
+            }
+        } else {
+            VStack(spacing: S.sm) {
+                voiceButtons(route)
+                routeButtons(route)
+            }
+        }
+    }
+
+    @ViewBuilder private func voiceButtons(_ route: Bool) -> some View {
             if route {
-                floatingButton(
-                    icon: audioMode.icon,
-                    tint: audioMode == .muted ? P.caution : P.powerDrawAccent,
-                    label: "Voice guidance: \(audioMode.label)",
-                    enabled: true
-                ) {
-                    let next: VoiceGuidanceMode = switch audioMode {
-                    case .full: .alertsOnly
-                    case .alertsOnly: .muted
-                    case .muted: .full
-                    }
-                    audioModeRaw = next.rawValue
-                    if next == .muted { ride.speechCoordinator.endRoute() }
+            floatingButton(
+                icon: audioMode.icon,
+                tint: audioMode == .muted ? P.caution : P.powerDrawAccent,
+                label: "Voice guidance: \(audioMode.label)",
+                enabled: true
+            ) {
+                let next: VoiceGuidanceMode = switch audioMode {
+                case .full: .alertsOnly
+                case .alertsOnly: .muted
+                case .muted: .full
                 }
-                if audioMode != .muted {
-                    floatingButton(icon: "arrow.counterclockwise", tint: P.textPrimary,
-                                   label: "Repeat instruction", enabled: true) {
-                        ride.speechCoordinator.repeatCurrentInstruction()
-                    }
+                audioModeRaw = next.rawValue
+                if next == .muted { ride.speechCoordinator.cancelCurrentSpeech() }
+            }
+            if audioMode != .muted {
+                floatingButton(icon: "arrow.counterclockwise", tint: P.textPrimary,
+                               label: "Repeat instruction", enabled: true) {
+                    ride.speechCoordinator.repeatCurrentInstruction()
                 }
             }
+        }
+    }
+
+    @ViewBuilder private func routeButtons(_ route: Bool) -> some View {
             floatingButton(icon: "location.fill", tint: ride.cameraController.isAutoFollowing ? P.textPrimary : P.powerDrawAccent,
-                           label: "Recenter", enabled: ride.showPosition, action: onRecenter)
-            if route && ride.hasNext {
-                floatingButton(icon: "forward.end.fill", tint: P.textPrimary,
-                               label: "Next stop", enabled: !ride.data.moving, action: onNextStop)
-            }
-            if route {
-                floatingButton(icon: "xmark.octagon.fill", tint: P.critical,
-                               label: "End route", enabled: !ride.data.moving, action: onEndRoute)
-            }
+                       label: "Recenter", enabled: ride.showPosition, action: onRecenter)
+        if route && ride.hasNext {
+            floatingButton(icon: "forward.end.fill", tint: P.textPrimary,
+                           label: "Next stop", enabled: !ride.data.moving, action: onNextStop)
+        }
+        if route {
+            floatingButton(icon: "xmark.octagon.fill", tint: P.critical,
+                           label: "End route", enabled: !ride.data.moving, action: onEndRoute)
         }
     }
 

@@ -65,11 +65,12 @@ struct EnergyPredictor: EnergyPredicting {
                         rate.provenance]
         var totalWh = 0.0
         for segment in segments {
-            guard let rise = segment.rise.value else { return .unavailable(reason: "Elevation profile incomplete") }
+            // A gap in terrain or forecast falls back to flat, calm and mild for that segment only.
+            let rise = segment.rise.value ?? 0
             let time = segment.departure.addingTimeInterval(segment.startFraction * legSeconds)
-            guard let weather = weather(at: time, in: trace.weather), let sample = weather.value else {
-                return .unavailable(reason: "Weather unavailable at segment departure")
-            }
+            let weather = weather(at: time, in: trace.weather)
+            let sample = weather?.value ?? WeatherSample(start: time, end: time, fetchedAt: time, source: .openMeteo,
+                                                         fahrenheit: 70, windMPH: 0, windFromDegrees: 0)
             let learned = learning?.multiplier(from: segment.from, to: segment.to, mode: mode)
             let seasonal = learning?.seasonalFactor(at: time, fahrenheit: sample.fahrenheit, mode: mode)
             let multiplier = positive(learned) ?? 1
@@ -80,7 +81,8 @@ struct EnergyPredictor: EnergyPredicting {
                                            learnedMultiplier: multiplier, seasonalFactor: cold,
                                            recoveryFraction: recovery, stops: segment.stops)
             totalWh += kernel.wattHours
-            evidence.append(contentsOf: [segment.rise.provenance, weather.provenance])
+            if segment.rise.value != nil { evidence.append(segment.rise.provenance) }
+            if let weather, weather.value != nil { evidence.append(weather.provenance) }
             if let learned, positive(learned) != nil { evidence.append(learned.provenance) }
             if let seasonal, positive(seasonal) != nil { evidence.append(seasonal.provenance) }
         }

@@ -60,7 +60,7 @@ struct NearbyScooters: View {
             }
         }
         .tint(P.powerDrawAccent)
-        .preferredColorScheme(.dark)
+        .obsidianSheetChrome()
     }
 
     private func row(_ device: DiscoveredScooter) -> some View {

@@ -75,6 +75,10 @@ struct GoogleMapBridgeView: UIViewRepresentable {
         var userPanned = false
         var didFinishTiles = false
         var layers: Layers?
+        var overlays: [GMSOverlay] = []
+        var timeout: Task<Void, Never>?
+        /// Only full maps report app-wide tile health; thumbnails come and go.
+        var reportsStatus = false
 
         func mapView(_ mapView: GMSMapView, didTap marker: GMSMarker) -> Bool {
             guard let id = marker.userData as? UUID, let select else { return false }
@@ -93,7 +97,8 @@ struct GoogleMapBridgeView: UIViewRepresentable {
         func mapViewDidFinishTileRendering(_ mapView: GMSMapView) {
             didFinishTiles = true
             tileErrorPill?.isHidden = true
-            MapsState.shared.tileStatus = .rendered
+            timeout?.cancel()
+            if reportsStatus { MapsState.shared.tileStatus = .rendered }
         }
     }
 
@@ -129,7 +134,8 @@ struct GoogleMapBridgeView: UIViewRepresentable {
         map.delegate = context.coordinator
         pin(map, inside: host)
         context.coordinator.map = map
-        MapsState.shared.tileStatus = .loading
+        context.coordinator.reportsStatus = interactive || riding
+        if context.coordinator.reportsStatus { MapsState.shared.tileStatus = .loading }
 
         let diag = overlayPill(
             "Loading Google Maps…",
@@ -138,13 +144,17 @@ struct GoogleMapBridgeView: UIViewRepresentable {
         diag.isHidden = !interactive && !riding
         context.coordinator.tileErrorPill = diag
         let coord = context.coordinator
-        Task { @MainActor [weak diag, weak coord] in
-            try? await Task.sleep(for: .seconds(6))
+        coord.timeout = Task { @MainActor [weak diag, weak coord] in
+            do { try await Task.sleep(for: .seconds(6)) } catch { return }
             guard let diag, let coord, !coord.didFinishTiles else { return }
             diag.isHidden = true
-            MapsState.shared.tileStatus = .timedOut
+            if coord.reportsStatus { MapsState.shared.tileStatus = .timedOut }
         }
         return host
+    }
+
+    static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
+        coordinator.timeout?.cancel()
     }
 
     private func pin(_ view: UIView, inside host: UIView) {
@@ -172,7 +182,8 @@ struct GoogleMapBridgeView: UIViewRepresentable {
         let recentered = state.recenter != recenter
         if recentered { state.userPanned = false }
         let autoFollow = cameraController?.isAutoFollowing ?? !state.userPanned
-        if camera.shouldMove(from: state.camera, recentered: recentered, tracking: tracking, following: autoFollow) {
+        // A fitted preview frames itself from its pins; moving the camera first would jump twice.
+        if !fitPins, camera.shouldMove(from: state.camera, recentered: recentered, tracking: tracking, following: autoFollow) {
             state.recenter = recenter
             let position = GMSCameraPosition(
                 target: camera.target.location, zoom: camera.zoom,
@@ -185,8 +196,10 @@ struct GoogleMapBridgeView: UIViewRepresentable {
         defer { updateRiderMarker(in: state, map: map) }
         guard state.layers != layers else { return }
         state.layers = layers
-        map.clear()
-        for envelope in layers.envelopes { draw(envelope, on: map) }
+        // Remove only route overlays so the rider marker doesn't flicker.
+        for overlay in state.overlays { overlay.map = nil }
+        state.overlays = []
+        for envelope in layers.envelopes { state.overlays += draw(envelope, on: map) }
         for segment in layers.segments {
             guard let path = path(segment.points) else { continue }
             let line = GMSPolyline(path: path)
@@ -194,6 +207,7 @@ struct GoogleMapBridgeView: UIViewRepresentable {
             line.strokeColor = UIColor(Self.gradeColor(segment.gradePercent))
             line.zIndex = 2
             line.map = map
+            state.overlays.append(line)
         }
         for rack in layers.racks where rack.coordinate.isValid {
             let marker = GMSMarker(position: rack.coordinate.location)
@@ -203,6 +217,7 @@ struct GoogleMapBridgeView: UIViewRepresentable {
             marker.icon = rack.isRack ? RideMap.rackIcon : RideMap.destinationIcon
             marker.groundAnchor = CGPoint(x: 0.5, y: 0.5)
             marker.map = map
+            state.overlays.append(marker)
         }
         if fitPins, let line = path(layers.fitPoints) {
             let bounds = GMSCoordinateBounds(path: line)

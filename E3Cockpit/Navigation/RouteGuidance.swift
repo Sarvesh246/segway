@@ -30,15 +30,8 @@ final class RouteGuidance {
             ride.predictedTrip = TripMetrics(arrival: last.arrival, energyWh: plan.totalEnergyWh,
                                              arrivalSoCPercent: last.remainingSoCPercent)
         }
-        let totalMeters = stages.reduce(0.0) { $0 + $1.ride.miles * EnergyPredictor.metersPerMile }
         let totalWh = plan.totalEnergyWh.value
-        var cumulative = 0.0
-        let profile: [(endMeters: Double, wh: Double)] = stages.compactMap { stage in
-            let segM = stage.ride.miles * EnergyPredictor.metersPerMile
-            cumulative += segM
-            guard let totalWh, totalMeters > 0 else { return nil }
-            return (endMeters: cumulative, wh: totalWh * (segM / totalMeters))
-        }
+        let profile = Self.energyProfile(stages, totalWh: totalWh)
         let returnWh = (stages.last?.stop.title == "Return to start" ? profile.last?.wh : nil)
         ride.routeEnergyProfile = .init(plannedRouteWh: totalWh, segmentProfile: profile, returnLegWh: returnWh,
                                         usableCapacityWh: usableCapacityWh, capacityProvenance: capacityProvenance)
@@ -46,6 +39,11 @@ final class RouteGuidance {
         self.plan = plan
         self.stages = stages
         index = 0; walking = false; returning = false; step = 0
+        ride.arrivedAtFinalStop = false
+        ride.requestReroute = replanHandler == nil ? nil : { [weak self] in
+            guard let self, let here = self.lastFix else { return }
+            self.triggerReplan(from: here, at: .now)
+        }
         progress = nil; lastFix = nil; offRouteCount = 0; lastReplanAt = nil; replanTask?.cancel()
         ride.navigate = { [weak self] action in
             switch action { case .end: self?.end(); case .next: self?.next() }
@@ -79,13 +77,21 @@ final class RouteGuidance {
         ride?.guidanceID = nil
         ride?.hasNext = false
         ride?.navigate = nil
+        ride?.requestReroute = nil
         ride?.camera = .unavailable(reason: "Tracking stopped")
     }
 
     private func next() {
-        guard stages.indices.contains(index + 1) else { return }
-        if walking && !returning && stages[index].back != nil { returning = true }
-        else { index += 1; walking = false; returning = false }
+        guard stages.indices.contains(index) else { return }
+        if walking && !returning && stages[index].back != nil {
+            returning = true
+        } else if stages.indices.contains(index + 1) {
+            index += 1; walking = false; returning = false
+            ride?.liveTracker?.activeLeg = index
+        } else {
+            return
+        }
+        ride?.speechCoordinator.beginLeg()
         progress = nil; lastFix = nil; step = 0; offRouteCount = 0; replanTask?.cancel()
         publish()
     }
@@ -95,9 +101,12 @@ final class RouteGuidance {
         lastFix = here
         let stage = stages[index]
         if here.distance(to: stage.rack) <= 18 {
-            if returning { next(); return }
+            if returning && stages.indices.contains(index + 1) { next(); return }
+            // The ride itself is complete once the last rack is reached.
+            if !returning && index == stages.count - 1 { ride?.arrivedAtFinalStop = true }
             if !walking && stage.walk != nil {
                 walking = true; step = 0; offRouteCount = 0
+                ride?.speechCoordinator.beginLeg()
                 ride?.stop?.reachedRack = .measured(true, at: date)
             }
         }
@@ -109,11 +118,17 @@ final class RouteGuidance {
             if path.steps.indices.contains(step), here.distance(to: path.steps[step].end) <= threshold {
                 step += 1
             }
-            if !walking, let progress, progress.deviationMeters > 40 {
-                offRouteCount += 1
-                if offRouteCount >= 2, lastReplanAt.map({ date.timeIntervalSince($0) >= 15 }) ?? true {
-                    triggerReplan(from: here, at: date)
+            // A turn passed between fixes must not freeze the instructions for the rest of the ride.
+            if let progress, progress.deviationMeters <= threshold {
+                while path.steps.indices.contains(step + 1),
+                      let atEnd = path.remainingFraction(atStepEnd: path.steps[step]),
+                      progress.remainingFraction < atEnd - 0.02 {
+                    step += 1
                 }
+            }
+            if !walking, let progress, progress.deviationMeters > 40 {
+                // Rerouting is a paid request, so the rider asks for it from the banner.
+                offRouteCount += 1
             } else {
                 offRouteCount = 0
             }
@@ -136,11 +151,13 @@ final class RouteGuidance {
                 )
             }
         }
+        ride?.offRoute = !walking && offRouteCount >= 2
         publish(now: date)
     }
 
     private func triggerReplan(from here: GeoCoordinate, at date: Date) {
-        guard let replanHandler, let planID = plan?.id, stages.indices.contains(index) else { return }
+        guard !walking, let replanHandler, let planID = plan?.id, stages.indices.contains(index),
+              lastReplanAt.map({ date.timeIntervalSince($0) >= 15 }) ?? true else { return }
         let targetIndex = index
         let targetStage = stages[targetIndex]
         lastReplanAt = date
@@ -151,11 +168,34 @@ final class RouteGuidance {
             guard let self, self.plan?.id == planID, self.ride?.guidanceID == planID,
                   self.stages.indices.contains(targetIndex) else { return }
             self.stages[targetIndex] = updated
+            self.rebuildEnergyProfile()
             if targetIndex == self.index && !self.walking {
                 self.progress = self.lastFix.flatMap { updated.ride.progress(at: $0) }
                 self.step = 0; self.offRouteCount = 0; self.publish()
                 self.ride?.speechCoordinator.handleRouteUpdated(firstInstruction: updated.ride.steps.first?.instruction)
             }
+        }
+    }
+
+    /// A new path changes leg lengths, so the live recalibration needs matching distances.
+    private func rebuildEnergyProfile() {
+        guard let ride, let profile = ride.routeEnergyProfile, let totalWh = profile.plannedRouteWh else { return }
+        let segments = Self.energyProfile(stages, totalWh: totalWh)
+        ride.routeEnergyProfile = .init(plannedRouteWh: totalWh, segmentProfile: segments,
+                                        returnLegWh: profile.returnLegWh,
+                                        usableCapacityWh: profile.usableCapacityWh,
+                                        capacityProvenance: profile.capacityProvenance)
+        ride.liveTracker?.replaceSegmentProfile(segments)
+    }
+
+    private static func energyProfile(_ stages: [TripEngine.Stage], totalWh: Double?) -> [(endMeters: Double, wh: Double)] {
+        let totalMeters = stages.reduce(0.0) { $0 + $1.ride.miles * EnergyPredictor.metersPerMile }
+        guard let totalWh, totalMeters > 0 else { return [] }
+        var cumulative = 0.0
+        return stages.map { stage in
+            let meters = stage.ride.miles * EnergyPredictor.metersPerMile
+            cumulative += meters
+            return (endMeters: cumulative, wh: totalWh * (meters / totalMeters))
         }
     }
 
@@ -182,8 +222,10 @@ final class RouteGuidance {
         }()
         let recal = ride.liveTracker?.recalibration
         let hasRecal = (recal?.completedSegments ?? 0) > 0
-        let arrivalPct = (hasRecal ? recal?.recalibratedArrivalSoC : nil) ?? visit.remainingSoCPercent
-        let finalPct = (hasRecal ? recal?.recalibratedFinalSoC : nil)
+        // Keep the planned figure whenever recalibration has nothing usable to replace it with.
+        let arrivalPct = (hasRecal ? recal?.recalibratedArrivalSoC : nil).flatMap { $0.value == nil ? nil : $0 }
+            ?? visit.remainingSoCPercent
+        let finalPct = (hasRecal ? recal?.recalibratedFinalSoC : nil).flatMap { $0.value == nil ? nil : $0 }
             ?? plan.visits.last?.remainingSoCPercent ?? .unavailable(reason: "No final estimate")
         ride.stop = CockpitStop(
             rack: .init(title: stage.rackName, coordinate: stage.rack, optionID: nil, isRack: stage.rackID != nil),
@@ -191,7 +233,7 @@ final class RouteGuidance {
             ride: rideLeg, walk: walk.map { leg($0, walk: true) },
             reachedRack: reached, eta: eta, arrivalPercent: arrivalPct,
             finalPercent: finalPct, roundTrip: stages.last?.rack == plan.origin, bufferMinutes: buffer)
-        ride.hasNext = stages.indices.contains(index + 1)
+        ride.hasNext = stages.indices.contains(index + 1) || (walking && !returning && stage.back != nil)
     }
 
     private func leg(_ path: TripEngine.Path, walk: Bool) -> CockpitStop.Leg {

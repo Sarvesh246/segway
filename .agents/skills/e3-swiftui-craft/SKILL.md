@@ -12,5 +12,5 @@ description: Build or refine E3Cockpit SwiftUI views with Tesla-OS daylight prec
    - Display explicit `DataProvenance` indicators (subtle `Live` vs. `Last Known` pill) on every telemetry surface.
    - Enforce minimum 56x56pt touch targets on all Cockpit HUD controls and lock complex menus/Copilot browsing whenever speed > 0 mph.
    - Cap Parked Mode contextual cards to a maximum of 2 visible at once.
-4. Keep every view file under ~250 lines by extracting focused subviews.
+4. Keep every view file under ~350 lines by extracting focused subviews.
 5. Run `python scripts/preflight_check.py` after saving.

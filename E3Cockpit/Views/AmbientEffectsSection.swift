@@ -22,6 +22,7 @@ struct AmbientEffectsSection: View {
     @State private var outcome: AmbientWriteOutcome?
     @State private var controlNote: String?
     @State private var outcomeToken = 0
+    @State private var selectionTick = 0
     @State private var debounceTask: Task<Void, Never>?
     @State private var waitSeconds = 0
 
@@ -44,11 +45,17 @@ struct AmbientEffectsSection: View {
                 if ambient.enabled.live != nil {
                     Toggle("Deck ambient lights", isOn: Binding(get: { masterOn }, set: { toggleMaster($0) }))
                         .tint(P.regen)
-                        .disabled(ride.data.moving || isTogglingMaster || isApplying || applyAmbientEnabled == nil)
+                        .disabled(!ride.data.stopped || isTogglingMaster || isApplying || applyAmbientEnabled == nil)
                 } else {
                     Text("Reading deck lights…").font(F.pill).foregroundStyle(P.textSecondary)
                 }
-                if isTogglingMaster || isTogglingTail { ProgressView("Checking lights…") }
+                if isTogglingMaster || isTogglingTail {
+                    HStack(spacing: S.sm) {
+                        ObsidianInlineProgressRing(size: 13)
+                        Text("Updating lights…").font(F.pill).foregroundStyle(P.textSecondary)
+                    }
+                    .transition(.opacity)
+                }
                 if let controlNote { Text(controlNote).font(F.pill).foregroundStyle(P.textSecondary) }
 
                 if ride.data.telemetry.tailLightMode.live != nil {
@@ -59,7 +66,7 @@ struct AmbientEffectsSection: View {
                         ForEach(TailLightMode.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.segmented)
-                    .disabled(ride.data.moving || isTogglingTail || applyTailLightMode == nil)
+                    .disabled(!ride.data.stopped || isTogglingTail || applyTailLightMode == nil)
                 }
 
                 if masterOn {
@@ -67,7 +74,7 @@ struct AmbientEffectsSection: View {
                         ForEach(RideMode.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
                     }
                     .pickerStyle(.segmented)
-                    .disabled(isApplying)
+                    .disabled(isApplying || !ride.data.stopped)
                     .onChange(of: selectedMode) {
                         debounceTask?.cancel()
                         outcome = nil
@@ -97,7 +104,12 @@ struct AmbientEffectsSection: View {
                 .font(F.pill).foregroundStyle(P.textSecondary)
         }
         .cockpitCard()
-        .cockpitHaptic(trigger: outcomeToken)
+        .animation(DesignSystem.Motion.snappy, value: masterOn)
+        .animation(DesignSystem.Motion.snappy, value: isTogglingMaster)
+        .animation(DesignSystem.Motion.snappy, value: isTogglingTail)
+        .cockpitHaptic(DesignSystem.Haptics.selection, trigger: outcomeToken)
+        .cockpitHaptic(DesignSystem.Haptics.selection, trigger: selectionTick)
+        .cockpitHaptic(DesignSystem.Haptics.selection, trigger: selectedMode)
         .onDisappear { if !isApplying { debounceTask?.cancel() } }
         .task(id: outcomeToken) {
             guard let cooldownRemaining else { return }
@@ -135,14 +147,15 @@ struct AmbientEffectsSection: View {
             .background(active ? P.surface2 : P.canvas.opacity(0.4), in: RoundedRectangle(cornerRadius: M.controlRadius))
         }
         .buttonStyle(.plain)
-        .disabled(isApplying || waitSeconds > 0 || currentModeEffect == nil || ride.data.moving)
+        .disabled(isApplying || waitSeconds > 0 || currentModeEffect == nil || !ride.data.stopped)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private func swatchColor(_ effect: AmbientEffect) -> Color {
         switch effect {
         case .breathing: P.powerDrawAccent
         case .flowing: P.regen
-        case .rainbow: P.caution
+        case .rainbow: P.powerDraw
         }
     }
 
@@ -150,7 +163,7 @@ struct AmbientEffectsSection: View {
         switch outcome {
         case .confirmed(let effect, _): ("\(selectedMode.rawValue.capitalized) lights set to \(effect.label).", P.regen)
         case .skippedUnchanged: ("Already set to \(selectedEffect.label).", P.textSecondary)
-        case .skippedCooldown: nil
+        case .skippedCooldown(let seconds): ("Lights can change again in \(Int(ceil(seconds)))s.", P.textSecondary)
         case .skippedDuplicate: ("Update already in progress.", P.caution)
         case .blockedMovingOrStaleSpeed: ("Park at 0 mph before changing lights.", P.caution)
         case .blockedDisconnected: ("Connect to your E3 Pro first.", P.textSecondary)
@@ -167,6 +180,7 @@ struct AmbientEffectsSection: View {
 
     private func toggleMaster(_ enabled: Bool) {
         guard let applyAmbientEnabled, !isTogglingMaster else { return }
+        selectionTick += 1
         isTogglingMaster = true
         Task {
             let res = await applyAmbientEnabled(enabled)
@@ -178,6 +192,7 @@ struct AmbientEffectsSection: View {
 
     private func setTailLight(_ mode: TailLightMode) {
         guard let applyTailLightMode, !isTogglingTail else { return }
+        selectionTick += 1
         isTogglingTail = true
         Task {
             let res = await applyTailLightMode(mode)
@@ -201,7 +216,7 @@ struct AmbientEffectsSection: View {
         debounceTask?.cancel()
         debounceTask = Task {
             try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled, selectedMode == mode, connected, masterOn, !ride.data.moving else { return }
+            guard !Task.isCancelled, selectedMode == mode, connected, masterOn, ride.data.stopped else { return }
             await apply(effect: effect, mode: mode)
         }
     }

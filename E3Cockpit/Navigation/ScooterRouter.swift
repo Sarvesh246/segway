@@ -36,13 +36,9 @@ actor ScooterRouter: ScooterRouting {
         }
 
         let now = clock()
-        var isWalkFallback = false
-        var accessRoutes = try await fetchRoutes(from: query.origin, to: query.rack.coordinate, mode: "BICYCLE", kind: .bicycle, now: now)
-        if accessRoutes.isEmpty {
-            isWalkFallback = true
-            accessRoutes = try await fetchRoutes(from: query.origin, to: query.rack.coordinate, mode: "WALK", kind: .walk, now: now)
-            if accessRoutes.isEmpty { throw NavigationFailure.noRoute }
-        }
+        // Cycling only: a walking path must never be offered as a scooter route.
+        let accessRoutes = try await fetchRoutes(from: query.origin, to: query.rack.coordinate, mode: "BICYCLE", kind: .bicycle, now: now)
+        if accessRoutes.isEmpty { throw NavigationFailure.noRoute }
 
         let fastestWalk: RouteLeg?
         if query.rack.coordinate == query.entrance {
@@ -55,15 +51,15 @@ actor ScooterRouter: ScooterRouting {
             fastestWalk = best.leg
         }
 
-        let weatherWindow: WeatherWindow? = isWalkFallback ? nil : (try await weatherProvider.weather(at: query.origin))
+        // Missing conditions cost the energy estimate, never the route itself.
+        let weatherWindow = try? await weatherProvider.weather(at: query.origin)
         var candidates: [(index: Int, access: RouteLeg, walk: RouteLeg?, energy: EnergyReport?,
                           totalSeconds: P3<Double>, totalMeters: P3<Double>, wh: Double?)] = []
 
         for (idx, item) in accessRoutes.enumerated() {
             try Task.checkCancellation()
             var report: EnergyReport?
-            if !isWalkFallback, let weatherWindow {
-                let stations = try await elevationProvider.profile(polyline: item.leg.points)
+            if let weatherWindow, let stations = try? await elevationProvider.profile(polyline: item.leg.points) {
                 let trace = RideTrace(
                     stations: stations,
                     meters: item.leg.meters,
@@ -80,7 +76,7 @@ actor ScooterRouter: ScooterRouting {
             let totalSec = combineSum(accessSec, fastestWalk?.seconds)
             let totalMet = combineSum(item.leg.meters, fastestWalk?.meters)
             let wh: Double? = {
-                guard !isWalkFallback, let sel = report?.selected, case .estimated = sel.provenance,
+                guard let sel = report?.selected, case .estimated = sel.provenance,
                       let val = sel.value?.wh.value, case .estimated = sel.value?.wh.provenance else { return nil }
                 return val
             }()
@@ -103,7 +99,7 @@ actor ScooterRouter: ScooterRouting {
             return $0.index < $1.index
         }?.index
 
-        let allEnergyValid = !isWalkFallback && candidates.allSatisfy { $0.wh != nil }
+        let allEnergyValid = candidates.allSatisfy { $0.wh != nil }
         let efficientIdx: Int? = allEnergyValid ? candidates.min {
             let e0 = $0.wh ?? .infinity, e1 = $1.wh ?? .infinity
             if e0 != e1 { return e0 < e1 }
@@ -123,7 +119,7 @@ actor ScooterRouter: ScooterRouting {
             if c.index == shortestIdx { ranks.insert(.shortest) }
             if c.index == efficientIdx { ranks.insert(.mostEnergyEfficient) }
             let deltaSec = subtract(c.totalSeconds, fastestSec)
-            let deltaPts = isWalkFallback ? .unavailable(reason: "Walking fallback") : subtract(c.energy?.selected.value?.batteryPoints, fastestPts)
+            let deltaPts = subtract(c.energy?.selected.value?.batteryPoints, fastestPts)
             return RouteChoice(
                 rack: query.rack, access: c.access, walk: c.walk, energy: c.energy, ranks: ranks,
                 totalSeconds: c.totalSeconds, totalMeters: c.totalMeters,

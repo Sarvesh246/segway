@@ -30,7 +30,8 @@ struct ParkedRangeDisclosure: View {
                         Text("\(band.realistic * factor, format: .number.precision(.fractionLength(1))) \(unit)")
                             .font(F.reading)
                             .foregroundStyle(data.range.provenance.tint)
-                            .transaction { $0.animation = nil }
+                            .contentTransition(.numericText())
+                            .animation(animation == nil ? nil : DesignSystem.Motion.numeric, value: (band.realistic * factor * 10).rounded())
                         Image(systemName: expanded ? "chevron.up" : "chevron.down")
                             .font(F.pill)
                             .foregroundStyle(P.textSecondary)
@@ -48,10 +49,10 @@ struct ParkedRangeDisclosure: View {
                         bandColumn("Optimistic", band.optimistic)
                     }
                     if let reserve = data.reserve.value {
-                        Text("Reserve floor \(reserve, format: .number.precision(.fractionLength(0)))% · \(unit)")
+                        Text("Keeps \(reserve, format: .number.precision(.fractionLength(0)))% battery in reserve")
                             .font(F.pill)
                             .foregroundStyle(P.textSecondary)
-                            .transaction { $0.animation = nil }
+                            .contentTransition(.numericText())
                     }
                 }
             }
@@ -59,6 +60,18 @@ struct ParkedRangeDisclosure: View {
             .padding(.vertical, S.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(P.surface1, in: RoundedRectangle(cornerRadius: M.cardRadius))
+        } else if let band = data.lastRange.value {
+            HStack(spacing: S.sm) {
+                Text("Last known range").font(F.detail)
+                Spacer()
+                Text("\(band.realistic * factor, format: .number.precision(.fractionLength(0))) \(unit)")
+                    .font(F.reading)
+            }
+            .foregroundStyle(P.staleText)
+            .padding(.horizontal, S.lg)
+            .frame(maxWidth: .infinity, minHeight: M.minimumTouchTarget)
+            .background(P.surface1, in: RoundedRectangle(cornerRadius: M.cardRadius))
+            .accessibilityElement(children: .combine)
         }
     }
 
@@ -68,7 +81,8 @@ struct ParkedRangeDisclosure: View {
             Text("\(miles * factor, format: .number.precision(.fractionLength(1))) \(unit)")
                 .font(F.detail.bold())
                 .foregroundStyle(P.textPrimary)
-                .transaction { $0.animation = nil }
+                .contentTransition(.numericText())
+                .animation(animation == nil ? nil : DesignSystem.Motion.numeric, value: (miles * factor * 10).rounded())
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

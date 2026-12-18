@@ -13,12 +13,15 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
     private var update: ((GeoCoordinate, Date, Double, Double) -> Void)?
     private var failure: (() -> Void)?
     var onHeading: ((Double) -> Void)?
+    /// Off for passive map browsing, which must not keep GPS running in the background.
+    var backgroundUpdates = true
     private var lastDelivered: Date?
     private var pending: CheckedContinuation<GeoCoordinate, Error>?
     private var expiry: Task<Void, Never>?
     private var timeout: Task<Void, Never>?
 
     var authorizationStatus: CLAuthorizationStatus { location.authorizationStatus }
+    var allowsBackgroundLocationUpdates: Bool { location.allowsBackgroundLocationUpdates }
     var isDenied: Bool {
         authorizationStatus == .denied || authorizationStatus == .restricted
     }
@@ -53,8 +56,8 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
                     update(point(fix), fix.timestamp, fix.course, fix.horizontalAccuracy)
                     expire(after: fix.timestamp)
                 }
-                location.allowsBackgroundLocationUpdates = true
-                location.pausesLocationUpdatesAutomatically = false
+                location.allowsBackgroundLocationUpdates = backgroundUpdates
+                location.pausesLocationUpdatesAutomatically = !backgroundUpdates
                 manager.startUpdatingLocation()
                 if CLLocationManager.headingAvailable() {
                     manager.headingFilter = 3
@@ -81,7 +84,11 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
         onHeading?(heading)
     }
 
-    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) { fail() }
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        // A momentary lack of a fix recovers by itself; the 30 s expiry covers real loss.
+        if (error as? CLError)?.code == .locationUnknown, update != nil { return }
+        fail()
+    }
 
     static func valid(_ fix: CLLocation) -> Bool {
         fix.horizontalAccuracy >= 0 && fix.horizontalAccuracy <= 50 &&
@@ -125,6 +132,9 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
         self.update = update
         self.failure = failure
         if update == nil {
+            timeout?.cancel()
+            pending?.resume(throwing: CancellationError())
+            pending = nil
             location.allowsBackgroundLocationUpdates = false
             location.pausesLocationUpdatesAutomatically = true
             location.stopUpdatingLocation()

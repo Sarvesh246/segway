@@ -16,6 +16,11 @@ actor ScooterBLEActor {
     var gate: BLECommandGate?
     var closing: UUID?
     var disconnectCommand: Task<Void, Never>?
+    var closingTimer: Task<Void, Never>?
+    /// Called once when the scooter acknowledges the new password, before AUTH completes.
+    var passwordAccepted: (@Sendable () -> Void)?
+    var flashWrites: [UInt8: ContinuousClock.Instant] = [:]
+    var heldVectorCapture: HardwareVectorRecord?
     var transition: UUID?
     var linkWaiter: CheckedContinuation<Void, any Error>?
     var linkTimer: Task<Void, Never>?
@@ -34,7 +39,10 @@ actor ScooterBLEActor {
     var inFlight: BLEInFlightRequest?
     var consecutiveReadTimeouts = 0
     var signalDegraded = false
+    var isPollingPaused = false
     var cancelledIDs: Set<UUID> = []
+    var lastVectorCapture: HardwareVectorRecord?
+    private var pendingTXCapture: (board: UInt8, reg: UInt8, challenge: Data, counter: UInt16, nonce: Data, plain: Data, wire: Data)?
 
     init(link: any GATTLink, registers: RegisterMap,
          now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
@@ -50,12 +58,15 @@ actor ScooterBLEActor {
     func authenticate(_ initial: Frame, session: UUID) async throws {
         guard self.session == session, transition == session, handshake.state == .awaitingPreComm,
               initial.opcode == .preComm, inFlight == nil, queue.isEmpty else { throw BLEError.notReady }
+        assembler.reset()
         var next: Frame? = initial
         while let request = next {
             let opened = try await enqueue(request)
             try Task.checkCancellation()
             guard self.session == session else { throw BLEError.disconnected }
+            let settingPassword = handshake.state == .awaitingSetPwd
             next = try handshake.accept(codec.parse(opened.plain), counter: opened.counter)
+            if settingPassword && handshake.state == .awaitingAuth { passwordAccepted?() }
         }
     }
 
@@ -89,9 +100,13 @@ actor ScooterBLEActor {
                 pending.wait.resume(throwing: AmbientDispatchError.movingOrStaleSpeed)
                 pumpQueue(); return
             }
-            if pending.request.isAmbientEffectWrite, latest.ambient.enabled.live != true {
-                pending.wait.resume(throwing: AmbientDispatchError.masterDisabled)
-                pumpQueue(); return
+            if pending.request.isAmbientEffectWrite {
+                if latest.ambient.enabled.live != true {
+                    pending.wait.resume(throwing: AmbientDispatchError.masterDisabled)
+                    pumpQueue(); return
+                }
+                // Start the flash-wear cooldown only for a write that is really going out.
+                ambientCooldown.reserve(at: Date())
             }
         }
         let timeoutMs = signalDegraded ? 3000 : 1500
@@ -111,7 +126,15 @@ actor ScooterBLEActor {
                 guard nonceDomains.insert(domain).inserted else { throw CryptoError.replay }
                 currentNonceDomain = domain
             }
-            let wire = try crypto.seal(codec.build(pending.request), using: context, counter: counter)
+            let plain = codec.build(pending.request)
+            let wire = try crypto.seal(plain, using: context, counter: counter)
+            if handshake.state == .ready, pending.request.opcode == .read,
+               case let .sn(_, challenge) = context,
+               let nonce = try? crypto.nonce(counter: counter, challenge: challenge) {
+                pendingTXCapture = (pending.request.destination, pending.request.index, challenge, counter, nonce, plain, wire)
+            } else {
+                pendingTXCapture = nil
+            }
             inFlight?.chunks = try codec.fragments(wire, maxWriteBytes: maxWriteBytes)[...]
             advanceWrite(session)
         } catch { invalidateSession(error) }
@@ -163,6 +186,10 @@ actor ScooterBLEActor {
             advanceWrite(session)
         case .writeFailed:
             guard let current = inFlight else { return }
+            if (isPollingPaused && current.pending.request.opcode == .read) || cancelledIDs.contains(current.pending.id) {
+                finishInFlight(current.pending.id, result: .failure(CancellationError()))
+                return
+            }
             if handshake.state == .ready {
                 consecutiveReadTimeouts += 1
                 if consecutiveReadTimeouts >= 2 { signalDegraded = true }
@@ -179,6 +206,8 @@ actor ScooterBLEActor {
     }
 
     private func receive(_ bytes: Data, session: UUID) {
+        // Bytes left over from an earlier link must not reach the assembler.
+        guard handshake.state != .idle else { return }
         do {
             for wire in try assembler.append(bytes) {
                 guard inFlight != nil || handshake.state == .ready else { continue }
@@ -202,7 +231,32 @@ actor ScooterBLEActor {
                 guard let current = inFlight, current.reply == nil,
                       current.chunks.isEmpty || (current.dispatching && current.chunks.count == 1),
                       current.pending.request.matchesReply(frame) else { continue }
-                if handshake.state == .ready { try handshake.commitReadRX(opened.counter) }
+                if handshake.state == .ready {
+                    try handshake.commitReadRX(opened.counter)
+                    if let txCap = pendingTXCapture,
+                       current.pending.request.opcode == .read,
+                       current.pending.request.destination == txCap.board,
+                       current.pending.request.index == txCap.reg,
+                       case let .sn(_, challenge)? = try? handshake.context(),
+                       let rxNonce = try? crypto.nonce(counter: opened.counter, challenge: challenge) {
+                        lastVectorCapture = HardwareVectorRecord(
+                            board: txCap.board,
+                            register: txCap.reg,
+                            challengeHex: txCap.challenge.map { String(format: "%02x", $0) }.joined(),
+                            txCounter: txCap.counter,
+                            txNonceHex: txCap.nonce.map { String(format: "%02x", $0) }.joined(),
+                            plaintextTxHex: txCap.plain.map { String(format: "%02x", $0) }.joined(),
+                            encryptedTxHex: txCap.wire.map { String(format: "%02x", $0) }.joined(),
+                            txMacHex: txCap.wire.suffix(6).prefix(4).map { String(format: "%02x", $0) }.joined(),
+                            rxCounter: opened.counter,
+                            rxNonceHex: rxNonce.map { String(format: "%02x", $0) }.joined(),
+                            decryptedRxHex: opened.plain.map { String(format: "%02x", $0) }.joined(),
+                            encryptedRxHex: wire.map { String(format: "%02x", $0) }.joined(),
+                            rxMacHex: wire.suffix(6).prefix(4).map { String(format: "%02x", $0) }.joined()
+                        )
+                        pendingTXCapture = nil
+                    }
+                }
                 inFlight?.reply = opened
                 advanceWrite(session)
             }

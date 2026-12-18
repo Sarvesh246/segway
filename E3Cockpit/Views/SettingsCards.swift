@@ -27,6 +27,7 @@ struct QuickJumpStrip: View {
                             .padding(.vertical, S.sm)
                             .background(P.surface1, in: M.capsule)
                             .overlay(M.capsule.strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
+                            .gloveTapTarget()
                     }
                     .buttonStyle(.plain)
                 }
@@ -75,6 +76,16 @@ struct SettingsConnectionCard: View {
                 Text("Use your pairing link or QR code. You can explore maps without pairing.")
                     .drawerNote()
             }
+            if appState.isReleasePaused, let until = appState.releasePauseUntil {
+                HStack {
+                    (Text("Paused for Segway Mobility · ") + Text(timerInterval: Date()...max(Date(), until), countsDown: true))
+                        .font(F.pill).foregroundStyle(P.caution)
+                    Spacer()
+                    Button { Task { await appState.resumeFromSegwayPause() } } label: {
+                        Text("Resume now").font(F.detail).foregroundStyle(P.powerDrawAccent).gloveTapTarget()
+                    }
+                }
+            }
             HStack(spacing: S.sm) {
                 if appState.isBLEConnected {
                     Button {
@@ -103,16 +114,6 @@ struct SettingsConnectionCard: View {
                 .disabled(appState.bleManager.isConnecting || appState.isBLEConnected)
                 .accessibilityLabel("Update pairing link or QR")
             }
-            Button {
-                appState.activeDrawer = .developer
-            } label: {
-                HStack {
-                    Label("Advanced diagnostics", systemImage: "wrench.and.screwdriver")
-                    Spacer()
-                    Image(systemName: "chevron.right").foregroundStyle(P.textSecondary)
-                }
-                .gloveTapTarget()
-            }
             if let err = appState.lastBLEError {
                 Text(err).font(F.pill).foregroundStyle(P.caution)
             }
@@ -127,20 +128,36 @@ struct SettingsIntegrationsCard: View {
     private typealias F = DesignSystem.Typography
     private typealias M = DesignSystem.Metrics
 
-    @State private var maps = MapsState.shared
+    @AppStorage("ble.proximityUnlock") private var proximityUnlockEnabled = false
+    @AppStorage("ble.proximityDistance") private var proximityDistance = 1.0
     @State private var geminiKey = ""
     @State private var geminiSaved = false
     @State private var saveFailed = false
-    @State private var hasKey = (try? KeychainCredentialStore.shared.string(for: .geminiAPIKey)) != nil
+    @State private var maskedKey: String? = {
+        guard let stored = try? KeychainCredentialStore.shared.string(for: .geminiAPIKey), !stored.isEmpty else { return nil }
+        return Self.mask(stored)
+    }()
+    private var hasKey: Bool { maskedKey != nil }
     private var trimmed: String { geminiKey.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private static func mask(_ key: String) -> String {
+        let prefix = String(key.prefix(4))
+        return "\(prefix)••••••"
+    }
 
     private func saveKey(remove: Bool = false) {
         guard remove || !trimmed.isEmpty else { return }
         do {
-            if remove { try KeychainCredentialStore.shared.delete(.geminiAPIKey) }
-            else { try KeychainCredentialStore.shared.setString(trimmed, for: .geminiAPIKey) }
-            hasKey = !remove
-            geminiSaved = true
+            if remove {
+                try KeychainCredentialStore.shared.delete(.geminiAPIKey)
+                maskedKey = nil
+                geminiSaved = false
+            } else {
+                try KeychainCredentialStore.shared.setString(trimmed, for: .geminiAPIKey)
+                maskedKey = Self.mask(trimmed)
+                geminiKey = ""
+                geminiSaved = true
+            }
             saveFailed = false
         } catch {
             geminiSaved = false
@@ -150,19 +167,28 @@ struct SettingsIntegrationsCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: S.md) {
-            Label("Maps & Copilot", systemImage: "map").font(F.reading)
-            Picker("Map Provider", selection: $maps.provider) {
-                Text("Apple Maps (Default)").tag(MapProvider.apple)
-                Text("Google Maps").tag(MapProvider.google)
+            Label("Copilot & unlock", systemImage: "waveform").font(F.reading)
+            Text("Optional. With a Gemini key, your questions and the details needed to answer them (battery, location, trips) are sent to Google. Without one, Copilot stays on this iPhone.")
+                .drawerNote()
+
+            if let maskedKey {
+                HStack(spacing: S.xs) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(P.regen)
+                    Text("Saved in Keychain").font(F.pill).foregroundStyle(P.regen)
+                    Spacer()
+                    Text(maskedKey).font(F.pill.monospacedDigit()).foregroundStyle(P.textSecondary)
+                }
             }
-            .pickerStyle(.segmented)
 
             SecureField(hasKey ? "Replace saved Gemini key" : "Optional Gemini API key", text: $geminiKey)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .padding(S.md).background(P.surface2, in: RoundedRectangle(cornerRadius: M.controlRadius))
                 .privacySensitive()
                 .onSubmit { saveKey() }
-                .onChange(of: geminiKey) { _, _ in geminiSaved = false; saveFailed = false }
+                .onChange(of: geminiKey) { _, new in
+                    if !new.isEmpty { geminiSaved = false }
+                    saveFailed = false
+                }
             HStack {
                 Button("Save key") { saveKey() }
                     .foregroundStyle(P.powerDrawAccent).gloveTapTarget().disabled(trimmed.isEmpty)
@@ -177,7 +203,23 @@ struct SettingsIntegrationsCard: View {
             if saveFailed {
                 Text("Couldn’t update the key. Unlock your phone and try again.").drawerNote()
             } else if geminiSaved && hasKey {
-                Text("Gemini key saved in Keychain.").drawerNote()
+                Text("Gemini key saved. Copilot uses it for your next question.").drawerNote()
+            }
+
+            Divider()
+            Toggle("Proximity Unlock", isOn: $proximityUnlockEnabled)
+                .tint(P.regen)
+            if proximityUnlockEnabled {
+                Label("Unlocks from Bluetooth signal strength, which is only a rough distance guess. Walls and pockets can fool it, so don’t rely on it where someone could take the scooter. Works only while Segway + is open.",
+                      systemImage: "exclamationmark.shield")
+                    .font(F.pill).foregroundStyle(P.caution)
+                HStack {
+                    Text("Unlock range")
+                    Spacer()
+                    Text("\(proximityDistance, format: .number.precision(.fractionLength(1))) m")
+                        .foregroundStyle(P.textSecondary)
+                }
+                Slider(value: $proximityDistance, in: 0.5...5.0, step: 0.5) { Text("Unlock range") }
             }
         }
         .cockpitCard()

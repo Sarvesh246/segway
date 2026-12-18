@@ -6,6 +6,11 @@ extension TripEngine.Path {
         let remainingFraction: Double
     }
 
+    /// Fraction of the path remaining at a step's end, used to notice skipped turns.
+    func remainingFraction(atStepEnd step: Step) -> Double? {
+        progress(at: step.end)?.remainingFraction
+    }
+
     /// Project onto each short route segment in a local east/north plane.
     /// Scale the resulting fraction by the provider's distance and duration.
     func progress(at fix: GeoCoordinate) -> Progress? {

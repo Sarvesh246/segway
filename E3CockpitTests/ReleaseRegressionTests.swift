@@ -55,7 +55,7 @@ final class ReleaseRegressionTests: XCTestCase {
             try await render(ParkedDashboardView(send: { _ in }, openCockpit: {}), size, "Parked")
             try await render(CockpitHUDView(ride: ride, exit: {}), size, "Cockpit")
         }
-        let store = try ModelContainer(for: IntelligenceProfile.self, TripTemplate.self, ParkingSpot.self,
+        let store = try ModelContainer(for: IntelligenceProfile.self, TripTemplate.self, ParkingSpot.self, TripRecord.self,
                                        configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let phone = CGSize(width: 390, height: 760)
         try await render(ParkedDashboardView(send: { _ in }, openCockpit: {})
@@ -72,7 +72,7 @@ final class ReleaseRegressionTests: XCTestCase {
         try await render(ScooterMapView(ride: mapPreview).modelContainer(store), phone, "Campus")
         try await render(ScooterMapView(ride: mapPreview).modelContainer(store),
                          CGSize(width: 760, height: 320), "OverviewLandscape")
-        try await render(DestinationSearch(ride: mapPreview), phone, "Search")
+        try await render(DestinationSearch(ride: mapPreview).modelContainer(store), phone, "Search")
         let origin = try XCTUnwrap(mapPreview.riderPosition)
         let corner = origin.offset(meters: 350, bearingDegrees: 0)
         let end = corner.offset(meters: 400, bearingDegrees: 90)

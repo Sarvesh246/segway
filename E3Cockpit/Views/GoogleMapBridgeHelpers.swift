@@ -18,11 +18,11 @@ extension GoogleMapBridgeView {
         return value < 0 ? DesignSystem.Palette.regen : DesignSystem.Palette.powerDrawAccent
     }
 
-    func draw(_ envelope: ReachabilityEnvelope, on map: GMSMapView) {
+    func draw(_ envelope: ReachabilityEnvelope, on map: GMSMapView) -> [GMSOverlay] {
         typealias P = DesignSystem.Palette
         typealias D = DesignSystem.Dashboard
         guard let points = envelope.boundary.value, points.count >= 3,
-              let first = points.first, let ring = path(points) else { return }
+              let first = points.first, let ring = path(points) else { return [] }
         if points.last != first { ring.add(first.location) }
         let area = GMSPolygon(path: ring)
         area.fillColor = UIColor(D.reachFill)
@@ -42,6 +42,7 @@ extension GoogleMapBridgeView {
             )
         }
         edge.map = map
+        return [area, edge]
     }
 
     func path(_ points: [GeoCoordinate]) -> GMSMutablePath? {

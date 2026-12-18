@@ -73,6 +73,8 @@ enum DesignSystem {
     enum Motion {
         static let disclosure = Animation.smooth(duration: 0.24)
         static let navigation = Animation.smooth(duration: 0.30)
+        static let snappy = Animation.snappy(duration: 0.25)
+        static let numeric = Animation.snappy(duration: 0.2)
     }
 
     enum HUD {
@@ -98,6 +100,10 @@ enum DesignSystem {
     enum Haptics {
         static let selection = SensoryFeedback.selection
         static let confirmation = SensoryFeedback.impact(weight: .light, intensity: 0.5)
+        static let impact = SensoryFeedback.impact(weight: .medium)
+        static let success = SensoryFeedback.success
+        static let warning = SensoryFeedback.warning
+        static let error = SensoryFeedback.error
     }
 }
 
@@ -109,6 +115,22 @@ extension DataProvenance {
         case .stale(let date):
             return "Last Known · " + date.formatted(date: .abbreviated, time: .shortened)
         case .unavailable: return "Unavailable"
+        }
+    }
+
+    func relativeStaleLabel(now: Date = .now) -> String {
+        guard case .stale(let date) = self else { return label }
+        let seconds = max(0, now.timeIntervalSince(date))
+        if seconds < 60 { return "Last seen just now" }
+        if seconds < 3_600 { return "Last seen \(Int(seconds / 60))m ago" }
+        if seconds < 86_400 { return "Last seen \(Int(seconds / 3_600))h ago" }
+        return "Last seen " + date.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    var shouldDisplayPill: Bool {
+        switch self {
+        case .measured, .unavailable: return false
+        case .estimated, .stale: return true
         }
     }
 
@@ -169,17 +191,29 @@ extension View {
     }
 
     func provenancePill(for source: DataProvenance) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: DesignSystem.Spacing.sm) {
+        Group {
+            if source.shouldDisplayPill {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: DesignSystem.Spacing.sm) {
+                        self
+                        ProvenancePill(source: source)
+                    }
+                    VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
+                        self
+                        ProvenancePill(source: source)
+                    }
+                }
+            } else {
                 self
-                ProvenancePill(source: source)
-            }
-            VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-                self
-                ProvenancePill(source: source)
             }
         }
         .monospacedDigit()
+    }
+
+    func obsidianSheetChrome(background: Color = DesignSystem.Palette.canvas) -> some View {
+        preferredColorScheme(.dark)
+            .presentationBackground(background)
+            .presentationDragIndicator(.visible)
     }
 
     /// Trigger on deliberate interactions only, never on incoming samples.
@@ -195,16 +229,21 @@ struct ProvenancePill: View {
     let source: DataProvenance
 
     var body: some View {
-        Text(source.label)
-            .font(DesignSystem.Typography.pill)
-            .foregroundStyle(source.tint)
-            .padding(.horizontal, DesignSystem.Spacing.sm)
-            .padding(.vertical, DesignSystem.Spacing.xs)
-            .background(DesignSystem.Palette.surface2, in: DesignSystem.Metrics.capsule)
+        if source.shouldDisplayPill {
+            // Re-evaluate so "just now" ages while the screen stays open.
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                Text(source.isStale ? source.relativeStaleLabel(now: context.date) : source.label)
+            }
+                .font(DesignSystem.Typography.pill)
+                .foregroundStyle(source.tint)
+                .padding(.horizontal, DesignSystem.Spacing.sm)
+                .padding(.vertical, DesignSystem.Spacing.xs)
+                .background(DesignSystem.Palette.surface2, in: DesignSystem.Metrics.capsule)
+        }
     }
 }
 
-/// Keeps the displayed value and its badge tied to the same sample.
+/// Keeps the displayed value and its quiet provenance hint tied to the same sample.
 struct TelemetryReadout<Value: Sendable>: View {
     let reading: ProvenancedValue<Value>
     var font: Font = DesignSystem.Typography.reading
@@ -216,6 +255,7 @@ struct TelemetryReadout<Value: Sendable>: View {
             .telemetryFont(font)
             .provenancePill(for: reading)
             .accessibilityElement(children: .combine)
+            .accessibilityValue(reading.provenance.label)
     }
 
     @ViewBuilder private var content: some View {

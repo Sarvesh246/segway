@@ -13,6 +13,19 @@ extension ScooterBLEActor {
         sample.ambient.enabled = sample.ambient.enabled.expiring(after: 15, now: now)
         sample.isScooterAwake = sample.isScooterAwake.expiring(after: 15, now: now)
         sample.batteryVoltage = sample.batteryVoltage.expiring(after: 15, now: now)
+        sample.tailLightMode = sample.tailLightMode.expiring(after: 15, now: now)
+        // Power, current and slower dashboard fields are refreshed every few polls.
+        sample.powerWatts = sample.powerWatts.expiring(after: 15, now: now)
+        sample.batteryCurrentAmps = sample.batteryCurrentAmps.expiring(after: 15, now: now)
+        sample.ambient.eco = sample.ambient.eco.expiring(after: 60, now: now)
+        sample.ambient.drive = sample.ambient.drive.expiring(after: 60, now: now)
+        sample.ambient.sport = sample.ambient.sport.expiring(after: 60, now: now)
+        sample.guardModeEnabled = sample.guardModeEnabled.expiring(after: 60, now: now)
+        sample.odometerMiles = sample.odometerMiles.expiring(after: 60, now: now)
+        sample.chargeCycles = sample.chargeCycles.expiring(after: 60, now: now)
+        sample.controllerTemperatureCelsius = sample.controllerTemperatureCelsius.expiring(after: 60, now: now)
+        sample.batteryTemperatureCelsius = sample.batteryTemperatureCelsius.expiring(after: 60, now: now)
+        sample.cellGroupVoltages = sample.cellGroupVoltages.expiring(after: 90, now: now)
         return (session, handshake.lastTX, handshake.lastRX, sample, roundTripMs)
     }
 
@@ -31,12 +44,14 @@ extension ScooterBLEActor {
     }
 
     func startPolling(session: UUID) {
+        isPollingPaused = false
         latest = .unavailable(reason: "Checking scooter…")
         if (try? registers.resolve(.socPercent)) != nil {
             pollTasks.append(Task { [weak self] in
                 guard let self else { return }
                 await self.reconcilePowerState(session)
-                await self.sampleSpeed(session)
+                await self.sampleSpeed(session, force: true)
+                await self.sampleDashboard(session, full: true)
                 await self.beginTelemetry(session)
             })
         } else {
@@ -71,6 +86,41 @@ extension ScooterBLEActor {
         pollTasks.removeAll()
     }
 
+    func pauseForBackground() {
+        guard session != nil, !isPollingPaused else { return }
+        isPollingPaused = true
+        stopPolling()
+        let kept = queue.filter { $0.request.opcode != .read }
+        let dropped = queue.filter { $0.request.opcode == .read }
+        queue = kept
+        for entry in dropped {
+            if cancelledIDs.remove(entry.id) == nil {
+                entry.wait.resume(throwing: CancellationError())
+            }
+        }
+        if let current = inFlight, current.pending.request.opcode == .read {
+            inFlight = nil
+            current.timer.cancel()
+            if cancelledIDs.remove(current.pending.id) == nil {
+                current.pending.wait.resume(throwing: CancellationError())
+            }
+        }
+    }
+
+    func resumeFromBackground() {
+        guard let id = session, handshake.state == .ready else { return }
+        guard isPollingPaused || pollTasks.isEmpty else { return }
+        isPollingPaused = false
+        stopPolling()
+        pollTasks.append(Task { [weak self] in
+            guard let self else { return }
+            await self.reconcilePowerState(id)
+            await self.sampleSpeed(id, force: true)
+            await self.sampleDashboard(id, full: true)
+            await self.beginTelemetry(id)
+        })
+    }
+
     private func sampleCells(_ id: UUID) async {
         guard latest.isScooterAwake.live != false else { return }
         let cells = await read(.cellsVolts, session: id, fast: false)
@@ -78,12 +128,12 @@ extension ScooterBLEActor {
         if cells.live != nil { latest.cellGroupVoltages = cells }
     }
 
-    private func sampleSpeed(_ id: UUID) async {
+    private func sampleSpeed(_ id: UUID, force: Bool = false) async {
         guard latest.isScooterAwake.live != false else { return }
         let fast = isRiding == true
         guard fast || (try? registers.resolve(.speedMPH)) != nil else { return }
         let minInterval: TimeInterval = signalDegraded ? 2.6 : 1.2
-        if !fast, case .measured(let stamp) = latest.speedMPH.provenance,
+        if !force, !fast, case .measured(let stamp) = latest.speedMPH.provenance,
            Date().timeIntervalSince(stamp) < minInterval { return }
         let speed = await read(fast ? fastSpeedKey : .speedMPH, session: id, fast: fast)
         guard session == id, latest.isScooterAwake.live != false, fast == (isRiding == true) else { return }
@@ -157,9 +207,9 @@ extension ScooterBLEActor {
         }
         guard session == id, latest.isScooterAwake.live != false else { return }
         if charge.live != nil { latest.stateOfChargePercent = charge }
+        // One missed battery read shouldn't drop the whole cycle while the scooter is awake.
         if hasSOC && charge.live == nil {
-            await sampleStandby(id)
-            return
+            guard await sampleStandby(id) == true, session == id else { return }
         }
         let gear: ProvenancedValue<E3Gear>
         if hasGear {

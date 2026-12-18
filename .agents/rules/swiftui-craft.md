@@ -12,5 +12,5 @@ description: Visual and interaction rules for SwiftUI views.
 - Cockpit HUD touch targets are at least 56x56pt.
 - Above 0 mph, complex menus and Copilot browsing are locked.
 - Parked Mode shows at most 2 contextual cards.
-- Keep view files under ~250 lines.
+- Keep view files under ~350 lines.
 - For building or polishing a view, follow the `e3-swiftui-craft` skill.

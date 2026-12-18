@@ -30,8 +30,9 @@ struct ProvenancedValue<T: Sendable>: Sendable {
     }
 
     func expiring(after seconds: TimeInterval, now: Date) -> Self {
+        // A few seconds of clock adjustment mustn't turn a fresh reading stale.
         guard case .measured(let stamp) = provenance, let value,
-              !(0...seconds).contains(now.timeIntervalSince(stamp)) else { return self }
+              !(-5...max(0, seconds)).contains(now.timeIntervalSince(stamp)) else { return self }
         return .stale(value, lastMeasured: stamp)
     }
 

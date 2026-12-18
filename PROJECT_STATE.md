@@ -10,7 +10,9 @@
 - Any nonzero live speed locks menus and controls. Missed polls retain the lock until stopped or
   disconnected. Above 2 mph Cockpit stays open through stops. Dashboard battery ages out after 15s.
 - Settings preserves setup across app switches. Charge automation needs a confirmed plug signal,
-  currently unavailable from live polling. Datebook sync and proximity unlock have no active UI switch.
+  currently unavailable from live polling (keys now unified across `ChargingSettings` and `AppState`).
+  Proximity Unlock is live and clears RSSI on background entry (`resetRSSI`). Datebook sync has no
+  active UI switch (BGTask registration deferred until EventKit background refresh is needed).
 
 ## Home and controls
 - Home has an unframed scooter, power state, battery, lock, mode and deck lights.
@@ -25,7 +27,15 @@
   drive the scooter hero visualization.
 - Vehicle-scoped `VehicleStateCache` preserves last-known telemetry with `.stale` provenance across drops.
 - Reconnect after a drop no longer cancels itself. Dismissing settings drains in-flight reads.
-- A five-minute release pause lets Segway Mobility connect. Force Re-Pair still requires two confirmations.
+- A five-minute release pause lets Segway Mobility connect (persisted across relaunch). Force Re-Pair
+  stages `ble.pwdPending` in Keychain and requires two confirmations with session monitor stopped.
+- CoreBluetooth `closing` state clears on both `.closed` and `.failed` (preventing Bluetooth toggle wedges),
+  and cold-launch `willRestoreState` defers restored devices via `pendingRestoredDevice` until SwiftUI attaches.
+- JSON backup (`E3BackupArchive` v2) exports/imports `TripTemplate` and `VenueBinding` alongside learning
+  variance data, validates photos before modifying SwiftData, and applies `.replace` atomically in a private context.
+- Weather/elevation/routing clients share `NavigationQuotaGate` (refunding 401/403 and transport failures) with
+  Open-Meteo fallback, and `IntelligenceCoordinator` persists outlier-gating variances and learns from BMS-derived
+  `.estimated` Wh drops (`>= 6 Wh`) when paired with a measured arrival SoC.
 
 ## Maps and history
 - Spoken turn-by-turn navigation (`NavigationAnnouncementCoordinator`, `ManeuverAnnouncementPolicy`,

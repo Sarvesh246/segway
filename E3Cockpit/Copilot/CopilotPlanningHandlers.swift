@@ -32,14 +32,18 @@ extension CopilotToolHandlers {
         let mph = snap.modeSpeeds[mode]?.value ?? EnergyPredictor.speedMPH(for: mode)
         let sec = (route.distanceMiles / mph) * 3_600.0
         let wh = route.distanceMiles * (snap.baselines[mode].value ?? 15.0)
-        let soc = ride.data.telemetry.stateOfChargePercent.value ?? 80.0
         let cap = snap.usableCapacityWh.value ?? EnergyPredictor.priorCapacityWh
-        let arrSoC = max(0, soc - (wh / cap) * 100.0)
+        let charge = ride.data.telemetry.stateOfChargePercent.displayed(connected: ride.data.connected)
+        let arrival: P3<Double> = charge.value.map { soc in
+            let remaining = max(0, soc - (wh / cap) * 100.0)
+            if case .stale(let date) = charge.provenance { return .stale(remaining, lastMeasured: date) }
+            return .estimated(remaining, confidence: 0.7, sampleCount: 1)
+        } ?? .unavailable(reason: "Battery level unavailable")
         return EstimateTripMetricsResult(
             routeID: args.route_id,
             arrivalTime: ProvenancedDTO(from: .estimated(dep.addingTimeInterval(sec), confidence: 0.7, sampleCount: 1)),
             energyWh: ProvenancedDTO(from: .estimated(wh, confidence: 0.7, sampleCount: 1)),
-            arrivalSoCPercent: ProvenancedDTO(from: .estimated(arrSoC, confidence: 0.7, sampleCount: 1))
+            arrivalSoCPercent: ProvenancedDTO(from: arrival)
         )
     }
 
@@ -47,7 +51,17 @@ extension CopilotToolHandlers {
         let now = Date()
         let snap = currentSnapshot(at: now)
         let stops = makeStops(from: args.stops)
-        let eval = try await runPlanner(stops: stops, origin: currentOrigin(), startSoC: args.start_soc, minReserve: args.min_reserve, snap: snap, now: now)
+        guard let origin = currentOrigin() else {
+            let missing = "Current location is unavailable."
+            return MultiStopFeasibilityResult(
+                status: FeasibilityResult.Status.undetermined.rawValue,
+                departureTime: ProvenancedDTO(from: .unavailable(reason: missing)),
+                totalEnergyWh: ProvenancedDTO(from: .unavailable(reason: missing)),
+                minimumSoCPercent: ProvenancedDTO(from: .unavailable(reason: missing)),
+                failureReasons: [missing]
+            )
+        }
+        let eval = try await runPlanner(stops: stops, origin: origin, startSoC: args.start_soc, minReserve: args.min_reserve, snap: snap, now: now)
         return MultiStopFeasibilityResult(
             status: eval.feasibility.status.rawValue,
             departureTime: ProvenancedDTO(from: eval.plan.departure),
@@ -66,7 +80,9 @@ extension CopilotToolHandlers {
             guard let d = task.dueAt.value else { return true }
             return d >= args.start_date && d <= args.end_date
         }
-        return DatebookScheduleResult(events: events, tasks: tasks)
+        // An empty list must not read as "nothing scheduled" when no calendar service is connected.
+        return DatebookScheduleResult(events: events, tasks: tasks,
+                                      note: datebookSync == nil ? "Datebook isn’t connected." : nil)
     }
 
     func searchLocationMemory(_ args: SearchLocationMemoryArgs) -> SearchLocationMemoryResult {
@@ -98,11 +114,12 @@ extension CopilotToolHandlers {
 
     func findCrossDayErrandMatches(_ args: FindCrossDayErrandsArgs) async -> FindCrossDayErrandsResult {
         let now = Date()
-        let tasks = (datebookSync?.tasks ?? []).filter { !$0.isCompleted }.map { ErrandCandidate(task: $0, coordinate: currentOrigin()) }
+        guard let origin = currentOrigin() else { return FindCrossDayErrandsResult(matches: []) }
+        let tasks = (datebookSync?.tasks ?? []).filter { !$0.isCompleted }.map { ErrandCandidate(task: $0, coordinate: origin) }
         let events = datebookSync?.resolvedEvents ?? []
         let pairings = await errandOptimizer.optimize(
             tasks: tasks, dailySchedules: [(day: now, events: events)],
-            origin: .measured(currentOrigin(), at: now),
+            origin: .estimated(origin, confidence: 0.5, sampleCount: 1),
             chargePercent: ride.data.telemetry.stateOfChargePercent.displayed(connected: ride.data.connected),
             learning: currentSnapshot(at: now), now: now
         )
@@ -125,20 +142,35 @@ extension CopilotToolHandlers {
         let now = Date()
         let snap = currentSnapshot(at: now)
         let stops = makeStops(from: args.stops)
-        let eval = try await runPlanner(stops: stops, origin: currentOrigin(), startSoC: nil, minReserve: nil, snap: snap, now: now)
         let title = args.template_name ?? (stops.first?.title ?? "Proposed Trip")
-        let card = ProposedItineraryCard(title: title, plan: eval.plan, feasibility: eval.feasibility)
+        let card: ProposedItineraryCard
+        if let origin = currentOrigin() {
+            let eval = try await runPlanner(stops: stops, origin: origin, startSoC: nil, minReserve: nil, snap: snap, now: now)
+            card = ProposedItineraryCard(title: title, plan: eval.plan, feasibility: eval.feasibility)
+        } else {
+            // No location: record the intent without inventing a route or energy figures.
+            guard let first = stops.first else { throw CopilotDataError.locationUnavailable }
+            let missing = "Current location is unavailable."
+            card = ProposedItineraryCard(
+                title: title,
+                plan: MultiStopPlan(origin: first.coordinate, visits: [],
+                                    departure: .unavailable(reason: missing),
+                                    totalEnergyWh: .unavailable(reason: missing)),
+                feasibility: FeasibilityResult(status: .undetermined,
+                                               minimumSoCPercent: .unavailable(reason: missing))
+            )
+        }
         lastProposedItinerary = card
         let recID = card.id.uuidString
         explanations[recID] = ExplainRecommendationResult(
             recommendationID: recID,
             rationale: "Evaluated via MultiStopPlanner with personal energy baselines and reserve floor.",
-            factors: ["status=\(eval.feasibility.status.rawValue)", "stops=\(stops.count)"]
+            factors: ["status=\(card.feasibility.status.rawValue)", "stops=\(stops.count)"]
         )
         return ProposeItineraryResult(
-            recommendationID: recID, title: title, status: eval.feasibility.status.rawValue,
-            departureTime: ProvenancedDTO(from: eval.plan.departure),
-            totalEnergyWh: ProvenancedDTO(from: eval.plan.totalEnergyWh)
+            recommendationID: recID, title: title, status: card.feasibility.status.rawValue,
+            departureTime: ProvenancedDTO(from: card.plan.departure),
+            totalEnergyWh: ProvenancedDTO(from: card.plan.totalEnergyWh)
         )
     }
 
@@ -162,9 +194,13 @@ extension CopilotToolHandlers {
         let adapter = IntelligenceSnapshotAdapter(snapshot: snap)
         let soc = startSoC.map { P3<Double>.measured($0, at: now) } ?? ride.data.telemetry.stateOfChargePercent.displayed(connected: ride.data.connected)
         let reserve = minReserve.map { P3<Double>.estimated($0, confidence: 1, sampleCount: 1) } ?? snap.adaptiveReservePercent
-        let energy = adapter.energyInputs(mode: .measured(.drive, at: now), recovery: .measured(.medium, at: now),
-                                          massKg: .measured(85, at: now), chargePercent: soc, fallbackReservePercent: reserve)
-        let intent = TripIntent(id: UUID(), origin: .measured(origin, at: now), earliestStart: .measured(now, at: now),
+        // Only the telemetry mode is a reading; recovery and rider mass are assumptions.
+        let live = ride.data.telemetry.rideMode.displayed(connected: ride.data.connected)
+        let mode: P3<RideMode> = live.value != nil ? live : .estimated(.drive, confidence: 0, sampleCount: 0)
+        let energy = adapter.energyInputs(mode: mode, recovery: .estimated(.medium, confidence: 0, sampleCount: 0),
+                                          massKg: .estimated(85, confidence: 0, sampleCount: 0),
+                                          chargePercent: soc, fallbackReservePercent: reserve)
+        let intent = TripIntent(id: UUID(), origin: .estimated(origin, confidence: 0.5, sampleCount: 1), earliestStart: .measured(now, at: now),
                                 requestedStart: .estimated(now, confidence: 0, sampleCount: 0),
                                 stops: stops, rules: rules, energy: energy, supply: nil)
         let costs = ItineraryLocalCosts(origin: origin, stops: stops, baselines: snap.baselines)

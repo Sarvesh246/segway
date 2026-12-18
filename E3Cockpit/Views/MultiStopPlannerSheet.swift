@@ -13,6 +13,8 @@ struct MultiStopPlannerSheet: View {
     private var host: Stage6PlanningHost { ride.planning.host }
     @State private var routing = false
     @State private var selectedTemplate: UUID?
+    @State private var starting = false
+    @State private var startError: String?
     private var session: TripPlanning { ride.planning }
     private var locked: Bool { ride.data.moving || session.recalculate == nil }
 
@@ -44,6 +46,14 @@ struct MultiStopPlannerSheet: View {
                         }.listRowBackground(P.surface1)
                     }
                     if !result.plan.visits.isEmpty {
+                        Button { start(result.plan.visits.map(\.stop)) } label: {
+                            Label(starting ? "Finding route…" : "Start route", systemImage: "location.fill").gloveTapTarget()
+                        }
+                        .disabled(starting || !ride.showPosition || session.startCycling == nil || ride.guidanceID != nil)
+                        .listRowBackground(P.surface1)
+                        if let startError {
+                            Text(startError).foregroundStyle(P.caution).listRowBackground(P.surface1)
+                        }
                         Button { routing = true } label: {
                             Label("Preview cycling directions", systemImage: "bicycle").gloveTapTarget()
                         }.listRowBackground(P.surface1)
@@ -64,7 +74,7 @@ struct MultiStopPlannerSheet: View {
                             proposal(fix, gain: result.returnGains[fix.id])
                                 .listRowBackground(P.surface1)
                         }
-                    } header: { heading("Feasibility · \(result.feasibility.status.rawValue)") }
+                    } header: { heading(verdict(result.feasibility.status)) }
                 } else {
                     Button { routing = true } label: {
                         Label("Find a destination", systemImage: "magnifyingglass").gloveTapTarget()
@@ -77,9 +87,9 @@ struct MultiStopPlannerSheet: View {
         }
         .padding(.top, S.sm).background(P.canvas)
         .foregroundStyle(P.textPrimary).font(F.detail).monospacedDigit()
-        .tint(P.powerDrawAccent).preferredColorScheme(.dark)
-        .presentationDetents([.large]).presentationDragIndicator(.visible)
-        .presentationBackground(P.canvas)
+        .tint(P.powerDrawAccent)
+        .presentationDetents([.large])
+        .obsidianSheetChrome()
         .sheet(isPresented: $routing) {
             DestinationSearch(ride: ride, itinerary: session.result?.plan.visits.map(\.stop) ?? [])
         }
@@ -117,6 +127,7 @@ struct MultiStopPlannerSheet: View {
                                 .background(selectedTemplate == template.id ? P.powerDraw : P.surface2,
                                             in: M.capsule)
                         }.buttonStyle(.plain).disabled(locked)
+                            .accessibilityAddTraits(selectedTemplate == template.id ? .isSelected : [])
                     }
                 }
             }.cockpitHaptic(trigger: selectedTemplate)
@@ -133,13 +144,12 @@ struct MultiStopPlannerSheet: View {
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: DesignSystem.Dashboard.mapHeight),
                                          alignment: .leading)], alignment: .leading, spacing: S.sm) {
-                metric("ETA", visit.arrival.map(clock))
-                metric("ETD", visit.departure.map(clock))
-                metric("SoC", visit.remainingSoCPercent.map(percent))
-                metric("Max dwell", (dwell ?? .unavailable(reason: "No dwell limit")).map {
+                metric("Arrive", visit.arrival.map(clock))
+                metric("Leave", visit.departure.map(clock))
+                metric("Battery", visit.remainingSoCPercent.map(percent))
+                metric("Stay up to", (dwell ?? .unavailable(reason: "No dwell limit")).map {
                     ($0 / 60).rounded(.down).formatted() + " min"
                 })
-                .padding(S.sm).background(P.surface2, in: RoundedRectangle(cornerRadius: M.controlRadius))
             }
         }.padding(.vertical, S.sm)
     }
@@ -179,6 +189,31 @@ struct MultiStopPlannerSheet: View {
         let updated = visits.map { $0.stop.fixed ? $0.stop : (flexible.next() ?? $0.stop) }
         selectedTemplate = nil
         session.reorder(updated)
+    }
+
+    private func verdict(_ status: FeasibilityResult.Status) -> String {
+        switch status {
+        case .feasible: "This plan works"
+        case .infeasible: "This plan doesn’t fit"
+        case .undetermined: "Not enough information to check"
+        }
+    }
+
+    private func start(_ stops: [StopNode]) {
+        guard !starting, !ride.data.moving, ride.showPosition, let here = ride.camera.live?.target,
+              let begin = session.startCycling else { return }
+        starting = true
+        startError = nil
+        Task {
+            defer { starting = false }
+            guard let legs = try? await DestinationSearchProvider.stages(for: stops, from: here) else {
+                startError = "Couldn’t find a cycling route for every stop."
+                return
+            }
+            guard !ride.data.moving else { return }
+            startError = begin(here, legs)
+            if startError == nil { dismiss() }
+        }
     }
 
     private func clock(_ date: Date) -> String {

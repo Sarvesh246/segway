@@ -30,12 +30,19 @@ final class LiveTripTracker {
     private weak var ride: CockpitRide?
     private let location: any TripPositioning
     var locationDenied: Bool { (location as? TripLocation)?.isDenied == true }
+    var allowsBackgroundLocationUpdates: Bool {
+        (location as? TripLocation)?.allowsBackgroundLocationUpdates ?? isTracking
+    }
     private var usableCapacityWh: Double
     private var capacityProvenance: DataProvenance
     private var plannedRouteWh: Double?
     private var returnLegWh: Double?
     private var segmentProfile: [(endMeters: Double, wh: Double)] = []
-    private var baselineSoC: ProvenancedValue<Double> = .unavailable(reason: "No ride start SoC")
+    /// Index into `segmentProfile` of the leg being ridden, set by route guidance.
+    var activeLeg = 0
+    /// Planned length captured once; the on-screen distance shrinks as the rider progresses.
+    private var plannedLegMeters: Double?
+    private(set) var baselineSoC: ProvenancedValue<Double> = .unavailable(reason: "No ride start SoC")
     private var baselineDistanceMeters: Double = 0
     private var lastCoordinate: GeoCoordinate?
     private var distanceSinceRecalibration: Double = 0
@@ -81,6 +88,8 @@ final class LiveTripTracker {
         self.plannedRouteWh = plannedRouteWh
         self.segmentProfile = segmentProfile
         self.returnLegWh = returnLegWh
+        activeLeg = 0
+        plannedLegMeters = ride?.stop?.ride.distanceMiles.value.map { $0 * EnergyPredictor.metersPerMile }
         startedAt = now
         totalDistanceMeters = 0
         baselineDistanceMeters = 0
@@ -110,6 +119,10 @@ final class LiveTripTracker {
         }, failure: { [weak self] in
             self?.ride?.locationLost()
         })
+    }
+
+    func replaceSegmentProfile(_ segments: [(endMeters: Double, wh: Double)]) {
+        segmentProfile = segments
     }
 
     @discardableResult
@@ -180,16 +193,15 @@ final class LiveTripTracker {
 
     private func recalibrateIfNeeded(at date: Date, telemetry: ScooterTelemetry, connected: Bool) {
         guard distanceSinceRecalibration >= Self.recalibrationIntervalMeters else { return }
-        let completed = Int(distanceSinceRecalibration / Self.recalibrationIntervalMeters)
-        distanceSinceRecalibration.formTruncatingRemainder(dividingBy: Self.recalibrationIntervalMeters)
-
-        recalibration.completedSegments += completed
-        recalibration.lastRecalibratedAt = date
-
+        // Only count a segment once a live battery reading can actually recalibrate it.
         guard connected, let liveSoC = telemetry.stateOfChargePercent.live,
               let startSoC = baselineSoC.live else {
             return
         }
+        let completed = Int(distanceSinceRecalibration / Self.recalibrationIntervalMeters)
+        distanceSinceRecalibration.formTruncatingRemainder(dividingBy: Self.recalibrationIntervalMeters)
+        recalibration.completedSegments += completed
+        recalibration.lastRecalibratedAt = date
 
         let consumedPoints = startSoC - liveSoC
         let consumedWh = (consumedPoints / 100.0) * usableCapacityWh
@@ -208,8 +220,12 @@ final class LiveTripTracker {
         let est = ProvenancedValue<Double>.estimated(arrivalEstimate, confidence: confidence, sampleCount: recalibration.completedSegments)
         recalibration.recalibratedArrivalSoC = est
         let finalEst: ProvenancedValue<Double>
-        if ride?.stop?.roundTrip == true {
-            if let returnWh = remaining.returnWh {
+        if ride?.stop?.roundTrip == true || !segmentProfile.isEmpty {
+            if !segmentProfile.isEmpty {
+                // Legs after the active one, including the ride back.
+                let finalPts = max(0, min(100, arrivalEstimate - ((remaining.returnWh ?? 0) / usableCapacityWh) * 100.0))
+                finalEst = .estimated(finalPts, confidence: confidence, sampleCount: recalibration.completedSegments)
+            } else if let returnWh = remaining.returnWh {
                 let finalPts = max(0, min(100, arrivalEstimate - (returnWh / usableCapacityWh) * 100.0))
                 finalEst = .estimated(finalPts, confidence: confidence, sampleCount: recalibration.completedSegments)
             } else {
@@ -226,23 +242,47 @@ final class LiveTripTracker {
         }
     }
 
+    /// `outboundWh` runs to the end of the leg being ridden; `returnWh` covers every later leg.
     private func remainingSegmentPredictedWh(observedWh: Double) -> (outboundWh: Double, returnWh: Double?)? {
-        let traveledSinceBaseline = max(0, totalDistanceMeters - baselineDistanceMeters)
         let predictedSoFar: Double
-        let baselineRemaining: Double
+        let toLegEnd: Double
+        var later: Double?
         if !segmentProfile.isEmpty {
-            predictedSoFar = segmentProfile.filter { $0.endMeters <= totalDistanceMeters && $0.endMeters > baselineDistanceMeters }.reduce(0) { $0 + $1.wh }
-            baselineRemaining = segmentProfile.filter { $0.endMeters > totalDistanceMeters }.reduce(0) { $0 + $1.wh }
+            let leg = min(max(0, activeLeg), segmentProfile.count - 1)
+            let legStart = leg > 0 ? segmentProfile[leg - 1].endMeters : 0
+            // GPS distance drifts from the plan, so keep the position inside the active leg.
+            let position = min(max(totalDistanceMeters, legStart), segmentProfile[leg].endMeters)
+            let consumed = plannedWh(upTo: position)
+            predictedSoFar = max(0, consumed - plannedWh(upTo: baselineDistanceMeters))
+            toLegEnd = max(0, segmentProfile.prefix(leg + 1).reduce(0) { $0 + $1.wh } - consumed)
+            later = segmentProfile.dropFirst(leg + 1).reduce(0) { $0 + $1.wh }
         } else {
-            guard let plannedRouteWh, plannedRouteWh > 0,
-                  let plannedMiles = ride?.stop?.ride.distanceMiles.value, plannedMiles > 0 else { return nil }
-            let plannedMeters = plannedMiles * EnergyPredictor.metersPerMile
-            let legWh = (ride?.stop?.roundTrip == true && returnLegWh == nil) ? plannedRouteWh / 2 : plannedRouteWh
-            predictedSoFar = legWh * min(1.0, traveledSinceBaseline / plannedMeters)
-            baselineRemaining = legWh * max(0, 1.0 - (totalDistanceMeters / plannedMeters))
+            guard let plannedRouteWh, plannedRouteWh > 0 else { return nil }
+            if plannedLegMeters == nil {
+                plannedLegMeters = ride?.stop?.ride.distanceMiles.value.map { $0 * EnergyPredictor.metersPerMile }
+            }
+            guard let plannedMeters = plannedLegMeters, plannedMeters > 0 else { return nil }
+            let roundTrip = ride?.stop?.roundTrip == true
+            let legWh = (roundTrip && returnLegWh == nil) ? plannedRouteWh / 2 : plannedRouteWh - (returnLegWh ?? 0)
+            let covered = min(1.0, totalDistanceMeters / plannedMeters)
+            predictedSoFar = legWh * max(0, covered - min(1.0, baselineDistanceMeters / plannedMeters))
+            toLegEnd = legWh * (1 - covered)
+            later = returnLegWh ?? (roundTrip ? plannedRouteWh / 2 : nil)
         }
         let scale = (predictedSoFar > 0.5 && observedWh > 0) ? min(2.0, max(0.5, observedWh / predictedSoFar)) : 1.0
-        let ret = returnLegWh ?? ((ride?.stop?.roundTrip == true && plannedRouteWh != nil) ? (plannedRouteWh! / 2) : nil)
-        return (baselineRemaining * scale, ret.map { $0 * scale })
+        return (toLegEnd * scale, later.map { $0 * scale })
+    }
+
+    /// Interpolates within a leg; the profile has one entry per leg.
+    private func plannedWh(upTo meters: Double) -> Double {
+        var total = 0.0
+        var start = 0.0
+        for segment in segmentProfile {
+            let length = segment.endMeters - start
+            let share = length > 0 ? min(1, max(0, (meters - start) / length)) : 1
+            total += segment.wh * share
+            start = segment.endMeters
+        }
+        return total
     }
 }

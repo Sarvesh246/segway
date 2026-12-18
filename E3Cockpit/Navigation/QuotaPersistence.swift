@@ -39,9 +39,14 @@ struct QuotaPersistedState: Codable, Sendable {
     var minuteTimestamps: [Date] = []
     var hourTimestamps: [Date] = []
 
-    mutating func rollover(_ now: Date) {
+    static let billingCalendar: Calendar = {
         var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        cal.timeZone = TimeZone(identifier: "America/Los_Angeles") ?? .gmt
+        return cal
+    }()
+
+    mutating func rollover(_ now: Date) {
+        let cal = Self.billingCalendar
         let c = cal.dateComponents([.year, .month, .day], from: now)
         let dKey = String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
         let mKey = String(format: "%04d-%02d", c.year ?? 0, c.month ?? 0)

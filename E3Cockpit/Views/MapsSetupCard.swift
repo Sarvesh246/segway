@@ -11,45 +11,69 @@ struct MapsSetupCard: View {
     @State private var editing = false
     @State private var saved = false
     @State private var failed = false
+    @State private var showBundleInfo = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: S.md) {
             HStack {
                 Label("Google Maps", systemImage: "map").font(F.reading)
                 Spacer()
-                Text(maps.hasSavedKey ? "Saved" : "Optional")
-                    .font(F.pill)
-                    .foregroundStyle(maps.isSDKActive ? P.regen : P.textSecondary)
+                if maps.hasSavedKey {
+                    Label(maps.isSDKActive ? "Key saved" : "Saved", systemImage: "checkmark.circle.fill")
+                        .font(F.pill)
+                        .foregroundStyle(maps.isSDKActive ? P.regen : P.textSecondary)
+                } else {
+                    Text("Using Apple Maps")
+                        .font(F.pill)
+                        .foregroundStyle(P.textSecondary)
+                }
             }
 
+            Picker("Map provider", selection: $maps.provider) {
+                Text("Apple Maps (Default)").tag(MapProvider.apple)
+                Text("Google Maps").tag(MapProvider.google)
+            }
+            .pickerStyle(.segmented)
+
             if maps.hasSavedKey && !editing {
-                Text("Saved in Keychain. Installed Bundle ID: \(MapsState.installedBundleID)")
-                    .foregroundStyle(MapsState.bundleIDMatchesCanonical ? P.textSecondary : P.caution)
-                if !MapsState.bundleIDMatchesCanonical {
-                    Text("Sideloading changed the bundle ID from com.e3cockpit.app. Add \(MapsState.installedBundleID) to your Google API key’s iOS restrictions.")
+                if maps.needsRestartForNewKey {
+                    Text("Restart app once to activate Google Maps.")
+                        .font(F.pill).foregroundStyle(P.caution)
+                } else if !MapsState.bundleIDMatchesCanonical && maps.tileStatus == .timedOut {
+                    Text("Tile loading failed — add \(MapsState.installedBundleID) to your Google API key restrictions.")
                         .font(F.pill).foregroundStyle(P.caution)
                 }
-                if maps.needsRestartForNewKey {
-                    Text("Key saved — restart app once to activate Google Maps.")
-                        .foregroundStyle(P.caution)
-                }
                 if maps.temporaryAppleFallback {
-                    Button("Resume Google Maps") { maps.temporaryAppleFallback = false }
+                    Button { maps.temporaryAppleFallback = false } label: {
+                        Text("Resume Google Maps").gloveTapTarget()
+                    }
                         .foregroundStyle(P.powerDrawAccent)
                 }
-                diagnosticsSection
+                DisclosureGroup("Diagnostics & Bundle Info", isExpanded: $showBundleInfo) {
+                    VStack(alignment: .leading, spacing: S.xs) {
+                        Text("Bundle ID: \(MapsState.installedBundleID)").font(F.pill).foregroundStyle(P.textSecondary)
+                        diagnosticsSection
+                    }
+                    .padding(.top, S.xs)
+                }
+                .font(F.pill)
+                .foregroundStyle(P.textSecondary)
                 HStack(spacing: S.sm) {
-                    Button("Replace key") {
+                    Button {
                         saved = false
                         failed = false
                         editing = true
+                    } label: {
+                        Text("Replace key").gloveTapTarget()
                     }
                     .foregroundStyle(P.powerDrawAccent)
                     Spacer()
-                    Button("Remove key") {
+                    Button {
                         maps.remove()
                         saved = false
                         editing = true
+                    } label: {
+                        Text("Remove key").gloveTapTarget()
                     }
                     .foregroundStyle(P.caution)
                 }
@@ -58,6 +82,7 @@ struct MapsSetupCard: View {
                     .foregroundStyle(P.textSecondary)
                 SecureField("Google Maps API key (AIza…)", text: $key)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .privacySensitive()
                     .padding(S.md).background(P.surface2, in: RoundedRectangle(cornerRadius: DesignSystem.Metrics.controlRadius))
                     .onChange(of: key) { _, new in if !new.isEmpty { saved = false; failed = false } }
                 HStack(spacing: S.sm) {

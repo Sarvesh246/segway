@@ -1,7 +1,7 @@
 import Foundation
 @testable import E3Cockpit
 
-@MainActor final class BLETestLink: GATTLink {
+@MainActor final class BLETestLink: BackgroundGATTLink {
     let events: AsyncStream<(UUID, LinkEvent)>
     private let stream: AsyncStream<(UUID, LinkEvent)>.Continuation
     private let crypto = DefaultEncryption2Crypto()
@@ -37,6 +37,9 @@ import Foundation
     private(set) var writeNRFrames: [Frame] = []
     private(set) var counters: [UInt16] = []
     private(set) var chunkSizes: [Int] = []
+    private(set) var rssiPausedCount = 0
+    private(set) var rssiResumedCount = 0
+    private(set) var pendingBackgroundConnects: [UUID] = []
 
     init() { (events, stream) = AsyncStream.makeStream() }
 
@@ -58,6 +61,10 @@ import Foundation
         if current == session { current = nil }
         if !holdClose { emit(.closed, for: session) }
     }
+
+    func pauseRSSIPoll() { rssiPausedCount += 1 }
+    func resumeRSSIPoll() { rssiResumedCount += 1 }
+    func queuePendingBackgroundConnect(device: UUID) { pendingBackgroundConnects.append(device) }
 
     func write(_ chunk: Data, session: UUID) -> Bool {
         guard current == session else { return false }

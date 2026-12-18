@@ -101,7 +101,8 @@ struct PersonalETAModel: Sendable {
             observation: clamped,
             priorValue: Self.defaultIntersectionWaitSeconds,
             current: &current,
-            variance: &variance
+            variance: &variance,
+            minSigma: 5
         )
     }
 
@@ -114,7 +115,8 @@ struct PersonalETAModel: Sendable {
     ) -> Bool {
         guard predictedSeconds.isFinite, actualSeconds.isFinite else { return false }
         let errorSeconds = min(max(actualSeconds - predictedSeconds, -1_800.0), 1_800.0)
-        return updateGatedEMA(observation: errorSeconds, priorValue: 0.0, current: &current, variance: &variance)
+        return updateGatedEMA(observation: errorSeconds, priorValue: 0.0, current: &current, variance: &variance,
+                              minSigma: 30)
     }
 
     func applyBiasCorrection(rawSeconds: TimeInterval, bias: P3<TimeInterval>) -> P3<TimeInterval> {
@@ -159,7 +161,8 @@ struct PersonalETAModel: Sendable {
         observation x: Double,
         priorValue: Double,
         current: inout P3<Double>,
-        variance: inout Double
+        variance: inout Double,
+        minSigma: Double = 1.0
     ) -> Bool {
         let (_, count) = provenanceInfo(current)
         let prevMean = current.value ?? priorValue
@@ -169,7 +172,7 @@ struct PersonalETAModel: Sendable {
             return true
         }
         if count >= Self.minGatingSamples {
-            let z = abs(x - prevMean) / sqrt(max(variance, 1e-6))
+            let z = abs(x - prevMean) / max(sqrt(max(variance, 0)), minSigma)
             if z > Self.outlierSigmaLimit { return false }
         }
         let nextMean = (1.0 - Self.emaAlpha) * prevMean + Self.emaAlpha * x

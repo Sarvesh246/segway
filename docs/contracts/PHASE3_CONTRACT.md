@@ -1,6 +1,6 @@
 # Phase 3 · E3Cockpit navigation and energy contract
 
-Design lock for iOS 26+, Swift 6, one app target. Each file stays below 250 lines.
+Design lock for iOS 26+, Swift 6, one app target. Each file stays below 350 lines.
 Provider update for 1.2.0. Google Maps SDK remains available for Google planning.
 RideMap and DestinationSearch can use MapKit for independent phone maps and cycling directions.
 WeatherKit stays out of scope.

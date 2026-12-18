@@ -55,6 +55,7 @@ final class IntelligenceCoordinator: IntelligenceCoordinating {
     static let emaAlpha = 0.20
     static let outlierSigmaLimit = 2.5
     static let minGatingSamples = 5
+    static let minBatteryDerivedWh = 6.0
 
     let profile: IntelligenceProfile
     let segmentStore: SegmentPerformanceStore
@@ -83,6 +84,8 @@ final class IntelligenceCoordinator: IntelligenceCoordinating {
         } else {
             let created = IntelligenceProfile(); modelContext?.insert(created); self.profile = created
         }
+        let saved = self.profile.learningVariances
+        for mode in RideMode.allCases { energyVariances[mode] = saved["energy.\(mode.rawValue)"] ?? 0 }
         self.segmentStore = SegmentPerformanceStore(modelContext: modelContext)
         self.modeSpeeds = Dictionary(uniqueKeysWithValues: RideMode.allCases.map { ($0, PersonalETAModel.priorModeSpeed(for: $0)) })
         self.etaBiasSeconds = PersonalETAModel.priorBias()
@@ -113,10 +116,19 @@ final class IntelligenceCoordinator: IntelligenceCoordinating {
         var accepted: [String] = []
         var rejected: [String] = []
         let mode = record.rideMode.live
-        let measuredEnergy = isMeasured(record.actual.energyWh) ? record.actual.energyWh.value : nil
+        // Ride energy is derived from the BMS charge drop, so it arrives labelled as an estimate.
+        let fromBattery: Bool = {
+            guard case .estimated = record.actual.energyWh.provenance,
+                  isMeasured(record.actual.arrivalSoCPercent) else { return false }
+            // The BMS reports whole percentages; ignore drops too small to mean anything.
+            return (record.actual.energyWh.value ?? 0) >= Self.minBatteryDerivedWh
+        }()
+        let measuredEnergy = (isMeasured(record.actual.energyWh) || fromBattery) ? record.actual.energyWh.value : nil
         let measuredMiles = (record.distanceMiles.map(isMeasured) ?? false) ? miles : nil
 
-        if let mode, let energy = measuredEnergy, let d = measuredMiles, energy.isFinite, energy > 0 {
+        // Short distances are dominated by GPS drift and would clamp to an extreme rate.
+        if let mode, let energy = measuredEnergy, let d = measuredMiles, d >= Self.minEligibleMiles,
+           energy.isFinite, energy > 0 {
             let whPerMile = min(max(energy / d, 5.0), 45.0)
             var baseline = profile.energyBaselines[mode]
             var variance = energyVariances[mode] ?? 0
@@ -159,11 +171,12 @@ final class IntelligenceCoordinator: IntelligenceCoordinating {
             let sample = observedSpeeds[hash]
             let stamp = sample.map { if case .measured(let date) = $0.provenance { return date }; return record.rideStartedAt }
             let outcome = segmentStore.observe(segmentHash: hash, at: stamp ?? record.rideStartedAt, timeZone: timeZone,
-                observedSpeedMPH: sample?.live ?? avgSpeed, observedWhPerMile: sample == nil ? avgWhPerMile : nil)
+                observedSpeedMPH: sample?.live ?? avgSpeed, observedWhPerMile: avgWhPerMile)
             if outcome.accepted { accepted.append("segment.\(hash)") }
             if outcome.outlierRejected { rejected.append("segment.\(hash)") }
         }
 
+        saveVariances()
         try? modelContext?.save()
         return LearningCycleReport(tripID: record.id, eligibility: .eligible, acceptedUpdates: accepted, rejectedOutliers: rejected)
     }
@@ -174,7 +187,7 @@ final class IntelligenceCoordinator: IntelligenceCoordinating {
             let targets = mode.map { [$0] } ?? RideMode.allCases
             for m in targets { profile.resetBaseline(for: m); energyVariances[m] = 0 }
         case .usableCapacity:
-            profile.resetUsableCapacity()
+            profile.resetUsableCapacity(); profile.capacityHistory.removeAll()
         case .overheads(let prep, let exit):
             if prep { profile.resetPrepOverhead() }
             if exit { profile.resetExitOverhead() }
@@ -210,6 +223,7 @@ final class IntelligenceCoordinator: IntelligenceCoordinating {
             reset(.parking(spotID: nil))
             reset(.accuracyHistory)
         }
+        saveVariances()
         try? modelContext?.save()
     }
 
@@ -227,6 +241,12 @@ final class IntelligenceCoordinator: IntelligenceCoordinating {
             segmentIndex: segments, modeSpeeds: modeSpeeds, etaBiasSeconds: etaBiasSeconds)
     }
 
+    private func saveVariances() {
+        var values = profile.learningVariances
+        for (mode, variance) in energyVariances { values["energy.\(mode.rawValue)"] = variance }
+        profile.learningVariances = values
+    }
+
     private func isMeasured<T: Sendable>(_ reading: P3<T>) -> Bool {
         if case .measured = reading.provenance { return true }
         return false
@@ -239,7 +259,8 @@ final class IntelligenceCoordinator: IntelligenceCoordinating {
             variance = 0
             return true
         }
-        if count >= Self.minGatingSamples, abs(x - prevMean) / sqrt(max(variance, 1e-6)) > Self.outlierSigmaLimit { return false }
+        let sigma = max(sqrt(max(variance, 0)), PersonalEnergyModel.minSigmaWhPerMile)
+        if count >= Self.minGatingSamples, abs(x - prevMean) / sigma > Self.outlierSigmaLimit { return false }
         let nextMean = (1 - Self.emaAlpha) * prevMean + Self.emaAlpha * x
         let nextVar = (1 - Self.emaAlpha) * variance + Self.emaAlpha * (x - prevMean) * (x - nextMean)
         let n = count + 1

@@ -39,6 +39,14 @@ final class MobilityCopilotService {
     private let modelContext: ModelContext?
     private let decisionModel = DecisionAndReserveModel()
     var modelID: String
+    /// Recent turns as plain text, so follow-up questions keep their context.
+    private var history: [[String: Any]] = []
+    private static let historyLimit = 12
+
+    var hasKey: Bool {
+        let key = (try? credentials.string(for: .geminiAPIKey))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return key?.isEmpty == false
+    }
 
     init(
         credentials: KeychainCredentialStore = .shared,
@@ -78,7 +86,10 @@ final class MobilityCopilotService {
         }
 
         let declarationsObj = try JSONSerialization.jsonObject(with: try registry.declarationsJSONData())
-        var contents: [[String: Any]] = [["role": "user", "parts": [["text": query]]]]
+        // A card proposed for an earlier question must not attach to this answer.
+        handlers.lastProposedItinerary = nil
+        let question: [String: Any] = ["role": "user", "parts": [["text": query]]]
+        var contents = history + [question]
         var finalText: String?
 
         for _ in 0..<Self.maxToolIterations {
@@ -87,10 +98,11 @@ final class MobilityCopilotService {
                 "contents": contents,
                 "tools": [["functionDeclarations": declarationsObj]]
             ]
-            var req = URLRequest(url: url)
+            var req = URLRequest(url: url, timeoutInterval: 30)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+            req.setValue(Bundle.main.bundleIdentifier, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
             let (data, res) = try await transport.data(for: req)
@@ -124,6 +136,8 @@ final class MobilityCopilotService {
         guard let text = finalText, !text.isEmpty else {
             throw MobilityCopilotError.maxIterationsExceeded
         }
+
+        history = Array((history + [question, ["role": "model", "parts": [["text": text]]]]).suffix(Self.historyLimit))
 
         let scooterSource = ride.data.telemetry.stateOfChargePercent.displayed(connected: ride.data.connected).provenance
         return CopilotEntry(

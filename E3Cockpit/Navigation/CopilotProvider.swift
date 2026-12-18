@@ -23,24 +23,43 @@ final class CopilotProvider {
     let parking: ParkingRepository
     let sources: any TripSourcing
     let guidance: RouteGuidance
+    private let conditions: RouteConditions?
+    /// Answers free-form questions when the rider has saved a Gemini key.
+    var mobility: MobilityCopilotService?
     var routes: [UUID: [TripEngine.Stage]] = [:]
     var declined: Set<String> = []
     private var seeded = false
 
     init(ride: CockpitRide, context: ModelContext, sources: any TripSourcing = TripSources(),
-         location: any TripPositioning = TripLocation()) {
+         location: any TripPositioning = TripLocation(), conditions: RouteConditions? = nil) {
+        self.conditions = conditions
         self.sources = sources
         self.ride = ride
         self.context = context
         parking = ParkingRepository(container: context.container)
         guidance = RouteGuidance(ride: ride, location: location)
+        // Used only when the rider taps Reroute; directions are never re-bought automatically.
+        guidance.replanHandler = { [sources] here, stage in
+            guard let path = try? await sources.path(from: here, to: stage.rack, walking: false) else { return nil }
+            return TripEngine.Stage(stop: stage.stop, rackID: stage.rackID, rackName: stage.rackName,
+                                    rack: stage.rack, ride: path, walk: stage.walk, back: stage.back,
+                                    endsAt: stage.endsAt)
+        }
     }
 
     func connect() {
         guard let ride else { return }
         ride.copilot.respond = { [weak self] prompt in
-            guard let self else { throw CancellationError() }
-            return try await self.reply(prompt)
+            guard let self, let ride = self.ride else { throw CancellationError() }
+            guard let mobility = self.mobility, mobility.hasKey else { return try await self.reply(prompt) }
+            do {
+                return try await mobility.ask(prompt, ride: ride)
+            } catch {
+                try Task.checkCancellation()
+                var local = try await self.reply(prompt)
+                local.message.text = "Gemini didn’t respond, so this is the on-phone answer. " + local.message.text
+                return local
+            }
         }
         ride.copilot.onDecline = { [weak self] card in
             self?.routes[card.id] = nil
@@ -116,7 +135,10 @@ final class CopilotProvider {
             let selection = try await destinations(intent, origin: origin)
             let stages = try await route(selection.items, origin: origin)
             guard !ride.data.moving else { throw CancellationError() }
-            let inputs = try battery(ride)
+            var inputs = try battery(ride)
+            if let conditions {
+                inputs.conditions = await conditions.factor(for: .joining(stages.map(\.ride)), battery: inputs)
+            }
             let result = TripEngine.solve(title: selection.title, origin: origin, stages: stages,
                                           battery: inputs, now: .now)
             routes[result.card.id] = stages

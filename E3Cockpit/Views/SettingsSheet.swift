@@ -8,6 +8,7 @@ struct SettingsSheet: View {
 
     @Bindable var appState: AppState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
     @AppStorage("ble.autoConnect") private var autoConnect = true
     @AppStorage("controls.metric") private var metric = false
     @AppStorage("home.left") private var left = true
@@ -15,9 +16,12 @@ struct SettingsSheet: View {
     @AppStorage("cockpit.awake") private var keepAwake = true
     @AppStorage("home.motion") private var motion = true
     @State private var showImport = false
+    @State private var showDeveloper = false
 
-    private var hasPairing: Bool {
-        (try? KeychainCredentialStore.shared.loadBLEPairing()) != nil
+    @State private var hasPairing = false
+
+    private func refreshPairing() {
+        hasPairing = (try? KeychainCredentialStore.shared.loadBLEPairing()) != nil
     }
 
     var body: some View {
@@ -27,7 +31,8 @@ struct SettingsSheet: View {
                     VStack(alignment: .leading, spacing: S.lg) {
                         QuickJumpStrip(items: [
                             ("connection", "Connection", "antenna.radiowaves.left.and.right"),
-                            ("maps", "Maps & Copilot", "map"),
+                            ("maps", "Maps", "map"),
+                            ("copilot", "Copilot", "waveform"),
                             ("voice", "Voice", "speaker.wave.2"),
                             ("gestures", "Cockpit", "speedometer"),
                             ("layers", "Map Layers", "slider.horizontal.3")
@@ -44,10 +49,11 @@ struct SettingsSheet: View {
                         )
                         .id("connection")
 
-                        SettingsIntegrationsCard()
+                        MapsSetupCard()
                             .id("maps")
 
-                        MapsSetupCard()
+                        SettingsIntegrationsCard()
+                            .id("copilot")
 
                         NavigationAudioSettingsCard {
                             appState.ride.speechCoordinator.previewVoice()
@@ -60,7 +66,11 @@ struct SettingsSheet: View {
                         mapLayersCard
                             .id("layers")
 
-                        AdvancedDiagnosticsCard(appState: appState)
+                        SettingsBackupCard {
+                            appState.ride.refreshEnergyProfile(in: context)
+                        }
+
+                        developerSection
                     }
                     .padding(S.lg)
                 }
@@ -79,8 +89,11 @@ struct SettingsSheet: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .obsidianSheetChrome()
         .tint(P.powerDrawAccent)
+        .onAppear { refreshPairing() }
+        .onChange(of: showImport) { _, _ in refreshPairing() }
+        .animation(DesignSystem.Motion.snappy, value: showDeveloper)
         .sheet(isPresented: Binding(
             get: { appState.bleManager.showingChoices }, set: { appState.bleManager.showingChoices = $0 }
         )) {
@@ -114,6 +127,35 @@ struct SettingsSheet: View {
         VStack(alignment: .leading, spacing: S.md) {
             Label("Map Layers & Range", systemImage: "slider.horizontal.3").font(F.reading)
             MapLayerToggles()
+        }
+        .cockpitCard()
+    }
+
+    private var developerSection: some View {
+        VStack(alignment: .leading, spacing: S.md) {
+            DisclosureGroup(isExpanded: $showDeveloper) {
+                VStack(alignment: .leading, spacing: S.md) {
+                    Button {
+                        appState.activeDrawer = .developer
+                    } label: {
+                        HStack {
+                            Label("Register Lab", systemImage: "chevron.left.forwardslash.chevron.right")
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(P.textSecondary)
+                        }
+                        .gloveTapTarget()
+                        .padding(.horizontal, S.md)
+                        .background(P.surface2.opacity(0.6), in: RoundedRectangle(cornerRadius: M.controlRadius, style: .continuous))
+                    }
+                    AdvancedDiagnosticsCard(appState: appState)
+                }
+                .padding(.top, S.sm)
+            } label: {
+                Label("Developer", systemImage: "wrench.and.screwdriver")
+                    .font(F.detail.bold())
+                    .foregroundStyle(P.textSecondary)
+            }
+            .tint(P.textSecondary)
         }
         .cockpitCard()
     }

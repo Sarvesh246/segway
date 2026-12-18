@@ -18,6 +18,7 @@ enum MapsConfiguration {
     private static let lock = OSAllocatedUnfairLock<String?>(initialState: nil)
     private static let defaultsKey = "google.maps.apiKey"
     static let providerKey = "maps.provider"
+    static let removedKey = "google.maps.removed"
 
     /// Web requests use current credentials even when the SDK has already locked its key.
     static var key: String? {
@@ -41,8 +42,14 @@ enum MapsConfiguration {
         resolve(
             stored: try? KeychainCredentialStore.shared.string(for: .googleMapsAPIKey),
             userDefaults: UserDefaults.standard.string(forKey: defaultsKey),
-            bundled: Bundle.main.object(forInfoDictionaryKey: "GoogleMapsAPIKey") as? String
+            bundled: bundledKey
         )
+    }
+
+    /// The build-time key is ignored once the rider has removed the key in Settings.
+    static var bundledKey: String? {
+        guard !UserDefaults.standard.bool(forKey: removedKey) else { return nil }
+        return Bundle.main.object(forInfoDictionaryKey: "GoogleMapsAPIKey") as? String
     }
 
     fileprivate static func lockActiveKey(_ value: String) {
@@ -84,7 +91,7 @@ final class MapsState {
         case idle = "Not loaded yet"
         case loading = "Loading tiles…"
         case rendered = "Tiles loaded"
-        case timedOut = "Timed out (black screen)"
+        case timedOut = "Couldn’t load"
     }
 
     static var installedBundleID: String {
@@ -123,7 +130,7 @@ final class MapsState {
         let resolved = MapsConfiguration.resolve(
             stored: try? store.string(for: .googleMapsAPIKey),
             userDefaults: usesProcessLock ? UserDefaults.standard.string(forKey: "google.maps.apiKey") : nil,
-            bundled: usesProcessLock ? Bundle.main.object(forInfoDictionaryKey: "GoogleMapsAPIKey") as? String : nil
+            bundled: usesProcessLock ? MapsConfiguration.bundledKey : nil
         )
         hasSavedKey = resolved != nil
         isSDKActive = activeProcessKey != nil
@@ -139,7 +146,7 @@ final class MapsState {
         guard let candidate = MapsConfiguration.resolve(
             stored: try? store.string(for: .googleMapsAPIKey),
             userDefaults: usesProcessLock ? UserDefaults.standard.string(forKey: "google.maps.apiKey") : nil,
-            bundled: usesProcessLock ? Bundle.main.object(forInfoDictionaryKey: "GoogleMapsAPIKey") as? String : nil
+            bundled: usesProcessLock ? MapsConfiguration.bundledKey : nil
         ) else {
             hasSavedKey = false
             return false
@@ -158,6 +165,7 @@ final class MapsState {
         guard let value = MapsConfiguration.resolve(stored: raw, bundled: nil) else { return false }
         do {
             try store.setString(value, for: .googleMapsAPIKey)
+            if usesProcessLock { UserDefaults.standard.set(false, forKey: MapsConfiguration.removedKey) }
             hasSavedKey = true
             if let loaded = activeProcessKey {
                 needsRestartForNewKey = (loaded != value)
@@ -176,6 +184,10 @@ final class MapsState {
 
     func remove() {
         try? store.delete(.googleMapsAPIKey)
+        if usesProcessLock {
+            UserDefaults.standard.removeObject(forKey: "google.maps.apiKey")
+            UserDefaults.standard.set(true, forKey: MapsConfiguration.removedKey)
+        }
         refresh()
         needsRestartForNewKey = isSDKActive
         temporaryAppleFallback = false

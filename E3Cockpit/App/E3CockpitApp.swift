@@ -2,11 +2,26 @@ import GoogleMaps
 import OSLog
 import SwiftData
 import SwiftUI
+import UIKit
+
+@MainActor
+final class E3AppDelegate: NSObject, UIApplicationDelegate {
+    let appState = AppState()
+
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        _ = appState.bleManager
+        SegwayPlusDeepLinkCoordinator.shared.attach(appState)
+        return true
+    }
+}
 
 @main
 struct E3CockpitApp: App {
     @Environment(\.scenePhase) private var scenePhase
-    @State private var appState = AppState()
+    @UIApplicationDelegateAdaptor(E3AppDelegate.self) private var appDelegate
 
     @State private var modelContainer = Self.openStore()
     private let gmsServices: (any NSObjectProtocol)?
@@ -43,8 +58,9 @@ struct E3CockpitApp: App {
         WindowGroup {
             Group {
                 if let modelContainer {
-                    RootView(appState: appState)
+                    RootView(appState: appDelegate.appState)
                         .modelContainer(modelContainer)
+                        .task { appDelegate.appState.modelContainer = modelContainer }
                 } else {
                     ContentUnavailableView {
                         Label("Ride data unavailable", systemImage: "externaldrive.badge.exclamationmark")
@@ -58,9 +74,12 @@ struct E3CockpitApp: App {
             }
             .preferredColorScheme(.dark)
             .scrollIndicators(.hidden)
+            .onOpenURL { url in
+                SegwayPlusDeepLinkCoordinator.shared.handle(url)
+            }
         }
         .onChange(of: scenePhase) { _, phase in
-            appState.handleScenePhase(phase)
+            appDelegate.appState.handleScenePhase(phase)
         }
     }
 }

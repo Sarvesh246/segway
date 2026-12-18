@@ -38,18 +38,21 @@ struct MultiStopPlanner: MultiStopPlanning {
     private func applying(_ learning: (any EnergyLearning)?, to frame: PlanningFrame) -> PlanningFrame {
         guard let learning else { return frame }
         let learnedCapacity = learning.usableCapacityWh(at: frame.now)
-        guard let wh = learnedCapacity.value, wh.isFinite, wh > 0 else { return frame }
         let e = frame.intent.energy
+        let usable = learnedCapacity.value.map { $0.isFinite && $0 > 0 } == true ? learnedCapacity : e.usableWh
         let energy = EnergyInputs(mode: e.mode, recovery: e.recovery, massKg: e.massKg,
-                                  usableWh: learnedCapacity, chargePercent: e.chargePercent,
+                                  usableWh: usable, chargePercent: e.chargePercent,
                                   reservePercent: e.reservePercent, rates: e.rates)
         let intent = TripIntent(id: frame.intent.id, origin: frame.intent.origin,
                                 earliestStart: frame.intent.earliestStart,
                                 requestedStart: frame.intent.requestedStart,
                                 stops: frame.intent.stops, rules: frame.intent.rules,
                                 energy: energy, supply: frame.intent.supply)
+        let costs: any LocalCosts = frame.intent.origin.value.map {
+            LearnedLocalCosts(base: frame.costs, learning: learning, origin: $0)
+        } ?? frame.costs
         return PlanningFrame(revision: frame.revision, now: frame.now, intent: intent,
-                             costs: frame.costs, prechargeWh: frame.prechargeWh)
+                             costs: costs, prechargeWh: frame.prechargeWh)
     }
 
     func evaluate(_ frame: PlanningFrame) async throws -> PlanEvaluation {

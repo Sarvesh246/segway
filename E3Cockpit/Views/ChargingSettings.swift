@@ -20,7 +20,8 @@ private enum ShortcutEndpoint {
     static func save(_ string: String) -> Bool {
         let attributes: [String: Any] = [
             kSecValueData as String: Data(string.utf8),
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            // Readable after the first unlock so a locked phone can still stop charging.
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         ]
         let result = SecItemUpdate(key as CFDictionary, attributes as CFDictionary)
         if result == errSecItemNotFound {
@@ -46,6 +47,10 @@ struct ChargingSettings: View {
 
     var body: some View {
         Section("Charging options") {
+            if ride.data.charging == nil {
+                Text("Plug-in detection isn’t available from this scooter yet, so charge alerts and the guard can’t start on their own.")
+                    .drawerNote()
+            }
             Toggle("Keep screen awake while charging", isOn: $awake)
             Text("Prevents auto-lock while plugged in and connected.").drawerNote()
             DisclosureGroup("Smart Plug Automation (Apple Shortcuts)") {
@@ -56,13 +61,12 @@ struct ChargingSettings: View {
                     failed = !ShortcutEndpoint.save(endpoint)
                     if !failed {
                         saved = endpoint
-                        enabled = false
                     }
                 }.disabled(!ShortcutEndpoint.valid(endpoint) || saved == endpoint || enabled)
                 if failed { Text("Couldn’t save to Keychain.").foregroundStyle(DesignSystem.Palette.critical) }
                 Toggle("80% Smart Charge Guard", isOn: $enabled)
                     .disabled(!enabled && (saved.isEmpty || saved != endpoint))
-                Text("Sends a POST request when battery reaches 80% while active and parked.")
+                Text("Sends a POST request when the battery reaches 80% while Segway + is open and the scooter is parked. A failed request is retried up to three times.")
                     .drawerNote()
                 if let status = ride.webhookStatus {
                     Text(status).drawerNote()
@@ -70,6 +74,9 @@ struct ChargingSettings: View {
             }
         }
         .drawerRows()
+        .onChange(of: enabled) { _, on in
+            if on { Task { await ChargingGuardService.requestNotificationPermission() } }
+        }
         .onAppear {
             saved = ShortcutEndpoint.read() ?? ""
             endpoint = saved

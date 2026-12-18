@@ -121,10 +121,9 @@ actor WeatherContextClient: WeatherProviding {
                 return try await fetchGoogle(at: point, now: now)
             } catch is CancellationError {
                 throw CancellationError()
-            } catch NavigationFailure.quota {
-                return try await fetchOpenMeteo(at: point, now: now)
             } catch {
-                throw error
+                // A rejected key, offline Google or an odd payload shouldn't leave the ride without weather.
+                return try await fetchOpenMeteo(at: point, now: now)
             }
         }
         return try await fetchOpenMeteo(at: point, now: now)
@@ -216,6 +215,7 @@ actor WeatherContextClient: WeatherProviding {
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         req.httpMethod = "GET"
         req.setValue(mask, forHTTPHeaderField: "X-Goog-FieldMask")
+        req.setValue(Bundle.main.bundleIdentifier, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
         return req
     }
 

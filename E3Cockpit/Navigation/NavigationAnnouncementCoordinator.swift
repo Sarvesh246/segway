@@ -81,6 +81,16 @@ final class NavigationAnnouncementCoordinator {
         }
     }
 
+    /// A new leg restarts its step numbering, so earlier announcements must not mute it.
+    func beginLeg() {
+        policy.beginLeg()
+    }
+
+    /// Stops the current utterance without forgetting what was already said.
+    func cancelCurrentSpeech() {
+        speaker.stopImmediately()
+    }
+
     func repeatCurrentInstruction() {
         guard let text = currentInstructionText ?? lastSpokenText else { return }
         speak(text, priority: .immediate)

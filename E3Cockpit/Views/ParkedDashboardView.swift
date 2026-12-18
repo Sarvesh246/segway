@@ -10,6 +10,8 @@ struct ParkedDashboardView: View {
     /// The host owns navigation and dispatches confirmed writes through ScooterBLEActor.
     var send: ((ParkedAction) -> Void)?
     var openPlanner: (() -> Void)?
+    /// Goes straight to destination search from "Where to?".
+    var openSearch: (() -> Void)?
     var openDrawer: ((ParkedAction.Drawer) -> Void)?
     var openCopilot: (() -> Void)?
     var proximity: ProximityManager? = nil
@@ -27,12 +29,14 @@ struct ParkedDashboardView: View {
     @AppStorage("controls.metric") private var metric = false
     @State private var width: CGFloat = 0
     @State private var taps = 0
+    @State private var impactTaps = 0
+    @State private var activeControl: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var size
     private var t: ScooterTelemetry { data.telemetry }
     private var soc: ProvenancedValue<Double> { t.stateOfChargePercent.displayed(connected: data.connected) }
     private var awake: Bool? { data.connected ? t.isScooterAwake.live : nil }
-    private var animation: Animation? { reduceMotion || !motion ? nil : DesignSystem.Motion.disclosure }
+    private var animation: Animation? { reduceMotion || !motion ? nil : DesignSystem.Motion.snappy }
 
     var body: some View {
         ScrollView {
@@ -48,23 +52,22 @@ struct ParkedDashboardView: View {
                 hero
                 if data.connected {
                     controls
-                    ZStack(alignment: .leading) {
-                        Text("Checking scooter…").font(F.pill).hidden().accessibilityHidden(true)
-                        if busy {
-                            ProgressView("Checking scooter…").font(F.pill)
-                        } else if let controlMessage {
-                            Text(controlMessage).font(F.pill).foregroundStyle(controlMessageIsError ? P.caution : P.regen)
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, S.sm)
+                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 }
                 destinations
                 ForEach(data.cards, id: \.self) {
                     ParkedContextualCard(card: $0, data: data, send: send, openDrawer: openDrawer)
+                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 }
             }
             .padding(.horizontal, S.lg).padding(.bottom, S.lg)
+            .animation(animation, value: data.connected)
             .animation(animation, value: awake)
             .animation(animation, value: busy)
+            .animation(animation, value: data.cards)
+        }
+        .onChange(of: busy) { _, isBusy in
+            if !isBusy { activeControl = nil }
         }
         .scrollIndicators(.hidden)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -92,7 +95,8 @@ struct ParkedDashboardView: View {
         }
         .font(F.detail).monospacedDigit().foregroundStyle(P.textPrimary)
         .buttonStyle(.plain).background(P.canvas.ignoresSafeArea())
-        .cockpitHaptic(DesignSystem.Haptics.confirmation, trigger: taps)
+        .cockpitHaptic(DesignSystem.Haptics.selection, trigger: taps)
+        .cockpitHaptic(DesignSystem.Haptics.impact, trigger: impactTaps)
     }
 
     private var hero: some View {
@@ -108,17 +112,19 @@ struct ParkedDashboardView: View {
 
     private var controls: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: S.xs),
-                                 count: size.isAccessibilitySize ? 2 : 4), spacing: S.sm) {
-            control(t.isLocked.live == true ? "Unlock" : "Lock",
-                    t.isLocked.live == true ? "lock.fill" : "lock.open") {
+                                 count: size.isAccessibilitySize ? 2 : 3), spacing: S.sm) {
+            control(t.isLocked.live.map { $0 ? "Unlock" : "Lock" } ?? "Checking",
+                    t.isLocked.live == true ? "lock.fill" : "lock.open",
+                    id: "lock", heavyHaptic: true) {
                 if let locked = t.isLocked.live { send?(.lock(!locked)) }
             }.disabled(t.isLocked.live == nil)
             control(awake.map { $0 ? "Turn off" : "Turn on" } ?? "Checking", "power",
-                    awake == false ? P.regen : P.textPrimary) {
+                    awake == false ? P.regen : P.textPrimary,
+                    id: "power", heavyHaptic: true) {
                 if let awake { send?(awake ? .powerOff : .wake) }
             }.disabled(awake == nil)
-            modeControl.disabled(awake != true)
-            control("Deck lights", "sparkles", t.ambient.enabled.live == true ? P.regen : P.textPrimary) {
+            control("Deck lights", "sparkles", t.ambient.enabled.live == true ? P.regen : P.textPrimary,
+                    id: "lights") {
                 if let enabled = t.ambient.enabled.live { send?(.deckLights(!enabled)) }
             }
             .disabled(awake != true || t.ambient.enabled.live == nil)
@@ -127,41 +133,39 @@ struct ParkedDashboardView: View {
         .disabled(data.moving || send == nil || busy)
     }
 
-    private var modeControl: some View {
-        Menu {
-            ForEach([E3Gear.eco, .drive, .sport, .walk], id: \.rawValue) { gear in
-                Button {
-                    taps += 1
-                    send?(.gear(gear))
-                } label: {
-                    let active = (gear == .walk && t.walkMode?.live == true) ||
-                        (gear.riding != nil && t.rideMode.live == gear.riding && t.walkMode?.live != true)
-                    Label(gear.displayLabel, systemImage: active ? "checkmark" : "speedometer")
+    private func control(_ title: String, _ icon: String, _ tint: Color = P.textPrimary,
+                         id: String? = nil, heavyHaptic: Bool = false,
+                         action: @escaping () -> Void) -> some View {
+        let isActive = id != nil && busy && activeControl == id
+        return Button {
+            guard !data.moving else { return }
+            if heavyHaptic { impactTaps += 1 } else { taps += 1 }
+            if let id { activeControl = id }
+            action()
+        } label: { tile(title, icon, tint, active: isActive) }
+    }
+
+    private func tile(_ title: String, _ icon: String, _ tint: Color, active: Bool = false) -> some View {
+        VStack(spacing: S.sm) {
+            ZStack {
+                Image(systemName: icon)
+                    .font(F.reading)
+                    .foregroundStyle(tint)
+                    .opacity(active ? 0 : 1)
+                if active {
+                    ObsidianInlineProgressRing(size: 18, tint: tint == P.textPrimary ? P.powerDrawAccent : tint)
                 }
             }
-            if let openDrawer {
-                Button("All Controls & Effects…") { openDrawer(.controls) }
-            }
-        } label: {
-            tile(t.modeLabel.live ?? "Mode", "speedometer", P.textPrimary)
-        }.accessibilityLabel("Ride mode, \(t.modeLabel.live ?? "unknown")")
-    }
-
-    private func control(_ title: String, _ icon: String, _ tint: Color = P.textPrimary,
-                         action: @escaping () -> Void) -> some View {
-        Button {
-            guard !data.moving else { return }
-            taps += 1
-            action()
-        } label: { tile(title, icon, tint) }
-    }
-
-    private func tile(_ title: String, _ icon: String, _ tint: Color) -> some View {
-        VStack(spacing: S.sm) {
-            Image(systemName: icon).font(F.reading).foregroundStyle(tint)
+            .frame(minHeight: 24)
             Text(title).font(F.pill).lineLimit(size.isAccessibilitySize ? nil : 2).multilineTextAlignment(.center)
-        }.frame(maxWidth: .infinity).gloveTapTarget().padding(.vertical, S.sm)
-            .background(P.surface1, in: RoundedRectangle(cornerRadius: M.controlRadius))
+        }
+        .frame(maxWidth: .infinity).gloveTapTarget().padding(.vertical, S.sm)
+        .background(active ? P.surface2.opacity(0.6) : P.surface1, in: RoundedRectangle(cornerRadius: M.controlRadius))
+        .overlay(
+            RoundedRectangle(cornerRadius: M.controlRadius)
+                .strokeBorder(active ? P.powerDrawAccent.opacity(0.45) : .clear, lineWidth: M.hairlineWidth)
+        )
+        .animation(animation, value: active)
     }
 
     private func showMap() {
@@ -170,10 +174,15 @@ struct ParkedDashboardView: View {
 
     private var destinations: some View {
         VStack(spacing: S.md) {
-            Button { showMap() } label: {
+            Button { if let openSearch { openSearch() } else { showMap() } } label: {
                 HStack(spacing: S.md) {
-                    Image(systemName: "location.fill").font(F.reading).foregroundStyle(P.canvas)
-                        .gloveTapTarget().background(P.powerDrawAccent, in: Circle())
+                    Image(systemName: "location.fill").font(F.reading).foregroundStyle(P.powerDrawAccent)
+                        .gloveTapTarget()
+                        .background(P.surface2, in: RoundedRectangle(cornerRadius: M.controlRadius, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: M.controlRadius, style: .continuous)
+                                .strokeBorder(P.hairline, lineWidth: M.hairlineWidth)
+                        )
                     VStack(alignment: .leading, spacing: S.xs) {
                         Text("Where to?").font(F.reading.bold())
                         Text("Maps & directions").font(F.detail).foregroundStyle(P.textSecondary)
@@ -198,8 +207,11 @@ struct ParkedDashboardView: View {
             }
             let distance = t.odometerMiles.displayed(connected: data.connected)
             if let miles = distance.value {
-                Text("Odometer · \(metric ? miles * 1.609344 : miles, format: .number.precision(.fractionLength(1))) \(metric ? "km" : "mi") · \(distance.provenance.label)")
-                    .font(F.pill).foregroundStyle(P.textSecondary)
+                let value = metric ? miles * 1.609344 : miles
+                let suffix = distance.provenance.isStale ? " · \(distance.provenance.relativeStaleLabel())" : ""
+                Text("Odometer · \(value, format: .number.precision(.fractionLength(1))) \(metric ? "km" : "mi")\(suffix)")
+                    .font(F.pill)
+                    .foregroundStyle(distance.provenance.isStale ? P.staleText : P.textSecondary)
             }
         }.disabled(data.moving)
     }

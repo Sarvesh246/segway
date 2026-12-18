@@ -14,6 +14,10 @@ enum CredentialKey: String, CaseIterable, Sendable {
     case bleName = "ble.name"
     case bleIdent = "ble.ident"
     case blePwd = "ble.pwd"
+    /// Force Re-Pair password staged before the scooter is told about it, so a crash can't orphan the scooter.
+    case blePwdPending = "ble.pwdPending"
+    /// The whole pairing in one item, so a partial write can't mix two scooters.
+    case blePairing = "ble.pairing"
     case peripheralUUID = "ble.peripheralUUID"
     case googleMapsAPIKey = "api.googleMaps"
     case geminiAPIKey = "api.geminiAIStudio"
@@ -139,7 +143,30 @@ final class KeychainCredentialStore: Sendable {
         try backend.delete(service: service, account: key.rawValue)
     }
 
+    private struct StoredPairing: Codable {
+        var ident: String
+        var pwd: Data
+        var name: String?
+    }
+
+    private func storedPairing() throws -> StoredPairing? {
+        try data(for: .blePairing).flatMap { try? JSONDecoder().decode(StoredPairing.self, from: $0) }
+    }
+
+    /// Replaces only the password of the saved pairing.
+    func updatePassword(_ password: Data) throws {
+        if var stored = try storedPairing() {
+            stored.pwd = password
+            try setData(try JSONEncoder().encode(stored), for: .blePairing)
+        }
+        try setData(password, for: .blePwd)
+    }
+
     func saveBLECredentials(_ creds: ParsedBLECredentials) throws {
+        let stored = StoredPairing(ident: creds.ident, pwd: creds.pwd,
+                                   name: creds.name.flatMap { $0.isEmpty ? nil : $0 })
+        try setData(try JSONEncoder().encode(stored), for: .blePairing)
+        try delete(.blePwdPending)
         try setString(creds.ident, for: .bleIdent)
         try setData(creds.pwd, for: .blePwd)
         if let uuid = creds.peripheralUUID { try setPeripheralUUID(uuid) }
@@ -149,12 +176,14 @@ final class KeychainCredentialStore: Sendable {
     }
 
     func loadBLEPairing() throws -> Pairing? {
-        guard let ident = try string(for: .bleIdent),
+        let stored = try storedPairing()
+        guard let ident = try stored?.ident ?? string(for: .bleIdent),
               let identData = ident.data(using: .ascii), identData.count == 14,
-              let pwd = try data(for: .blePwd), pwd.count == 16 else {
+              let pwd = try stored?.pwd ?? data(for: .blePwd), pwd.count == 16 else {
             return nil
         }
-        let name = try string(for: .bleName) ?? ident
+        // The advertised name can be learned after import.
+        let name = try string(for: .bleName) ?? stored?.name ?? ident
         return Pairing(name: Data(name.utf8), serial: identData, password: pwd)
     }
 
@@ -187,12 +216,21 @@ final class KeychainCredentialStore: Sendable {
             }
         }
 
-        for sep in [":", "|", ";", ","] {
-            let parts = trimmed.split(separator: Character(sep), maxSplits: 2).map(String.init)
-            if parts.count >= 2 {
-                let uuidRaw = parts.count == 3 ? parts[2] : nil
-                return try buildCredentials(ident: parts[0], pwdRaw: parts[1], uuidRaw: uuidRaw, name: nil)
+        // Split at the first separator only: passwords may themselves be colon-separated hex.
+        if let index = trimmed.firstIndex(where: { ":|;,".contains($0) }) {
+            let separator = trimmed[index]
+            var password = String(trimmed[trimmed.index(after: index)...])
+            var uuidRaw: String?
+            if let last = password.lastIndex(of: separator) {
+                let tail = String(password[password.index(after: last)...])
+                // A trailing group of 36 characters is an identifier, not a password byte.
+                if tail.count == 36 {
+                    uuidRaw = tail
+                    password = String(password[..<last])
+                }
             }
+            return try buildCredentials(ident: String(trimmed[..<index]), pwdRaw: password,
+                                        uuidRaw: uuidRaw, name: nil)
         }
 
         throw CredentialStoreError.invalidQRPayload
@@ -207,14 +245,19 @@ final class KeychainCredentialStore: Sendable {
         }
         guard let pwdRaw else { throw CredentialStoreError.invalidPasswordFormat }
         let pwd = try decodePassword(pwdRaw)
-        let uuid = uuidRaw.flatMap { UUID(uuidString: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        var uuid: UUID?
+        if let raw = uuidRaw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            guard let parsed = UUID(uuidString: raw) else { throw CredentialStoreError.invalidIdentifier }
+            uuid = parsed
+        }
         return ParsedBLECredentials(ident: cleanIdent, pwd: pwd, peripheralUUID: uuid, name: name)
     }
 
     private static func decodePassword(_ raw: String) throws -> Data {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hexCandidate = trimmed
-            .replacingOccurrences(of: "0x", with: "")
+        let unprefixed = trimmed.lowercased().hasPrefix("0x") ? String(trimmed.dropFirst(2)) : trimmed
+        let hexCandidate = unprefixed
+            .replacingOccurrences(of: "0x", with: "", options: .caseInsensitive)
             .replacingOccurrences(of: ":", with: "")
             .replacingOccurrences(of: " ", with: "")
         if hexCandidate.count == 32, let hexData = Data(hexString: hexCandidate), hexData.count == 16 {
@@ -223,7 +266,9 @@ final class KeychainCredentialStore: Sendable {
         if let b64 = Data(base64Encoded: trimmed), b64.count == 16 {
             return b64
         }
-        if let utf8 = trimmed.data(using: .utf8), utf8.count == 16 {
+        // Sixteen characters that look like cut-off hex are a typo, not a text password.
+        let looksLikeHex = hexCandidate.allSatisfy { $0.isHexDigit }
+        if !looksLikeHex, let utf8 = trimmed.data(using: .utf8), utf8.count == 16 {
             return utf8
         }
         throw CredentialStoreError.invalidPasswordFormat

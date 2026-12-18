@@ -119,10 +119,14 @@ struct DetourEngine: DetourComputing {
             let eval = try await planner.evaluate(candidateFrame)
             guard eval.feasibility.status == .feasible else { continue }
 
-            let addedDuration = PlanningEvidence([eval.finish.provenance, baseline.finish.provenance])
-                .value(eval.finish.value.flatMap { f in baseline.finish.value.map { f.timeIntervalSince($0) } })
-            let addedEnergy = PlanningEvidence([eval.plan.totalEnergyWh.provenance, baseline.plan.totalEnergyWh.provenance])
-                .value(eval.plan.totalEnergyWh.value.flatMap { e in baseline.plan.totalEnergyWh.value.map { e - $0 } })
+            // With no planned stops the whole trip to the detour is what gets added.
+            let empty = frame.intent.stops.isEmpty
+            let startsAt = empty ? eval.plan.departure : baseline.finish
+            let baselineWh = empty ? 0 : baseline.plan.totalEnergyWh.value
+            let addedDuration = PlanningEvidence([eval.finish.provenance, startsAt.provenance])
+                .value(eval.finish.value.flatMap { f in startsAt.value.map { f.timeIntervalSince($0) } })
+            let addedEnergy = PlanningEvidence([eval.plan.totalEnergyWh.provenance])
+                .value(eval.plan.totalEnergyWh.value.flatMap { e in baselineWh.map { e - $0 } })
 
             guard fitsSlack(addedDuration: addedDuration.value, addedEnergy: addedEnergy.value, slack: slack) else {
                 continue

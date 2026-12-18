@@ -54,7 +54,8 @@ extension ScooterBLEActor {
     /// Returns the new pairing only after AUTH succeeds so the caller can persist it.
     @discardableResult
     func forceRepair(
-        _ approval: RepairApproval, replacement: Data, forceRepairConfirmation: Bool
+        _ approval: RepairApproval, replacement: Data, forceRepairConfirmation: Bool,
+        onPasswordAccepted: (@Sendable () -> Void)? = nil
     ) async throws -> Pairing {
         guard forceRepairConfirmation, isRiding == false, repair.approval == approval,
               let target = repair.target, target.attempt == approval.attempt else {
@@ -62,6 +63,8 @@ extension ScooterBLEActor {
         }
         repair.clearApproval()
         guard replacement.count == 16 else { throw HandshakeError.invalidCredential }
+        passwordAccepted = onPasswordAccepted
+        defer { passwordAccepted = nil }
         try await establish(device: target.device, pairing: target.pairing, replacement: replacement)
         return Pairing(name: target.pairing.name, serial: target.pairing.serial, password: replacement)
     }
@@ -71,6 +74,9 @@ extension ScooterBLEActor {
         invalidateSession(BLEError.released)
         await disconnectCommand?.value
     }
+
+    /// Ends the Segway Mobility pause early at the rider's request.
+    func endReleasePause() { releasedUntil = nil }
 
     private func establish(device: UUID, pairing: Pairing, replacement: Data?) async throws {
         try checkRelease()
@@ -180,9 +186,12 @@ extension ScooterBLEActor {
     }
 
     private func handleLink(_ id: UUID, _ event: LinkEvent) {
-        if id == closing, event == .closed {
-            closing = nil
-            finishLinkWait(.success(()))
+        if id == closing {
+            // A powered-off central reports .failed and never .closed. Both end the old link.
+            switch event {
+            case .closed, .failed: finishClosing(id)
+            default: break
+            }
             return
         }
         guard id == session else { return }
@@ -204,6 +213,14 @@ extension ScooterBLEActor {
         }
     }
 
+    private func finishClosing(_ id: UUID) {
+        guard closing == id else { return }
+        closing = nil
+        closingTimer?.cancel()
+        closingTimer = nil
+        finishLinkWait(.success(()))
+    }
+
     private func linkStreamEnded() {
         streamEnded = true
         invalidateSession(BLEError.unavailable)
@@ -216,6 +233,7 @@ extension ScooterBLEActor {
         gate = nil
         repair = BLERepairState()
         isRiding = nil
+        isPollingPaused = false
         handshake.reset()
         finishLinkWait(.failure(error))
         pollTasks.forEach { $0.cancel() }
@@ -224,6 +242,12 @@ extension ScooterBLEActor {
         if let old, !alreadyClosed {
             closing = old
             disconnectCommand = Task { @MainActor [link] in link.disconnect(session: old) }
+            closingTimer?.cancel()
+            closingTimer = Task { [weak self] in
+                // Never let a missing disconnect callback block reconnects.
+                do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                await self?.finishClosing(old)
+            }
         }
     }
 }

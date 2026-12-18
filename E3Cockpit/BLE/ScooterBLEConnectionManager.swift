@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 #if canImport(CoreBluetooth)
 import CoreBluetooth
 #endif
@@ -8,7 +9,8 @@ import CoreBluetooth
 @Observable
 final class ScooterBLEConnectionManager {
     #if canImport(CoreBluetooth)
-    let link: CoreBluetoothGATTLink
+    private let cbLink: CoreBluetoothGATTLink?
+    let bgLink: any BackgroundGATTLink
     let actor: ScooterBLEActor
     private(set) var discovered: [DiscoveredScooter] = []
     var choices: [DiscoveredScooter] = []
@@ -19,14 +21,24 @@ final class ScooterBLEConnectionManager {
     var isConnecting = false
     var autoConnectEnabled = true
     var connectionPhase: BLEConnectionPhase = .disconnected
-    private var monitorTask: Task<Void, Never>?
-    private var reconnectTask: Task<Void, Never>?
-    private var activeSerial: Data?
+    var isInBackground = false
+    var isPollingPaused = false
+    var monitorTask: Task<Void, Never>?
+    var reconnectTask: Task<Void, Never>?
+    var activeSerial: Data?
+    var activeDeviceID: UUID?
+    var pendingRestoredDevice: UUID?
+    /// Set while a rider-initiated power off may still drop the link.
+    var expectedPowerOffUntil: Date?
+    weak var lastAppState: AppState?
+    private let loadPairing: @MainActor () -> Pairing?
 
     init() {
+        self.loadPairing = { try? KeychainCredentialStore.shared.loadBLEPairing() }
         #if canImport(CoreBluetooth)
         let gattLink = CoreBluetoothGATTLink()
-        self.link = gattLink
+        self.cbLink = gattLink
+        self.bgLink = gattLink
         self.actor = ScooterBLEActor(link: gattLink, registers: (try? RegisterMap.bundled()) ?? .unverifiedEmpty)
         gattLink.discovery.onUpdate = { [weak self] list in
             self?.discovered = list
@@ -38,40 +50,66 @@ final class ScooterBLEConnectionManager {
                 self?.connectionPhase = state == .unauthorized ? .permissionDenied : .unavailable
             }
         }
+        gattLink.onRestoredPeripheral = { [weak self] deviceID, state in
+            self?.handleRestoredPeripheral(deviceID: deviceID, state: state)
+        }
+        gattLink.onUnexpectedDisconnect = { [weak self] deviceID in
+            self?.handleUnexpectedDisconnect(deviceID: deviceID)
+        }
+        gattLink.onBackgroundConnect = { [weak self] deviceID in
+            self?.handleBackgroundConnect(deviceID: deviceID)
+        }
         #endif
     }
 
+    #if canImport(CoreBluetooth)
+    init(
+        testLink: any BackgroundGATTLink,
+        registers: RegisterMap = .unverifiedEmpty,
+        loadPairing: @escaping @MainActor () -> Pairing?
+    ) {
+        self.cbLink = nil
+        self.bgLink = testLink
+        self.actor = ScooterBLEActor(link: testLink, registers: registers)
+        self.loadPairing = loadPairing
+        self.bluetoothState = "On"
+    }
+    #endif
+
     func startScan() {
         #if canImport(CoreBluetooth)
-        guard link.state == .poweredOn else {
-            bluetoothState = Self.label(for: link.state)
+        guard let cbLink else { return }
+        guard cbLink.state == .poweredOn else {
+            bluetoothState = Self.label(for: cbLink.state)
             return
         }
         isScanning = true
-        link.startScan()
+        cbLink.startScan()
         #endif
     }
 
     func stopScan() {
         #if canImport(CoreBluetooth)
         isScanning = false
-        if link.state == .poweredOn { link.stopScan() }
+        if cbLink?.state == .poweredOn { cbLink?.stopScan() }
         #endif
     }
 
     func connect(to deviceID: UUID? = nil, appState: AppState, silentIfUnpaired: Bool = false, retrying: Bool = false) async {
         #if canImport(CoreBluetooth)
-        guard !isConnecting, !appState.isBLEConnected, !appState.ride.data.moving else { return }
+        lastAppState = appState
+        // Automatic recovery may reconnect mid-ride; controls stay locked by the speed gate.
+        guard !isConnecting, !appState.isBLEConnected, retrying || !appState.ride.data.moving else { return }
         if !retrying { cancelAutoReconnect() }
         appState.attachBLEActor(actor)
         appState.setBLEError(nil)
-        link.onRSSI = { [weak appState, actor] rssi in
+        cbLink?.onRSSI = { [weak appState, actor] rssi in
             appState?.ride.proximity.ingestRSSI(rssi)
             Task { await actor.ingestSignalQuality(rssi: rssi) }
         }
 
         let credentials = KeychainCredentialStore.shared
-        guard let pairing = try? credentials.loadBLEPairing() else {
+        guard let pairing = loadPairing() else {
             connectionPhase = .disconnected
             if !silentIfUnpaired {
                 appState.setBLEError("Import your pairing link or QR code to connect.")
@@ -94,33 +132,35 @@ final class ScooterBLEConnectionManager {
         let target: DiscoveredScooter
         if let deviceID {
             target = discovered.first { $0.id == deviceID } ?? DiscoveredScooter(id: deviceID)
+        } else if cbLink == nil {
+            target = DiscoveredScooter(id: savedID ?? activeDeviceID ?? UUID(), localName: savedName)
         } else {
             guard let match = await findScooter(serial: serial, savedName: savedName, savedID: savedID,
-                                               appState: appState) else { return }
+                                               retrying: retrying, appState: appState) else { return }
             target = match
         }
-        guard !Task.isCancelled, !appState.ride.data.moving,
-              (try? credentials.loadBLEPairing()) == pairing else { return }
+        guard !Task.isCancelled, retrying || !appState.ride.data.moving, loadPairing() == pairing else { return }
         let targetID = target.id
+        activeDeviceID = targetID
         let resolved = Pairing(name: target.handshakeName(fallback: pairing.name),
                                serial: pairing.serial, password: pairing.password)
         var lastError: (any Error)?
         for attempt in 0..<3 {
-            guard !Task.isCancelled, !appState.ride.data.moving else { return }
+            guard !Task.isCancelled, retrying || !appState.ride.data.moving else { return }
             do {
                 connectionPhase = .connecting
                 try await actor.connect(device: targetID, pairing: resolved)
-                try? credentials.setPeripheralUUID(targetID)
-                if let name = target.name { try? credentials.setString(name, for: .bleName) }
-                connectionPhase = .synchronizing
-                appState.markBLEConnected()
-                startSessionMonitor(appState: appState)
+                await didConnect(to: target, appState: appState)
                 return
             } catch {
                 lastError = error
                 if !Self.shouldRetryConnect(error) || attempt == 2 { break }
                 try? await Task.sleep(for: .milliseconds(attempt == 0 ? 800 : 1500))
             }
+        }
+        if await recoverStagedPairing(resolved, target: target, appState: appState) { return }
+        if isInBackground, autoConnectEnabled, !appState.isReleasePaused {
+            bgLink.queuePendingBackgroundConnect(device: targetID)
         }
         if let lastError {
             connectionPhase = .outOfRange
@@ -142,12 +182,13 @@ final class ScooterBLEConnectionManager {
 
     #if canImport(CoreBluetooth)
     private func ready(_ appState: AppState) async -> Bool {
+        guard let cbLink else { return true }
         for _ in 0..<50 {
-            if link.state != .unknown && link.state != .resetting { break }
+            if cbLink.state != .unknown && cbLink.state != .resetting { break }
             do { try await Task.sleep(for: .milliseconds(100)) } catch { return false }
         }
-        guard link.state == .poweredOn else {
-            appState.setBLEError(Self.unavailableMessage(link.state))
+        guard cbLink.state == .poweredOn else {
+            appState.setBLEError(Self.unavailableMessage(cbLink.state))
             return false
         }
         return true
@@ -162,16 +203,17 @@ final class ScooterBLEConnectionManager {
         }
     }
 
-    private func findScooter(serial: String, savedName: String?, savedID: UUID?,
+    private func findScooter(serial: String, savedName: String?, savedID: UUID?, retrying: Bool,
                              appState: AppState) async -> DiscoveredScooter? {
+        guard let cbLink else { return savedID.map { DiscoveredScooter(id: $0, localName: savedName) } }
         startScan()
         defer { stopScan() }
         let scanSteps = savedID == nil ? 45 : 8
         for _ in 0..<scanSteps {
             do { try await Task.sleep(for: .milliseconds(150)) } catch { return nil }
-            guard !appState.ride.data.moving else { return nil }
-            guard link.state == .poweredOn, isScanning else {
-                appState.setBLEError(Self.unavailableMessage(link.state))
+            guard retrying || !appState.ride.data.moving else { return nil }
+            guard cbLink.state == .poweredOn, isScanning else {
+                appState.setBLEError(Self.unavailableMessage(cbLink.state))
                 return nil
             }
             if let match = DiscoveredScooter.preferred(in: discovered, serial: serial, savedName: savedName,
@@ -179,67 +221,17 @@ final class ScooterBLEConnectionManager {
                 return match
             }
         }
-        if let savedID, link.hasPeripheral(id: savedID) {
-            return DiscoveredScooter(id: savedID, localName: savedName)
-        }
+        // A paired scooter connects directly; another rider's advertisement never interrupts it.
+        if let savedID { return DiscoveredScooter(id: savedID, localName: savedName) }
         choices = discovered.filter { $0.resemblesScooter || $0.matches(serial) || $0.matches(savedName) }
-        if !choices.isEmpty || (savedID == nil && discovered.contains(where: { $0.name != nil })) {
+        if !choices.isEmpty || discovered.contains(where: { $0.name != nil }) {
             showingChoices = true
             appState.setBLEError("Choose your scooter below or bring it closer.")
-        } else if let savedID {
-            return DiscoveredScooter(id: savedID, localName: savedName)
         } else {
             let status = discovered.isEmpty ? "No nearby scooters detected." : "No matching scooter appeared."
             appState.setBLEError(status + " Wake your scooter, close Segway Mobility, and tap Connect.")
         }
         return nil
-    }
-
-    private func startSessionMonitor(appState: AppState) {
-        monitorTask?.cancel()
-        monitorTask = Task { [weak self, weak appState] in
-            while !Task.isCancelled {
-                guard let self, let appState else { return }
-                let (session, tx, rx, sample, rtt) = await actor.snapshot()
-                guard !Task.isCancelled else { return }
-                if session == nil {
-                    if appState.isBLEConnected {
-                        connectionPhase = .reconnecting
-                        appState.handleBLEDisconnected(reason: "Scooter connection closed.")
-                        scheduleAutoReconnect(appState: appState)
-                    }
-                    return
-                }
-                guard appState.isBLEConnected else { return }
-                let diag = BLEDiagnosticStore.shared.snapshot()
-                connectionPhase = sample.isScooterAwake.live == nil ? .synchronizing : (diag.phase == .degraded ? .degraded : .healthy)
-                if sample != appState.ride.data.telemetry {
-                    appState.applyLiveTelemetry(sample, tx: tx, rx: rx, rttMs: rtt)
-                    if let serial = activeSerial { VehicleStateCache.save(sample, serial: serial) }
-                } else if tx != appState.txCounter.live || rx != appState.rxCounter.live {
-                    appState.updateBLECounters(tx: tx, rx: rx)
-                }
-                do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
-            }
-        }
-    }
-
-    private func scheduleAutoReconnect(appState: AppState) {
-        guard autoConnectEnabled, (appState.releasePauseUntil ?? .distantPast) <= Date(), !appState.ride.data.moving else { return }
-        reconnectTask?.cancel()
-        reconnectTask = Task { [weak self, weak appState] in
-            let schedule = [2, 4, 8, 15, 25, 30] + Array(repeating: 45, count: 12)
-            for (idx, base) in schedule.enumerated() {
-                let jitter = Double.random(in: 0...0.8)
-                try? await Task.sleep(for: .seconds(Double(base) + jitter))
-                guard let self, let appState, !Task.isCancelled, autoConnectEnabled, !appState.isBLEConnected,
-                      !isConnecting, (appState.releasePauseUntil ?? .distantPast) <= Date(), !appState.ride.data.moving else { return }
-                connectionPhase = idx >= 3 ? .outOfRange : .reconnecting
-                BLEDiagnosticStore.shared.update { $0.reconnectCount += 1; $0.phase = connectionPhase }
-                await connect(appState: appState, silentIfUnpaired: true, retrying: true)
-                if appState.isBLEConnected { return }
-            }
-        }
     }
 
     private static func label(for state: CBManagerState) -> String {

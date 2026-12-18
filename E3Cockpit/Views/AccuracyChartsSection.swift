@@ -9,7 +9,17 @@ struct AccuracyChartsSection: View {
     var body: some View {
         if rides.prefix(30).contains(where: { ride in
             RideComparison.Metric.allCases.contains { ride.delta($0).value != nil }
-        }) { trends }
+        }) {
+            trends
+        } else {
+            Section("Model accuracy trends") {
+                ObsidianEmptyState(
+                    icon: "chart.xyaxis.line",
+                    title: "No accuracy trends yet",
+                    subtitle: "Complete a routed ride to compare predictions with actuals."
+                )
+            }.drawerRows()
+        }
     }
 
     private var trends: some View {
@@ -20,7 +30,7 @@ struct AccuracyChartsSection: View {
         } header: {
             Text("Model accuracy trends")
         } footer: {
-            Text("Absolute errors across the last 30 rides. Lower is better. Amber diamonds mark predictions below 50% confidence. SoC uses percentage points.")
+            Text("How far off each prediction was over the last 30 rides. Lower is better. Amber diamonds mark low-confidence predictions.")
                 .drawerNote()
         }.drawerRows()
     }
@@ -58,7 +68,7 @@ struct RideHistoryRow: View {
     @AppStorage("controls.metric") private var metricUnits = false
 
     var body: some View {
-        DisclosureGroup(ride.date.formatted(date: .abbreviated, time: .shortened)) {
+        DisclosureGroup {
             if let miles = ride.miles {
                 TelemetryReadout(reading: miles, font: DesignSystem.Typography.detail) {
                     Text("\(metricUnits ? $0 * 1.609344 : $0, format: .number.precision(.fractionLength(2))) \(metricUnits ? "km" : "mi")")
@@ -86,7 +96,25 @@ struct RideHistoryRow: View {
                     }
                 }
             }
+        } label: {
+            VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
+                Text(ride.date.formatted(date: .abbreviated, time: .shortened))
+                Text(preview).drawerNote()
+            }
         }
+    }
+
+    private var preview: String {
+        var parts: [String] = []
+        if let miles = ride.miles?.value {
+            let value = metricUnits ? miles * 1.609344 : miles
+            parts.append(value.formatted(.number.precision(.fractionLength(1))) + (metricUnits ? " km" : " mi"))
+        }
+        if let arrival = ride.actual.arrival.value {
+            let minutes = max(1, Int((arrival.timeIntervalSince(ride.date) / 60).rounded()))
+            parts.append("\(minutes) min")
+        }
+        return parts.isEmpty ? "No distance recorded" : parts.joined(separator: " · ")
     }
 
     private func pair<T: Sendable>(_ title: String, _ prediction: ProvenancedValue<T>,

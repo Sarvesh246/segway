@@ -132,8 +132,10 @@ struct RelaxationSequence {
                         try await yield(next, at: index + 1, after: key)
                     }
                 } else if let minimum = rule.minimumDwell.value, rule.minimumDwell.hasFreshPlanningValue {
-                    var cut = 1.0
                     let maximum = floor(stop.dwellDuration - minimum)
+                    // About 120 trials per stop; second-by-second trimming exhausted the trial limit.
+                    let increment = max(1, floor(maximum / 120))
+                    var cut = min(increment, maximum)
                     while cut <= maximum {
                         try Task.checkCancellation()
                         var next = candidate
@@ -145,8 +147,8 @@ struct RelaxationSequence {
                         if next.stops[position].dwellDuration < stop.dwellDuration {
                             try await yield(next, at: index + 1, after: key)
                         }
-                        guard cut + 1 > cut else { throw PlanningSearchError.incomplete }
-                        cut += 1
+                        guard cut < maximum else { break }
+                        cut = min(maximum, cut + increment)
                     }
                 } else if stop.dwellDuration >= 1 {
                     throw PlanningSearchError.incomplete

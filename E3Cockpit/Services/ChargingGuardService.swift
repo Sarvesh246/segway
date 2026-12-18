@@ -27,7 +27,7 @@ struct DefaultChargeNotificationScheduler: ChargeNotificationScheduling {
 
         let content = UNMutableNotificationContent()
         content.title = "E3 Pro Charge Target Reached"
-        content.body = "Battery is at \(socPercent)% (Daily 80–85% window). Unplug or turn off the smart plug."
+        content.body = "Battery is at \(socPercent)%. Unplug or turn off the smart plug."
         content.sound = .default
         let request = UNNotificationRequest(
             identifier: "e3cockpit.charge.target80",
@@ -83,6 +83,26 @@ final class ChargingGuardService {
     private(set) var webhookSentThisSession = false
     private(set) var isAlwaysOnActive = false
 
+    /// A brief BLE blip isn't an unplug.
+    private static let unplugConfirmSeconds: TimeInterval = 60
+    private static let maximumWebhookAttempts = 3
+    private static let webhookRetrySeconds: TimeInterval = 60
+    @ObservationIgnored private var unpluggedSince: Date?
+    @ObservationIgnored private var webhookAttempts = 0
+    @ObservationIgnored private var nextWebhookAttempt = Date.distantPast
+    @ObservationIgnored private var webhookInFlight = false
+
+    static func requestNotificationPermission() async {
+        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+    }
+
+    private func resetSessionFlags() {
+        notificationSentThisSession = false
+        webhookSentThisSession = false
+        webhookAttempts = 0
+        nextWebhookAttempt = .distantPast
+    }
+
     init(
         notifier: any ChargeNotificationScheduling = DefaultChargeNotificationScheduler(),
         webhookSender: any ChargeWebhookSending = DefaultChargeWebhookSender(),
@@ -112,11 +132,17 @@ final class ChargingGuardService {
     ) async {
         let data = ride.data
         let pluggedIn = data.connected && data.charging?.pluggedIn.live == true
-        guard pluggedIn, data.stopped else {
-            if !pluggedIn {
-                notificationSentThisSession = false
-                webhookSentThisSession = false
+        if pluggedIn {
+            if let since = unpluggedSince, now.timeIntervalSince(since) >= Self.unplugConfirmSeconds {
+                resetSessionFlags()
             }
+            unpluggedSince = nil
+        } else {
+            let since = unpluggedSince ?? now
+            unpluggedSince = since
+            if now.timeIntervalSince(since) >= Self.unplugConfirmSeconds { resetSessionFlags() }
+        }
+        guard pluggedIn, data.stopped else {
             eta80Daily = .unavailable(reason: data.connected ? "Not charging" : "BLE offline")
             eta100Trip = .unavailable(reason: data.connected ? "Not charging" : "BLE offline")
             isAlwaysOnActive = false
@@ -136,12 +162,13 @@ final class ChargingGuardService {
 
         guard let soc = liveSoC else { return }
 
-        if (80.0...85.0).contains(soc), !notificationSentThisSession {
+        if soc >= 80.0, !notificationSentThisSession {
             notificationSentThisSession = true
             await notifier.scheduleTargetReached(socPercent: Int(soc.rounded()))
         }
 
-        if guardEnabled, isSceneActive, soc >= 80.0, !webhookSentThisSession,
+        if guardEnabled, isSceneActive, soc >= 80.0, !webhookSentThisSession, !webhookInFlight,
+           webhookAttempts < Self.maximumWebhookAttempts, now >= nextWebhookAttempt,
            !Task.isCancelled, ride.data.stopped, ride.data.activeCharge != nil,
            ride.data.telemetry.stateOfChargePercent.live == soc {
             guard let webhookURLString, Self.isValidWebhookURL(webhookURLString),
@@ -149,9 +176,13 @@ final class ChargingGuardService {
                 ride.webhookStatus = "Webhook unavailable. Check the saved URL."
                 return
             }
-            webhookSentThisSession = true
+            webhookInFlight = true
+            webhookAttempts += 1
+            nextWebhookAttempt = now.addingTimeInterval(Self.webhookRetrySeconds)
             ride.webhookStatus = "Sending charge request…"
             let ok = await webhookSender.trigger(url: url)
+            webhookInFlight = false
+            webhookSentThisSession = ok
             ride.webhookStatus = ok
                 ? "Last webhook accepted. Check the plug to confirm charging stopped."
                 : "Last webhook failed. Check the plug manually."

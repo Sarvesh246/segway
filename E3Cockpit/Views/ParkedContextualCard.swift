@@ -18,6 +18,8 @@ struct ParkedSnapshot {
     var connected = false
     var range: ProvenancedValue<Band> = .unavailable(reason: "No prediction")
     var reserve: ProvenancedValue<Double> = .unavailable(reason: "No reserve")
+    /// The most recent live range, kept for display while offline.
+    var lastRange: ProvenancedValue<Band> = .unavailable(reason: "No prediction")
     var departure: ProposedItineraryCard?
     var departureAlert: DepartureAlert? = nil
     var charging: Charging?
@@ -115,6 +117,7 @@ struct ParkedContextualCard: View {
     let data: ParkedSnapshot
     let send: ((ParkedAction) -> Void)?
     var openDrawer: ((ParkedAction.Drawer) -> Void)?
+    @State private var zoomedPhoto = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: S.sm) {
@@ -183,7 +186,7 @@ struct ParkedContextualCard: View {
                         .font(F.detail)
                         .foregroundStyle(date.provenance.isStale ? P.staleText : P.textPrimary)
                     if date.provenance.isStale {
-                        Text(date.provenance.hudLabel)
+                        Text(date.provenance.relativeStaleLabel())
                             .font(F.pill)
                             .foregroundStyle(P.staleText)
                     }
@@ -227,12 +230,17 @@ struct ParkedContextualCard: View {
         time(rack.title, rack.parkedAt.displayed(connected: data.connected))
         HStack(spacing: S.sm) {
             if rack.coordinate.isValid {
-                miniMap(rack).allowsHitTesting(false)
+                miniMap(rack).allowsHitTesting(false).accessibilityHidden(true)
             }
             if let photo = data.photo {
-                Image(uiImage: photo).resizable().scaledToFill()
-                    .frame(width: DesignSystem.Dashboard.mapHeight, height: DesignSystem.Dashboard.mapHeight)
-                    .clipped().accessibilityLabel("Saved rack photo")
+                Button { zoomedPhoto = true } label: {
+                    Image(uiImage: photo).resizable().scaledToFill()
+                        .frame(width: DesignSystem.Dashboard.mapHeight, height: DesignSystem.Dashboard.mapHeight)
+                        .clipped()
+                }
+                .accessibilityLabel("Saved rack photo")
+                .accessibilityHint("Shows the photo full screen")
+                .fullScreenCover(isPresented: $zoomedPhoto) { RackPhotoViewer(photo: photo) }
             }
         }
         .frame(height: DesignSystem.Dashboard.mapHeight)

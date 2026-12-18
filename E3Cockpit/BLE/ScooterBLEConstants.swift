@@ -11,7 +11,7 @@ enum ScooterBLEConstants {
     static let sync0: UInt8 = 0x5A
     static let sync1: UInt8 = 0xA5
     static let maxPayloadLength = 251
-    static let maxIncompleteWireBytes = 263
+    static let maxIncompleteWireBytes = 264
 }
 
 enum Opcode: UInt8, Sendable {

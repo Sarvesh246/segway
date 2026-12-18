@@ -13,21 +13,24 @@ struct RegisterLabView: View {
     @State private var snapshotA: RegisterSnapshot?
     @State private var snapshotB: RegisterSnapshot?
     @State private var snapshotStatus: ProvenancedValue<String>?
+    @State private var changedOnly = false
     @State private var zeroStartResult: ProvenancedValue<String>?
+    @State private var vectorDocument: BackupJSONDocument?
+    @State private var showVectorExporter = false
+    @State private var vectorStatus: String?
     @State private var showImportSheet = false
     @State private var showRepairStep1 = false
     @State private var showRepairStep2 = false
     @State private var repairWarningToken: UUID?
     @State private var repairStatus: String?
+    @State private var busy = false
 
     private var writeLocked: Bool { appState.isWriteLocked }
 
     private var diffRows: [RegisterDiffRow] {
         guard let a = snapshotA, let b = snapshotB else { return [] }
-        let keys = Set(a.registers.keys).union(b.registers.keys).sorted()
-        return keys.map { addr in
-            RegisterDiffRow(address: addr, before: a.registers[addr] ?? Data(), after: b.registers[addr] ?? Data())
-        }
+        let rows = RegisterSnapshot.diff(before: a, after: b)
+        return changedOnly ? rows.filter(\.changed) : rows
     }
 
     var body: some View {
@@ -53,12 +56,28 @@ struct RegisterLabView: View {
             .foregroundStyle(P.textPrimary)
             .navigationTitle("Register Lab")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Settings") { appState.activeDrawer = .settings }
+                }
+            }
             .modifier(ScooterPicker(appState: appState, inLab: true))
             .sheet(isPresented: $showImportSheet) {
                 CredentialImportSheet { _ in
                     showImportSheet = false
                     Task { await appState.connectBLE() }
+                }
+            }
+            .fileExporter(
+                isPresented: $showVectorExporter,
+                document: vectorDocument ?? BackupJSONDocument(),
+                contentType: .json,
+                defaultFilename: "phase0_test_vectors"
+            ) { result in
+                switch result {
+                case .success: vectorStatus = "Exported Encryption2 vector JSON."
+                case .failure(let error): vectorStatus = "Export failed: \(error.localizedDescription)"
                 }
             }
             .alert("Force Re-Pair Warning", isPresented: $showRepairStep1) {
@@ -74,6 +93,7 @@ struct RegisterLabView: View {
                 Text("Step 2 of 2: Only proceed if you are ready to replace the stored BLE pairing key.")
             }
         }
+        .obsidianSheetChrome()
     }
 
     private var linkMetricsCard: some View {
@@ -119,28 +139,47 @@ struct RegisterLabView: View {
             Text("ESC Register Snapshot A vs. B").font(F.reading)
             HStack(spacing: S.sm) {
                 labButton("Capture A", tint: P.powerDrawAccent) { captureSnapshot(slot: "A") }
-                    .disabled(!appState.isBLEConnected)
+                    .disabled(!appState.isBLEConnected || busy)
                 labButton("Capture B", tint: P.powerDrawAccent) { captureSnapshot(slot: "B") }
-                    .disabled(!appState.isBLEConnected)
+                    .disabled(!appState.isBLEConnected || busy)
             }
-            if let snapshotStatus {
-                TelemetryReadout(reading: snapshotStatus, font: F.detail) { Text($0) }
+            if let snapshotStatus { statusText(snapshotStatus) }
+            if let count = snapshotB?.failed.count ?? snapshotA?.failed.count, count > 0 {
+                Text("\(count) registers didn’t answer and are left out of the comparison.")
+                    .font(F.pill)
+                    .foregroundStyle(P.textSecondary)
             }
-            if !diffRows.isEmpty {
-                VStack(alignment: .leading, spacing: S.xs) {
-                    ForEach(diffRows) { row in
-                        HStack(spacing: S.sm) {
-                            Text(String(format: "0x%02X", row.address)).foregroundStyle(P.textSecondary)
-                            Text(hex(row.before)).foregroundStyle(P.textSecondary)
-                            Text("→").foregroundStyle(P.textTertiary)
-                            Text(hex(row.after)).foregroundStyle(row.changed ? P.caution : P.textPrimary)
-                            Spacer()
+            if snapshotA != nil && snapshotB != nil {
+                Toggle("Changed only", isOn: $changedOnly)
+                    .font(F.pill)
+                    .tint(P.regen)
+                if diffRows.isEmpty {
+                    Text("No register differences found.")
+                        .font(F.pill)
+                        .foregroundStyle(P.textSecondary)
+                } else {
+                    VStack(alignment: .leading, spacing: S.xs) {
+                        ForEach(diffRows) { row in
+                            HStack(spacing: S.sm) {
+                                Text(RegisterSnapshot.label(row.address)).foregroundStyle(P.textSecondary)
+                                Text(hex(row.before)).foregroundStyle(P.textSecondary)
+                                Text("→").foregroundStyle(P.textTertiary)
+                                Text(hex(row.after)).foregroundStyle(row.changed ? P.caution : P.textPrimary)
+                                Spacer()
+                            }
+                            .font(F.pill.monospacedDigit())
                         }
-                        .font(F.pill.monospacedDigit())
                     }
+                    .padding(S.sm)
+                    .background(P.surface2, in: RoundedRectangle(cornerRadius: M.controlRadius, style: .continuous))
                 }
-                .padding(S.sm)
-                .background(P.surface2, in: RoundedRectangle(cornerRadius: M.controlRadius, style: .continuous))
+            }
+            labButton("Export Encryption2 Vector JSON", tint: P.regen) {
+                Task { await exportVectorJSON() }
+            }
+            .disabled(!appState.isBLEConnected)
+            if let vectorStatus {
+                Text(vectorStatus).font(F.pill).foregroundStyle(P.textSecondary)
             }
         }
         .cockpitCard()
@@ -148,16 +187,14 @@ struct RegisterLabView: View {
 
     private var zeroStartCard: some View {
         VStack(alignment: .leading, spacing: S.sm) {
-            Text("Elevated-Wheel Zero-Start Probe").font(F.reading)
-            Text("Writes 0x00 and immediately reads back to detect native Zero-Start vs. firmware clamp.")
+            Text("Kick-Start & TCS Check").font(F.reading)
+            Text("Reads current kick-start speed (0x7F) and traction control (0xF3) without modifying controller state.")
                 .font(F.pill).foregroundStyle(P.textSecondary)
-            labButton("Run Zero-Start Probe (0x00)", tint: P.powerDrawAccent) {
+            labButton("Check Kick-Start & TCS", tint: P.powerDrawAccent) {
                 runZeroStartProbe()
             }
-            .disabled(writeLocked)
-            if let zeroStartResult {
-                TelemetryReadout(reading: zeroStartResult, font: F.detail) { Text($0) }
-            }
+            .disabled(writeLocked || busy)
+            if let zeroStartResult { statusText(zeroStartResult) }
         }
         .cockpitCard()
     }
@@ -170,7 +207,7 @@ struct RegisterLabView: View {
             labButton("Force Re-Pair (SET_PWD)", tint: P.critical) {
                 showRepairStep1 = true
             }
-            .disabled(writeLocked)
+            .disabled(writeLocked || busy || appState.controlBusy)
             if let repairStatus {
                 Text(repairStatus).font(F.pill).foregroundStyle(P.textSecondary)
             }
@@ -178,11 +215,26 @@ struct RegisterLabView: View {
         .cockpitCard()
     }
 
+    /// These are lab messages rather than telemetry, so show the reason text itself.
+    private func statusText(_ reading: ProvenancedValue<String>) -> some View {
+        var text = reading.value ?? "—"
+        if case .unavailable(let reason) = reading.provenance { text = reason }
+        return Text(text).font(F.detail.monospacedDigit()).foregroundStyle(P.textSecondary)
+    }
+
     private func metric<V: Sendable>(_ label: String, _ reading: ProvenancedValue<V>, format: @escaping (V) -> Text) -> some View {
-        VStack(alignment: .leading, spacing: S.xs) {
+        let shown = reading.displayed(connected: appState.isBLEConnected)
+        return VStack(alignment: .leading, spacing: S.xs) {
             Text(label).font(F.pill).foregroundStyle(P.textSecondary)
-            TelemetryReadout(reading: reading.displayed(connected: appState.isBLEConnected), font: F.detail, format: format)
+            if let value = shown.value {
+                format(value)
+                    .font(F.detail.monospacedDigit())
+                    .foregroundStyle(shown.provenance.isStale ? P.staleText : P.textPrimary)
+            } else {
+                Text("—").font(F.detail.monospacedDigit()).foregroundStyle(P.textTertiary)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func labButton(_ title: String, tint: Color, action: @escaping () -> Void) -> some View {
@@ -198,17 +250,53 @@ struct RegisterLabView: View {
     }
 
     private func captureSnapshot(slot: String) {
-        if appState.isBLEConnected { snapshotStatus = .unavailable(reason: "Snapshot \(slot) pending Phase 0 register reads") }
+        guard !busy, appState.isBLEConnected, let actor = appState.bleActor else { return }
+        busy = true
+        snapshotStatus = .unavailable(reason: "Reading registers for \(slot)…")
+        Task {
+            defer { busy = false }
+            guard let snap = await actor.captureRegisterSnapshot() else {
+                snapshotStatus = .unavailable(reason: "Snapshot \(slot) failed")
+                return
+            }
+            if slot == "A" { snapshotA = snap } else { snapshotB = snap }
+            snapshotStatus = .measured("Captured \(snap.registers.count) registers (\(slot))", at: snap.capturedAt)
+        }
+    }
+
+    private func exportVectorJSON() async {
+        guard let data = await appState.bleActor?.exportVectorJSON() else {
+            vectorStatus = "No Encryption2 read frame captured yet."
+            return
+        }
+        vectorDocument = BackupJSONDocument(data: data)
+        showVectorExporter = true
     }
 
     private func runZeroStartProbe() {
-        if !writeLocked { zeroStartResult = .unavailable(reason: "Zero-Start probe pending Phase 0 verification") }
+        guard !writeLocked, !busy else { return }
+        busy = true
+        zeroStartResult = .unavailable(reason: "Checking kick-start & TCS…")
+        Task {
+            defer { busy = false }
+            let settings = await appState.readControllerSettings()
+            if let mph = settings?.kickStartMPH {
+                let tcs = settings?.tractionControl == true ? "On" : "Off"
+                zeroStartResult = .measured("Kick-start \(String(format: "%.1f", mph)) mph · TCS \(tcs)", at: .now)
+            } else {
+                zeroStartResult = .unavailable(reason: "Controller settings unavailable")
+            }
+        }
     }
 
     private func prepareRepairStep2() {
         let unavailable = "Repair unavailable: connect to scooter and ensure stationary state."
         guard !writeLocked else { repairStatus = unavailable; return }
         Task {
+            // A repair needs a zero-speed reading taken now, not the last one seen.
+            if let actor = appState.bleActor, let session = await actor.session {
+                await actor.ensureFreshZeroSpeed(expectedSession: session)
+            }
             guard !writeLocked, let uuid = try? KeychainCredentialStore.shared.peripheralUUID(),
                   let actor = appState.bleActor,
                   let token = try? await actor.acknowledgeRepairWarning(device: uuid) else {
@@ -225,7 +313,11 @@ struct RegisterLabView: View {
             repairWarningToken = nil
             return
         }
-        defer { repairWarningToken = nil }
+        busy = true
+        defer {
+            repairWarningToken = nil
+            busy = false
+        }
         do {
             let approval = try await actor.confirmRepair(warning: token)
             var bytes = [UInt8](repeating: 0, count: 16)
@@ -234,11 +326,12 @@ struct RegisterLabView: View {
                 return
             }
             let replacement = Data(bytes)
-            let newPairing = try await actor.forceRepair(approval, replacement: replacement, forceRepairConfirmation: true)
-            try KeychainCredentialStore.shared.setData(newPairing.password ?? replacement, for: .blePwd)
+            // Stage the new password first: a crash after the scooter accepts it must be recoverable.
+            try KeychainCredentialStore.shared.setData(replacement, for: .blePwdPending)
+            try await appState.bleManager.forceRepair(approval, replacement: replacement, appState: appState)
             repairStatus = "Force Re-Pair succeeded and new pwd saved to Keychain."
         } catch {
-            repairStatus = "Force Re-Pair aborted: \(error)"
+            repairStatus = "Force Re-Pair didn’t finish (\(error)). Tap Connect; the app will try both passwords."
         }
     }
 

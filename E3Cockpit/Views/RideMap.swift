@@ -65,7 +65,7 @@ struct RideMap: View {
                 defer { monitor.cancel() }
                 for await path in monitor {
                     guard !Task.isCancelled else { return }
-                    if offline && path.status == .satisfied { reload += 1 }
+                    // Both map SDKs refetch tiles themselves; rebuilding would lose pan and zoom.
                     offline = path.status == .unsatisfied
                 }
             }

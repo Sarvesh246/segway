@@ -35,27 +35,33 @@ struct BatteryHealthView: View {
                             Text($0.formatted())
                         }
                     }
-                    if let temp = data.telemetry.batteryTemperatureCelsius.displayed(connected: data.connected).value {
+                    let temperature = data.telemetry.batteryTemperatureCelsius.displayed(connected: data.connected)
+                    if temperature.value != nil {
                         LabeledContent("Battery temp") {
-                            Text("\(temp, specifier: "%.0f") °C").telemetryFont()
+                            TelemetryReadout(reading: temperature) { Text("\($0, specifier: "%.0f") °C") }
                         }
                     }
-                    if let ctrl = data.telemetry.controllerTemperatureCelsius.displayed(connected: data.connected).value {
+                    let controller = data.telemetry.controllerTemperatureCelsius.displayed(connected: data.connected)
+                    if controller.value != nil {
                         LabeledContent("Controller temp") {
-                            Text("\(ctrl, specifier: "%.0f") °C").telemetryFont()
+                            TelemetryReadout(reading: controller) { Text("\($0, specifier: "%.0f") °C") }
                         }
                     }
                 }.drawerRows()
             } else {
                 Section("Pack") {
-                    Label("Connect to view live battery health", systemImage: "battery.75percent").font(F.detail)
-                    Text("Pack voltage, charge cycles, temperatures, and cell balance appear here when your E3 Pro is awake.").drawerNote()
+                    ObsidianEmptyState(
+                        icon: "battery.75percent",
+                        title: "No live battery reading",
+                        subtitle: "Connect while awake for voltage, cycles, and cell balance."
+                    )
                 }.drawerRows()
             }
-            if data.connected || !log.samples.isEmpty {
+            let standby = data.connected && data.telemetry.isScooterAwake.live == false
+            if !log.samples.isEmpty || (data.connected && !standby) {
                 Section("Voltage sag under load") { sag }.drawerRows()
             }
-            if data.telemetry.cellGroupVoltages.value != nil {
+            if !standby, data.telemetry.cellGroupVoltages.value?.isEmpty == false {
                 Section("Cell balance") { groups }.drawerRows()
             }
             Section("Battery health & habits") {
@@ -84,7 +90,7 @@ struct BatteryHealthView: View {
                     Text(ride.chargingGuard.isAlwaysOnActive ? "Active" : "Standby")
                         .foregroundStyle(ride.chargingGuard.isAlwaysOnActive ? P.regen : P.textSecondary)
                 }
-                LabeledContent("80–85% Notification") {
+                LabeledContent("80% alert") {
                     Text(ride.chargingGuard.notificationSentThisSession ? "Sent this session" : (guardEnabled ? "Waiting" : "Off"))
                         .foregroundStyle(P.textSecondary)
                 }
@@ -107,8 +113,9 @@ struct BatteryHealthView: View {
                 }
                 Chart(log.samples) { point in
                     if let volts = point.drop.value {
-                        LineMark(x: .value("Time", point.id), y: .value("Drop (V)", volts))
-                            .foregroundStyle(P.powerDrawAccent)
+                        LineMark(x: .value("Time", point.id), y: .value("Drop (V)", volts),
+                                 series: .value("Run", point.run))
+                            .foregroundStyle(data.connected ? P.powerDrawAccent : P.stale)
                         if point.id == last.id {
                             PointMark(x: .value("Time", point.id), y: .value("Drop (V)", volts))
                                 .foregroundStyle(P.powerDraw)
@@ -119,8 +126,11 @@ struct BatteryHealthView: View {
                 Text("Drop from the latest idle voltage within 60 seconds.").drawerNote()
             }
         } else {
-            Text("Waiting for idle voltage followed by a measured power draw.")
-                .provenancePill(for: DataProvenance.unavailable(reason: "No load samples"))
+            ObsidianEmptyState(
+                icon: "waveform.path.ecg",
+                title: "No sag samples yet",
+                subtitle: "Voltage drop plots appear after riding or pulling load."
+            )
         }
     }
 
@@ -146,10 +156,7 @@ struct BatteryHealthView: View {
     @ViewBuilder private var capacity: some View {
         let profile = profiles.first
         let estimate = profile?.usableCapacityWh ?? .unavailable(reason: "No model")
-        let history = (profile?.capacityHistory ?? []).filter {
-            if case .estimated = $0.usableWh.provenance { return true }
-            return false
-        }.sorted { $0.recordedAt < $1.recordedAt }
+        let history = (profile?.capacityHistory ?? []).filter { $0.usableWh.value != nil }.sorted { $0.recordedAt < $1.recordedAt }
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.md) {
             if estimate.value != nil {
                 TelemetryReadout(reading: estimate) { Text("\($0, specifier: "%.1f") Wh usable") }
@@ -170,7 +177,11 @@ struct BatteryHealthView: View {
                 .chartYScale(domain: .automatic(includesZero: false))
                 .drawerPlot()
             } else {
-                Text("Usable battery capacity and charging habits appear automatically after a few rides and charges.").drawerNote()
+                ObsidianEmptyState(
+                    icon: "chart.line.uptrend.xyaxis",
+                    title: "Building capacity history",
+                    subtitle: "Usable Wh trends appear after a few rides and charges."
+                )
             }
         }
     }

@@ -59,7 +59,7 @@ struct DeparturePrepModel: Sendable {
             return true
         }
         if count >= Self.minGatingSamples {
-            let z = abs(clamped - prevMean) / sqrt(max(variance, 1e-6))
+            let z = abs(clamped - prevMean) / max(sqrt(max(variance, 0)), 30)
             if z > Self.outlierSigmaLimit { return false }
         }
         let nextMean = (1.0 - Self.emaAlpha) * prevMean + Self.emaAlpha * clamped

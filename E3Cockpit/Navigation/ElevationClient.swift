@@ -61,10 +61,8 @@ actor ElevationClient: ElevationProviding {
                 }
             } catch is CancellationError {
                 throw CancellationError()
-            } catch NavigationFailure.quota, NavigationFailure.denied {
-                // Fall through to Open-Meteo missing cell fill.
             } catch {
-                return unavailableStations(samples: sampled.samples, reason: "Elevation unavailable")
+                // Fall through to Open-Meteo missing cell fill.
             }
         }
 
@@ -100,6 +98,7 @@ actor ElevationClient: ElevationProviding {
         guard let url = comps.url else { throw NavigationFailure.invalidInput }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         req.httpMethod = "GET"
+        req.setValue(Bundle.main.bundleIdentifier, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
 
         let resp = try await quotaGate.execute(
             service: .googleElevation, operation: "elevation", normalizedInput: locations,
@@ -172,10 +171,6 @@ actor ElevationClient: ElevationProviding {
             return Station(point: item.point, alongMeters: item.alongMeters,
                            height: .unavailable(reason: "Elevation unavailable"))
         }
-    }
-
-    private func unavailableStations(samples: [(point: GeoCoordinate, alongMeters: Double)], reason: String) -> [Station] {
-        samples.map { Station(point: $0.point, alongMeters: $0.alongMeters, height: .unavailable(reason: reason)) }
     }
 
     private func cellKey(_ g: SpatialGrid.Key, source: ContextSource, revision: String) -> ElevationCellKey {

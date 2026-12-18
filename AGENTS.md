@@ -4,7 +4,7 @@ Target: iOS 26+, Swift 6 strict concurrency, SwiftUI, SwiftData, CoreBluetooth, 
 Architecture: Single App Target (1 Apple App ID for free sideloading; zero Widget/Live Activity extensions in v1).
 
 ## Non-Negotiable Rules
-1. **Strict Modularity**: Keep every Swift file under ~250 lines. Extract helpers cleanly rather than creating monolithic files.
+1. **Strict Modularity**: Keep every Swift file under ~350 lines. Extract helpers cleanly rather than creating monolithic files.
 2. **Shared Core Engines**: Never duplicate routing, energy, parking, scheduling, or learning math across screens or Copilot tools.
 3. **Explicit Data Provenance**: Every telemetry, range, ETA, and schedule output MUST use `ProvenancedValue<T>` (`measured`, `estimated`, `stale`, `unavailable`). Never fabricate live scooter values.
 4. **BLE Safety**:

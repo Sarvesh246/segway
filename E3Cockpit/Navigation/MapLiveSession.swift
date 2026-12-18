@@ -49,6 +49,7 @@ final class MapLiveSession {
             ride.camera = ride.camera.displayed(connected: false)
         }
         isTracking = true
+        location.backgroundUpdates = false
         location.onHeading = { [weak ride] heading in
             guard let ride else { return }
             ride.cameraController.updateHeading(

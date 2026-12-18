@@ -3,7 +3,7 @@ import Foundation
 import CoreBluetooth
 
 @MainActor
-final class CoreBluetoothGATTLink: NSObject, GATTLink {
+final class CoreBluetoothGATTLink: NSObject, BackgroundGATTLink {
     static let hospitalityWrite = CBUUID(string: "6E400002-0000-0000-006E-696E65626F74")
     static let hospitalityNotify = CBUUID(string: "6E400004-0000-0000-006E-696E65626F74")
     static let nordicWrite = CBUUID(string: "6E400002-B5A3-F393-E0A9-E50E24DCCA9E")
@@ -17,6 +17,8 @@ final class CoreBluetoothGATTLink: NSObject, GATTLink {
     var activePeripheral: CBPeripheral?
     var activeSession: UUID?
     private var pendingConnect: (device: UUID, session: UUID)?
+    private var pendingBackgroundDevice: UUID?
+    private var explicitDisconnectSession: UUID?
     var writeChar: CBCharacteristic?
     var notifyChar: CBCharacteristic?
     var writeWithResponse = true
@@ -25,6 +27,9 @@ final class CoreBluetoothGATTLink: NSObject, GATTLink {
 
     var onStateChange: ((CBManagerState) -> Void)?
     var onRSSI: ((Int) -> Void)?
+    var onRestoredPeripheral: ((UUID, CBPeripheralState) -> Void)?
+    var onUnexpectedDisconnect: ((UUID) -> Void)?
+    var onBackgroundConnect: ((UUID) -> Void)?
 
     override init() {
         super.init()
@@ -74,16 +79,56 @@ final class CoreBluetoothGATTLink: NSObject, GATTLink {
     func disconnect(session: UUID) {
         guard session == activeSession else { return }
         if pendingConnect != nil { stopScan() }
-        pendingConnect = nil; rssiTimer?.cancel(); rssiTimer = nil
-        if let peripheral = activePeripheral { central.cancelPeripheralConnection(peripheral) }
-        else { activeSession = nil; emit(session, .closed) }
+        pendingConnect = nil; pendingBackgroundDevice = nil
+        rssiTimer?.cancel(); rssiTimer = nil
+        explicitDisconnectSession = session
+        if central.state == .poweredOn, let peripheral = activePeripheral {
+            central.cancelPeripheralConnection(peripheral)
+        } else {
+            // No disconnect callback arrives when Bluetooth is off, so close the session here.
+            explicitDisconnectSession = nil; activeSession = nil; activePeripheral = nil
+            writeChar = nil; notifyChar = nil
+            emit(session, .closed)
+        }
+    }
+
+    func pauseRSSIPoll() {
+        rssiTimer?.cancel()
+        rssiTimer = nil
+    }
+
+    func resumeRSSIPoll() {
+        guard activePeripheral?.state == .connected else { return }
+        startRSSIPoll()
+    }
+
+    func queuePendingBackgroundConnect(device: UUID) {
+        guard central.state == .poweredOn, activeSession == nil else { return }
+        guard let peripheral = discovery.peripherals[device] ?? central.retrievePeripherals(withIdentifiers: [device]).first else {
+            return
+        }
+        activePeripheral = peripheral
+        peripheral.delegate = self
+        if peripheral.state == .connected {
+            onBackgroundConnect?(peripheral.identifier)
+        } else {
+            pendingBackgroundDevice = peripheral.identifier
+            central.connect(peripheral, options: [CBConnectPeripheralOptionNotifyOnConnectionKey: true])
+        }
     }
 
     private func beginConnect(device: UUID, session: UUID) {
         pendingConnect = nil
+        pendingBackgroundDevice = nil
         if let peripheral = discovery.peripherals[device] ?? central.retrievePeripherals(withIdentifiers: [device]).first {
             activePeripheral = peripheral; peripheral.delegate = self
-            central.stopScan(); central.connect(peripheral, options: nil)
+            central.stopScan()
+            if peripheral.state == .connected {
+                peripheral.discoverServices(ScooterDiscovery.services)
+                startRSSIPoll()
+            } else {
+                central.connect(peripheral, options: [CBConnectPeripheralOptionNotifyOnConnectionKey: true])
+            }
             return
         }
         pendingConnect = (device, session); startScan()
@@ -106,16 +151,27 @@ final class CoreBluetoothGATTLink: NSObject, GATTLink {
 
 extension CoreBluetoothGATTLink: CBCentralManagerDelegate {
     nonisolated func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
-        let restored = (dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral])?.first
-        let box = restored.map { Box(value: $0) }
+        let restored = (dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral]) ?? []
+        let boxes = restored.map { Box(value: $0) }
         MainActor.assumeIsolated {
-            guard let p = box?.value, activePeripheral == nil else { return }
-            activePeripheral = p
-            p.delegate = self
-            if p.state == .connected {
-                p.discoverServices(ScooterDiscovery.services)
-                startRSSIPoll()
+            let peripherals = boxes.map(\.value)
+            peripherals.forEach { $0.delegate = self }
+            guard let p = peripherals.first(where: { $0.state == .connected })
+                ?? peripherals.first(where: { $0.state == .connecting })
+                ?? peripherals.first else { return }
+            if activePeripheral == nil {
+                activePeripheral = p
+                p.delegate = self
             }
+            if p.state == .connected {
+                if activeSession != nil {
+                    p.discoverServices(ScooterDiscovery.services)
+                    startRSSIPoll()
+                }
+            } else if p.state == .connecting, activeSession == nil {
+                pendingBackgroundDevice = p.identifier
+            }
+            onRestoredPeripheral?(p.identifier, p.state)
         }
     }
 
@@ -150,6 +206,13 @@ extension CoreBluetoothGATTLink: CBCentralManagerDelegate {
         let box = Box(value: peripheral)
         MainActor.assumeIsolated {
             let p = box.value
+            if p.identifier == pendingBackgroundDevice && activeSession == nil {
+                pendingBackgroundDevice = nil
+                activePeripheral = p
+                p.delegate = self
+                onBackgroundConnect?(p.identifier)
+                return
+            }
             guard p.identifier == activePeripheral?.identifier else { return }
             p.delegate = self
             p.discoverServices(ScooterDiscovery.services)
@@ -168,8 +231,12 @@ extension CoreBluetoothGATTLink: CBCentralManagerDelegate {
         let id = peripheral.identifier
         MainActor.assumeIsolated {
             guard id == activePeripheral?.identifier, let session = activeSession else { return }
-            activePeripheral = nil; activeSession = nil; writeChar = nil; notifyChar = nil; rssiTimer?.cancel()
+            let wasExplicit = explicitDisconnectSession == session
+            if wasExplicit { explicitDisconnectSession = nil }
+            activePeripheral = nil; activeSession = nil; writeChar = nil; notifyChar = nil
+            rssiTimer?.cancel(); rssiTimer = nil
             emit(session, .closed)
+            if !wasExplicit { onUnexpectedDisconnect?(id) }
         }
     }
 }

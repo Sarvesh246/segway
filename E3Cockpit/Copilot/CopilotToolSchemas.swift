@@ -22,6 +22,9 @@ struct GeminiSchemaProperty: Codable, Equatable, Sendable {
     var description: String? = nil
     var `enum`: [String]? = nil
     var items: GeminiSchemaItems? = nil
+    /// OBJECT fields describe their members here; `items` is only valid on arrays.
+    var properties: [String: GeminiSchemaProperty]? = nil
+    var required: [String]? = nil
 }
 
 indirect enum GeminiSchemaItems: Codable, Equatable, Sendable {
@@ -122,7 +125,7 @@ struct SearchDestinationsArgs: Codable, Equatable, Sendable {
 }
 struct DestinationCandidateDTO: Codable, Equatable, Sendable {
     let placeID: String; let name: String; let coordinate: CoordinateDTO
-    let categories: [String]; let reachable: Bool; let nearestRackID: String?
+    let categories: [String]; let reachable: Bool?; let nearestRackID: String?
 }
 struct SearchDestinationsResult: Codable, Equatable, Sendable { let candidates: [DestinationCandidateDTO]; let excludedVisitedCount: Int }
 
@@ -169,7 +172,10 @@ struct MultiStopFeasibilityResult: Codable, Equatable, Sendable {
 }
 
 struct GetDatebookScheduleArgs: Codable, Equatable, Sendable { let start_date: Date; let end_date: Date }
-struct DatebookScheduleResult: Codable, Equatable, Sendable { let events: [DatebookEvent]; let tasks: [DatebookTask] }
+struct DatebookScheduleResult: Codable, Equatable, Sendable {
+    let events: [DatebookEvent]; let tasks: [DatebookTask]
+    var note: String? = nil
+}
 
 struct SearchLocationMemoryArgs: Codable, Equatable, Sendable { let query: String; let time_window: String? }
 struct LocationMemoryMatchDTO: Codable, Equatable, Sendable { let placeID: String; let visitedAt: Date; let rideID: UUID }

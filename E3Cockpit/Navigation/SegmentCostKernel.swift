@@ -14,6 +14,7 @@ struct SegmentCostKernel {
         let gravityWh = massKg * 9.80665 / 3_600
         let climb = gravityWh * max(0, riseMeters) / 0.78
         let regen = recoveryFraction * gravityWh * max(0, -riseMeters)
-        return max(0, (flat + climb) * seasonalFactor - regen)
+        // A cold pack accepts less regenerative charge as well as delivering less.
+        return max(0, (flat + climb) * seasonalFactor - regen / max(1, seasonalFactor))
     }
 }

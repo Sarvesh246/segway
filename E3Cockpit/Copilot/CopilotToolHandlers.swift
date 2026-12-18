@@ -1,6 +1,12 @@
 import Foundation
 import SwiftData
 
+enum CopilotDataError: LocalizedError {
+    case locationUnavailable
+
+    var errorDescription: String? { "Current location is unavailable." }
+}
+
 @MainActor
 final class CopilotToolHandlers {
     struct CachedRoute {
@@ -78,14 +84,15 @@ final class CopilotToolHandlers {
     }
 
     func searchDestinations(_ args: SearchDestinationsArgs) async throws -> SearchDestinationsResult {
-        let center = currentOrigin()
+        guard let center = currentOrigin() else { throw CopilotDataError.locationUnavailable }
         let category = DetourCategory.allCases.first { $0.rawValue.caseInsensitiveCompare(args.category ?? "") == .orderedSame } ?? .food
         let places = try await placesClient.search(query: DetourQuery(category: category, textQuery: args.query), near: center)
         let visited = Set(((try? modelContext?.fetch(FetchDescriptor<TripRecord>())) ?? []).flatMap(\.visitedPlaceIDs))
         let excludeVisited = args.exclude_visited ?? true
         var excludedCount = 0
         let repo = modelContext.map { ParkingRepository(container: $0.container) }
-        let rangeMiles = getPersonalizedRange(PersonalizedRangeArgs(mode: nil, reserve_pct: nil)).realisticMiles.value ?? 12.0
+        // Without a battery reading, reachability is unknown rather than assumed.
+        let rangeMiles = getPersonalizedRange(PersonalizedRangeArgs(mode: nil, reserve_pct: nil)).realisticMiles.value
 
         var candidates: [DestinationCandidateDTO] = []
         for place in places {
@@ -95,7 +102,7 @@ final class CopilotToolHandlers {
             candidates.append(DestinationCandidateDTO(
                 placeID: place.id, name: place.name,
                 coordinate: CoordinateDTO(latitude: place.coordinate.latitude, longitude: place.coordinate.longitude),
-                categories: place.types, reachable: distMiles * 2 <= rangeMiles, nearestRackID: rackID
+                categories: place.types, reachable: rangeMiles.map { distMiles * 2 <= $0 }, nearestRackID: rackID
             ))
         }
         return SearchDestinationsResult(candidates: Array(candidates.prefix(5)), excludedVisitedCount: excludedCount)
@@ -124,12 +131,18 @@ final class CopilotToolHandlers {
         })
     }
 
-    func currentOrigin() -> GeoCoordinate {
-        ride.camera.value?.target ?? ride.data.parking?.coordinate ?? GeoCoordinate(latitude: 30.6152, longitude: -96.3429)
+    /// The rider's position, or the parked scooter's. Never a made-up default.
+    func currentOrigin() -> GeoCoordinate? {
+        ride.camera.value?.target ?? ride.data.parking?.coordinate
     }
 
     func currentSnapshot(at date: Date = Date()) -> LearningSnapshot {
-        intelligence?.snapshot(at: date) ?? LearningSnapshot(
+        if let intelligence { return intelligence.snapshot(at: date) }
+        // Read learned values once a profile exists, without creating an empty one.
+        if let modelContext, let profile = (try? modelContext.fetch(FetchDescriptor<IntelligenceProfile>()))?.first {
+            return IntelligenceCoordinator(profile: profile, modelContext: modelContext).snapshot(at: date)
+        }
+        return LearningSnapshot(
             capturedAt: date, baselines: EnergyBaselines(),
             usableCapacityWh: .estimated(340, confidence: 0, sampleCount: 0),
             adaptiveReservePercent: ride.data.reserve,

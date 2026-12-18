@@ -38,8 +38,8 @@ struct CopilotItineraryCard: View {
                     Text("Rack and travel times unavailable").foregroundStyle(P.textSecondary)
                 }
                 rule
-                reading("Arrival SoC", percent(visit.remainingSoCPercent))
-                reading("Return SoC", percent(details?.returnCharge ?? .unavailable(reason: "No return leg")))
+                reading("Battery on arrival", percent(visit.remainingSoCPercent))
+                reading("Battery back home", percent(details?.returnCharge ?? .unavailable(reason: "No return leg")))
                 rule
                 reading("Leave at", clock(card.plan.departure))
                 reading("Latest leave-by", clock(details?.latestDeparture ?? .unavailable(reason: "No deadline")))
@@ -105,8 +105,10 @@ struct CopilotItineraryCard: View {
             if expanded {
                 reading("Venue arrival", clock(visit.arrival))
                 reading("Venue departure", clock(visit.departure))
-                reading("Trip energy", card.plan.totalEnergyWh.map { $0.formatted() + " Wh" })
-                reading("Lowest SoC", percent(card.feasibility.minimumSoCPercent))
+                reading("Trip energy", card.plan.totalEnergyWh.map {
+                    $0.formatted(.number.precision(.fractionLength(0))) + " Wh"
+                })
+                reading("Lowest battery", percent(card.feasibility.minimumSoCPercent))
                 if let details { reading("Reserve", percent(details.reserve)) }
                 ForEach(card.feasibility.relaxationProposals) { proposal in
                     Text(proposal.reason)

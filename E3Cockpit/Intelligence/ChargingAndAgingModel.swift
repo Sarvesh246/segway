@@ -13,6 +13,7 @@ struct ChargingAndAgingModel: Sendable {
     static let slowCapacityAlpha = 0.10
     static let windowAlpha = 0.25
     static let outlierSigmaLimit = 2.5
+    static let minSigmaCapacityWh = 15.0
 
     func observeChargingSession(
         plugIn: Date,
@@ -77,17 +78,21 @@ struct ChargingAndAgingModel: Sendable {
               deltaSoCPercent.isFinite, deltaSoCPercent >= Self.minDeltaSoCPercent else { return false }
 
         // Reject cold/extreme ambient temperatures so cold voltage sag never mimics permanent battery fade.
-        if let tempC = ambientCelsius {
-            guard tempC.isFinite, (Self.minCleanTempCelsius...Self.maxCleanTempCelsius).contains(tempC) else {
-                return false
-            }
-        }
+        guard let tempC = ambientCelsius, tempC.isFinite,
+              (Self.minCleanTempCelsius...Self.maxCleanTempCelsius).contains(tempC) else { return false }
 
         let rawCapacity = measuredDeltaWh / (deltaSoCPercent / 100.0)
         let clamped = min(max(rawCapacity, Self.minCapacityWh), Self.maxCapacityWh)
+        // Gate before storing so one bad session can't drag the rolling median.
+        let previous = profile.capacityHistory.compactMap(\.usableWh.value).sorted()
+        if previous.count >= 5 {
+            let median = previous[previous.count / 2]
+            let sigma = max(sqrt(max(variance, 0)), Self.minSigmaCapacityWh)
+            if abs(clamped - median) / sigma > Self.outlierSigmaLimit { return false }
+        }
         let observation = CapacityObservation(
             recordedAt: date,
-            usableWh: .measured(clamped, at: date),
+            usableWh: .estimated(clamped, confidence: 0.5, sampleCount: 1),
             chargeCycles: chargeCycles
         )
         profile.capacityHistory = Array((profile.capacityHistory + [observation]).suffix(Self.rollingWindowMaxCount))
@@ -108,7 +113,7 @@ struct ChargingAndAgingModel: Sendable {
             return 0
         }()
         if currentCount >= 5, let prevMean = profile.usableCapacityWh.value {
-            let z = abs(rollingMedian - prevMean) / sqrt(max(variance, 1e-6))
+            let z = abs(rollingMedian - prevMean) / max(sqrt(max(variance, 0)), Self.minSigmaCapacityWh)
             if z > Self.outlierSigmaLimit { return false }
         }
 

@@ -14,9 +14,16 @@ struct ParkedStatus: View {
     let connecting: Bool
     let connectionMessage: String?
     @State private var photoLoadFailed = false
+    @State private var hasPairing = false
+    @State private var showCamera = false
     @State private var selectedPhoto: PhotosPickerItem?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var t: ScooterTelemetry { data.telemetry }
-    private var hasPairing: Bool { (try? KeychainCredentialStore.shared.loadBLEPairing()) != nil }
+    /// Offered beside a parked scooter too, including one still connected and locked.
+    private var canPhotograph: Bool {
+        guard onAttachRackPhoto != nil, !data.moving else { return false }
+        return data.parking != nil || (data.stopped && t.isLocked.live == true)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: S.sm) {
@@ -24,20 +31,39 @@ struct ParkedStatus: View {
                 VStack(alignment: .leading, spacing: S.xs) {
                     Text("Segway E3 Pro").font(F.reading.bold()).lineLimit(1).minimumScaleFactor(0.72)
                     HStack(spacing: S.sm) {
-                        Circle().fill(data.connected ? P.regen : P.stale)
-                            .frame(width: S.sm, height: S.sm)
-                        Text(status).font(F.pill).foregroundStyle(P.textSecondary)
+                        PulsingStatusDot(
+                            color: data.connected ? P.regen : (connecting ? P.powerDrawAccent : P.stale),
+                            pulsing: connecting && !data.connected
+                        )
+                        Text(status)
+                            .font(F.pill)
+                            .foregroundStyle(P.textSecondary)
+                            .contentTransition(.opacity)
+                        if data.connected, let mode = t.modeLabel.live {
+                            Text(mode)
+                                .font(F.pill)
+                                .foregroundStyle(P.textPrimary)
+                                .padding(.horizontal, S.sm)
+                                .padding(.vertical, 2)
+                                .background(P.surface2, in: M.capsule)
+                                .overlay(M.capsule.strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
+                                .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                        }
                     }
+                    .animation(reduceMotion ? nil : DesignSystem.Motion.snappy, value: connecting)
+                    .animation(reduceMotion ? nil : DesignSystem.Motion.snappy, value: data.connected)
                 }
                 Spacer(minLength: S.xs)
                 if !data.connected {
                     Button { send?(.connectBLE) } label: {
-                        if connecting { ProgressView().gloveTapTarget() }
-                        else {
-                            Text(hasPairing ? "Connect" : "Pair")
-                                .foregroundStyle(P.powerDrawAccent).gloveTapTarget()
-                        }
+                        Text(connecting ? "Connecting…" : (hasPairing ? "Connect" : "Pair"))
+                            .font(F.detail)
+                            .foregroundStyle(connecting ? P.textSecondary : P.powerDrawAccent)
+                            .padding(.horizontal, S.sm)
+                            .gloveTapTarget()
+                            .contentTransition(.opacity)
                     }.disabled(connecting)
+                    .animation(reduceMotion ? nil : DesignSystem.Motion.snappy, value: connecting)
                 }
                 Button { send?(.open(.settings)) } label: {
                     Image(systemName: "gearshape").font(F.reading).gloveTapTarget()
@@ -45,9 +71,18 @@ struct ParkedStatus: View {
                 }.accessibilityLabel("Settings")
             }
             if let connectionMessage { Text(connectionMessage).font(F.pill).foregroundStyle(P.caution) }
-            if !data.connected, data.parking != nil, onAttachRackPhoto != nil {
+            if canPhotograph {
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    Button { showCamera = true } label: {
+                        Label("Take rack photo", systemImage: "camera")
+                            .foregroundStyle(P.powerDrawAccent).gloveTapTarget()
+                    }
+                    .fullScreenCover(isPresented: $showCamera) {
+                        CameraCapture { image in onAttachRackPhoto?(image) }.ignoresSafeArea()
+                    }
+                }
                 PhotosPicker(selection: $selectedPhoto, matching: .images) {
-                    Label(data.photo == nil ? "Attach rack photo" : "Replace rack photo", systemImage: "camera")
+                    Label(data.photo == nil ? "Choose rack photo" : "Replace rack photo", systemImage: "photo")
                         .foregroundStyle(P.powerDrawAccent)
                 }
                 .gloveTapTarget()
@@ -64,6 +99,9 @@ struct ParkedStatus: View {
                 }
             }
         }.disabled(data.moving || send == nil)
+        .task(id: "\(data.connected)-\(connecting)") {
+            hasPairing = (try? KeychainCredentialStore.shared.loadBLEPairing()) != nil
+        }
     }
 
     private var status: String {

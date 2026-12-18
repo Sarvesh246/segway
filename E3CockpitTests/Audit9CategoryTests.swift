@@ -45,8 +45,8 @@ final class Audit9CategoryTests: XCTestCase {
             mode: .oneWay
         )
         XCTAssertEqual(roundTrip?.envelope.boundary.value?.count, 36)
-        XCTAssertEqual(roundTrip?.radiusMiles.value ?? 0, 4.0, accuracy: 0.01)
-        XCTAssertEqual(oneWay?.radiusMiles.value ?? 0, 8.0, accuracy: 0.01)
+        XCTAssertEqual(roundTrip?.radiusMiles.value ?? 0, 3.2, accuracy: 0.01)
+        XCTAssertEqual(oneWay?.radiusMiles.value ?? 0, 6.4, accuracy: 0.01)
         XCTAssertTrue(roundTrip?.envelope.dashed == true)
     }
 

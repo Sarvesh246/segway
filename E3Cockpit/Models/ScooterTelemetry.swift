@@ -80,7 +80,10 @@ struct ScooterTelemetry: Codable, Equatable, Sendable {
     var rideMode: ProvenancedValue<RideMode>
     var walkMode: ProvenancedValue<Bool>? = nil
     var modeLabel: ProvenancedValue<String> {
-        if let walkMode, walkMode.value == true { return walkMode.map { _ in "Walk" } }
+        // An old Walk reading must not hide a live Eco, Drive or Sport reading.
+        if let walkMode, walkMode.value == true, walkMode.live == true || rideMode.live == nil {
+            return walkMode.map { _ in "Walk" }
+        }
         return rideMode.map { $0.rawValue.capitalized }
     }
     var isLocked: ProvenancedValue<Bool>

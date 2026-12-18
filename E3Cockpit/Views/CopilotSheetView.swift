@@ -7,7 +7,6 @@ struct CopilotSheetView: View {
     private typealias F = DesignSystem.Typography
     private typealias M = DesignSystem.Metrics
     let ride: CockpitRide
-    var mobilityService: MobilityCopilotService? = nil
     var onStart: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @FocusState private var typing: Bool
@@ -39,12 +38,11 @@ struct CopilotSheetView: View {
         .padding(.horizontal, S.lg).padding(.bottom, S.sm)
         .font(F.detail).monospacedDigit().foregroundStyle(P.textPrimary)
         .tint(P.powerDraw).buttonStyle(.plain)
-        .background(P.canvas.ignoresSafeArea()).preferredColorScheme(.dark)
+        .background(P.canvas.ignoresSafeArea())
+        .obsidianSheetChrome()
+        .animation(DesignSystem.Motion.snappy, value: session.waiting)
         .onChange(of: ride.data.moving, initial: true) { _, moving in
             if moving { typing = false; dismiss() }
-        }
-        .onAppear {
-            mobilityService?.attach(to: session, ride: ride)
         }
     }
 
@@ -76,7 +74,8 @@ struct CopilotSheetView: View {
                         row(entry).id(entry.id)
                     }
                     if session.waiting {
-                        Label("Checking trip data…", systemImage: "clock").foregroundStyle(P.textSecondary)
+                        CopilotThinkingPill()
+                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -93,10 +92,10 @@ struct CopilotSheetView: View {
         return VStack(alignment: .leading, spacing: S.sm) {
             Rectangle().fill(P.hairline).frame(height: M.hairlineWidth)
             Text(message.role == .rider ? "You" : "Copilot").font(F.pill).foregroundStyle(P.textSecondary)
-            if let source = entry.scooterSource {
+            if let source = entry.scooterSource, source.shouldDisplayPill {
                 Text("Scooter").font(F.pill).provenancePill(for: source)
             }
-            if let source = entry.contextSource { ProvenancePill(source: source) }
+            if let source = entry.contextSource, source.shouldDisplayPill { ProvenancePill(source: source) }
             Text(message.text).fixedSize(horizontal: false, vertical: true)
             if let spot = entry.parking, spot.coordinate.isValid {
                 RideMap(
@@ -113,7 +112,7 @@ struct CopilotSheetView: View {
             }
             if message.role == .assistant, let card = message.itinerary {
                 CopilotItineraryCard(card: card, details: entry.details,
-                    canStart: ride.planning.start != nil, accepted: ride.data.departure == card) { action in
+                    canStart: ride.planning.start != nil && entry.details != nil, accepted: ride.data.departure == card) { action in
                     guard session.perform(action, entry: entry, ride: ride) else { return }
                     if action == .start { dismiss(); onStart?() }
                 }

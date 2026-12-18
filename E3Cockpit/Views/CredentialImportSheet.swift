@@ -11,6 +11,9 @@ struct CredentialImportSheet: View {
     var onImported: ((ParsedBLECredentials) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @State private var pendingReplacement: ParsedBLECredentials?
+    @State private var scannerGeneration = 0
     @State private var rawPayload = ""
     @State private var statusMessage: String?
     @State private var isError = false
@@ -48,6 +51,22 @@ struct CredentialImportSheet: View {
                 }
             }
         }
+        .obsidianSheetChrome()
+        .onChange(of: phase) { _, value in
+            // Camera permission can change while the rider is in iOS Settings.
+            if value == .active {
+                cameraAuthorized = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+            }
+        }
+        .alert("Replace saved pairing?", isPresented: Binding(
+            get: { pendingReplacement != nil },
+            set: { if !$0 { pendingReplacement = nil } }
+        ), presenting: pendingReplacement) { parsed in
+            Button("Replace", role: .destructive) { save(parsed) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("This phone already has a scooter paired. The new pairing replaces it.")
+        }
         .task {
             if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
                 cameraAuthorized = await AVCaptureDevice.requestAccess(for: .video)
@@ -62,12 +81,12 @@ struct CredentialImportSheet: View {
             Text("Pair first in Segway Mobility, then close it. Scan a pairing code containing your serial and pairing password, or paste the private link below. A serial label alone won’t work.")
                 .font(F.pill)
                 .foregroundStyle(P.textSecondary)
-            if cameraAuthorized && scannerActive {
+            if cameraAuthorized && scannerActive && AVCaptureDevice.default(for: .video) != nil {
                 QRScannerRepresentable { code in
                     scannerActive = false
-                    rawPayload = code
                     importPayload(code)
                 }
+                .id(scannerGeneration)
                 .frame(height: 220)
                 .clipShape(RoundedRectangle(cornerRadius: M.controlRadius, style: .continuous))
                 .overlay {
@@ -78,14 +97,20 @@ struct CredentialImportSheet: View {
                 HStack {
                     Image(systemName: "qrcode.viewfinder")
                         .foregroundStyle(P.textSecondary)
-                    Text(cameraAuthorized ? "QR captured" : "Camera unavailable. Paste your link below.")
+                    Text(scannerMessage)
                         .font(F.pill)
                         .foregroundStyle(P.textSecondary)
                     Spacer()
-                    if cameraAuthorized {
-                        Button("Rescan") { scannerActive = true }
-                            .font(F.pill)
-                            .foregroundStyle(P.powerDrawAccent)
+                    if cameraAuthorized && AVCaptureDevice.default(for: .video) != nil {
+                        Button {
+                            scannerGeneration += 1
+                            scannerActive = true
+                            statusMessage = nil
+                        } label: {
+                            Text("Rescan").gloveTapTarget()
+                        }
+                        .font(F.pill)
+                        .foregroundStyle(P.powerDrawAccent)
                     }
                 }
                 .padding(S.md)
@@ -103,6 +128,7 @@ struct CredentialImportSheet: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .font(F.detail.monospacedDigit())
+                .privacySensitive()
                 .padding(S.md)
                 .background(P.surface2, in: RoundedRectangle(cornerRadius: M.controlRadius, style: .continuous))
             Button {
@@ -121,17 +147,41 @@ struct CredentialImportSheet: View {
         .cockpitCard()
     }
 
+    private var scannerMessage: String {
+        if AVCaptureDevice.default(for: .video) == nil { return "No camera. Paste your link below." }
+        if !cameraAuthorized { return "Camera access is off. Allow it in Settings or paste your link below." }
+        return isError ? "That code isn’t a pairing code." : "QR captured"
+    }
+
     private func importPayload(_ payload: String) {
         do {
             let parsed = try KeychainCredentialStore.parseQRPayload(payload)
+            isError = false
+            if (try? store.loadBLEPairing()) != nil {
+                pendingReplacement = parsed
+            } else {
+                save(parsed)
+            }
+        } catch {
+            isError = true
+            statusMessage = "This code doesn’t contain a serial and pairing password. A serial sticker alone won’t work."
+        }
+    }
+
+    private func save(_ parsed: ParsedBLECredentials) {
+        do {
             try store.saveBLECredentials(parsed)
             isError = false
             rawPayload = ""
             statusMessage = "Pairing saved to Keychain."
-            onImported?(parsed)
+            // Leave the confirmation on screen long enough to read before the sheet closes.
+            Task {
+                try? await Task.sleep(for: .milliseconds(900))
+                onImported?(parsed)
+            }
         } catch {
             isError = true
-            statusMessage = "Couldn’t save this pairing. Check that the code contains both the serial and password, then try again."
+            statusMessage = "Couldn’t save to Keychain. Unlock your phone and try again."
         }
     }
 }

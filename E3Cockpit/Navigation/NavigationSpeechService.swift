@@ -18,6 +18,8 @@ protocol NavigationSpeaking: AnyObject {
 final class AVNavigationSpeechService: NSObject, NavigationSpeaking, AVSpeechSynthesizerDelegate {
     private let synthesizer = AVSpeechSynthesizer()
     private var audioSessionActive = false
+    private var currentUtteranceID: ObjectIdentifier?
+    private var releaseTask: Task<Void, Never>?
     nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
 
     var isSpeaking: Bool { synthesizer.isSpeaking }
@@ -43,16 +45,24 @@ final class AVNavigationSpeechService: NSObject, NavigationSpeaking, AVSpeechSyn
             synthesizer.stopSpeaking(at: .immediate)
         }
 
+        // Alerts such as off-route or GPS loss replace a turn prompt that is already stale.
+        if priority == .alert && synthesizer.isSpeaking {
+            synthesizer.stopSpeaking(at: .word)
+        }
+
+        releaseTask?.cancel()
         activateAudioSession(duckOtherAudio: settings.duckOtherAudio)
         let utterance = AVSpeechUtterance(string: trimmed)
         utterance.voice = NavigationVoiceCatalog.bestVoice(preferredID: settings.voiceIdentifier)
         utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, max(AVSpeechUtteranceMinimumSpeechRate, settings.speechRate))
         utterance.pitchMultiplier = 1.0
         utterance.volume = 1.0
+        currentUtteranceID = ObjectIdentifier(utterance)
         synthesizer.speak(utterance)
     }
 
     func stopImmediately() {
+        currentUtteranceID = nil
         if synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)
         }
@@ -62,7 +72,8 @@ final class AVNavigationSpeechService: NSObject, NavigationSpeaking, AVSpeechSyn
     private func activateAudioSession(duckOtherAudio: Bool) {
         let session = AVAudioSession.sharedInstance()
         let options: AVAudioSession.CategoryOptions = duckOtherAudio
-            ? [.duckOthers, .interruptSpokenAudioAndMixWithOthers]
+            // Lower podcasts and music under the prompt instead of pausing them.
+            ? [.duckOthers, .mixWithOthers]
             : [.mixWithOthers]
         do {
             try session.setCategory(.playback, mode: .voicePrompt, options: options)
@@ -75,10 +86,33 @@ final class AVNavigationSpeechService: NSObject, NavigationSpeaking, AVSpeechSyn
         }
     }
 
+    /// The session stays busy briefly after speech stops; retry so music never stays ducked.
     private func deactivateAudioSession() {
-        guard audioSessionActive else { return }
-        audioSessionActive = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        releaseTask?.cancel()
+        guard audioSessionActive, !releaseAudioSession() else { return }
+        releaseTask = Task { [weak self] in
+            for _ in 0..<10 {
+                do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+                if self?.releaseAudioSession() != false { return }
+            }
+        }
+    }
+
+    private func releaseAudioSession() -> Bool {
+        do {
+            try AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+            audioSessionActive = false
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func finished(_ id: ObjectIdentifier) {
+        // A cancelled earlier prompt must not release the session under the new one.
+        guard id == currentUtteranceID else { return }
+        currentUtteranceID = nil
+        deactivateAudioSession()
     }
 
     private func registerNotifications() {
@@ -115,16 +149,12 @@ final class AVNavigationSpeechService: NSObject, NavigationSpeaking, AVSpeechSyn
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        Task { @MainActor [weak self] in
-            guard let self, !self.synthesizer.isSpeaking else { return }
-            self.deactivateAudioSession()
-        }
+        let id = ObjectIdentifier(utterance)
+        Task { @MainActor [weak self] in self?.finished(id) }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        Task { @MainActor [weak self] in
-            guard let self, !self.synthesizer.isSpeaking else { return }
-            self.deactivateAudioSession()
-        }
+        let id = ObjectIdentifier(utterance)
+        Task { @MainActor [weak self] in self?.finished(id) }
     }
 }

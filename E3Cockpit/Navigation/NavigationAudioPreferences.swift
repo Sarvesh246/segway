@@ -34,7 +34,8 @@ struct NavigationAudioSettings: Equatable, Sendable {
         let rawMode = defaults.string(forKey: "nav.audio.mode") ?? VoiceGuidanceMode.full.rawValue
         let mode = VoiceGuidanceMode(rawValue: rawMode) ?? .full
         let voiceID = defaults.string(forKey: "nav.audio.voiceID")
-        let storedRate = defaults.object(forKey: "nav.audio.rate") as? Float
+        // Settings stores this as a Double; `as? Float` would reject most of those values.
+        let storedRate = (defaults.object(forKey: "nav.audio.rate") as? NSNumber)?.floatValue
         let rate = storedRate ?? AVSpeechUtteranceDefaultSpeechRate
         let duck = defaults.object(forKey: "nav.audio.duck") as? Bool ?? true
         let metric = defaults.bool(forKey: "controls.metric")

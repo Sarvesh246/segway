@@ -4,6 +4,8 @@ struct PersonalEnergyModel: Sendable {
     static let emaAlpha = 0.20
     static let outlierSigmaLimit = 2.5
     static let minGatingSamples = 5
+    /// Real rides vary at least this much; a near-zero variance must not reject everything.
+    static let minSigmaWhPerMile = 2.0
     static let minWhPerMile = 5.0
     static let maxWhPerMile = 45.0
     static let minSeasonalFactor = 0.75
@@ -31,7 +33,7 @@ struct PersonalEnergyModel: Sendable {
         let prevMean = current.value ?? defaultPriorWhPerMile(for: mode)
 
         if count >= Self.minGatingSamples {
-            let z = abs(clamped - prevMean) / sqrt(max(variance, 1e-6))
+            let z = abs(clamped - prevMean) / max(sqrt(max(variance, 0)), Self.minSigmaWhPerMile)
             if z > Self.outlierSigmaLimit { return false }
         }
 

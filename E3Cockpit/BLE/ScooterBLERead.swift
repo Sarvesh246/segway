@@ -5,7 +5,7 @@ extension ScooterBLEActor {
         await read(key, session: session, fast: false)
     }
 
-    func read<T: Sendable>(_ key: RegisterKey<T>, session expected: UUID?, fast: Bool, allowStandbyProbe: Bool = false) async -> ProvenancedValue<T> {
+    func read<T: Sendable>(_ key: RegisterKey<T>, session expected: UUID?, fast: Bool, allowStandbyProbe: Bool = false, priority: Bool = false) async -> ProvenancedValue<T> {
         guard let expected, session == expected, handshake.state == .ready,
               !fast || isRiding == true else { return .unavailable(reason: "Not ready") }
         guard let row = try? registers.resolve(key) else { return .unavailable(reason: "Unverified register") }
@@ -18,21 +18,22 @@ extension ScooterBLEActor {
             return .unavailable(reason: "Read already pending")
         }
         let started = ContinuousClock.now
-        guard let reply = try? await enqueue(request, fast: fast), session == expected,
+        guard let reply = try? await enqueue(request, fast: fast, priority: priority), session == expected,
               let frame = try? codec.parse(reply.plain) else { return .unavailable(reason: "Read failed") }
         let time = started.duration(to: .now).components
         roundTripMs = Double(time.seconds) * 1000 + Double(time.attoseconds) / 1e15
         return registers.decode(key, row: row, payload: frame.payload, at: Date())
     }
 
-    func enqueue(_ request: Frame, fast: Bool = false) async throws -> Opened {
+    func enqueue(_ request: Frame, fast: Bool = false, priority: Bool = false, probe: Bool = false) async throws -> Opened {
         let id = UUID()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 guard !Task.isCancelled else { continuation.resume(throwing: CancellationError()); return }
                 guard session != nil else { continuation.resume(throwing: BLEError.disconnected); return }
-                let entry = BLEPendingRequest(id: id, request: request, fast: fast, wait: .opened(continuation))
-                insertByPriority(entry)
+                let entry = BLEPendingRequest(id: id, request: request, fast: fast, probe: probe,
+                                              wait: .opened(continuation))
+                insertByPriority(entry, highPriority: priority)
                 pumpQueue()
             }
         } onCancel: { Task { await self.cancelRequest(id) } }
@@ -51,9 +52,9 @@ extension ScooterBLEActor {
         } onCancel: { Task { await self.cancelRequest(id) } }
     }
 
-    /// Place control writes and priority speed checks ahead of slow background telemetry reads.
-    private func insertByPriority(_ entry: BLEPendingRequest) {
-        let isControl = entry.request.opcode != .read || entry.request.destination == ScooterBLEConstants.ble
+    /// Place control writes, targeted readbacks, and priority speed checks ahead of slow background telemetry reads.
+    private func insertByPriority(_ entry: BLEPendingRequest, highPriority: Bool = false) {
+        let isControl = highPriority || entry.request.opcode != .read || entry.request.destination == ScooterBLEConstants.ble
         let isSpeedRead = entry.fast || (entry.request.opcode == .read &&
             entry.request.destination == ScooterBLEConstants.controller &&
             entry.request.index == 0xB5)
@@ -89,7 +90,16 @@ extension ScooterBLEActor {
 
     func expireRequest(_ id: UUID) {
         guard let current = inFlight, current.pending.id == id else { return }
+        if (isPollingPaused && current.pending.request.opcode == .read) || cancelledIDs.contains(id) {
+            finishInFlight(id, result: .failure(CancellationError()))
+            return
+        }
         let op = current.pending.request.opcode
+        if current.pending.probe {
+            // Diagnostic reads of unmapped registers must not count against link health.
+            finishInFlight(id, result: .failure(BLEError.timeout))
+            return
+        }
         let cleanWrite = current.chunks.isEmpty && !current.dispatching && !current.awaitingACK && !current.blocked
         if op == .read && cleanWrite && !current.pending.retried {
             inFlight = nil

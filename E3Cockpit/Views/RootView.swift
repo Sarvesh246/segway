@@ -48,14 +48,27 @@ struct RootView: View {
                 ParkedDashboardView(
                     data: ride.data,
                     send: ride.send,
-                    openPlanner: { appState.handle(.open(.planner)) },
+                    openPlanner: {
+                        appState.mapsOpensSearch = false
+                        appState.handle(.open(.planner))
+                    },
+                    openSearch: {
+                        appState.mapsOpensSearch = true
+                        appState.handle(.open(.planner))
+                    },
                     openDrawer: { appState.handle(.open($0)) },
                     openCopilot: { appState.isCopilotPresented = !ride.data.moving },
                     proximity: ride.proximity,
                     onAttachRackPhoto: { photoData in
-                        guard !ride.data.connected, let rackID = ride.data.parking?.id else { return }
+                        // Riders take this photo while standing next to the locked scooter.
+                        guard !ride.data.moving, let rackID = appState.parkingIDForPhoto() else { return }
                         let repo = ParkingRepository(container: context.container)
-                        try? ride.proximity.attachRackPhoto(photoData, to: rackID, repository: repo, ride: ride)
+                        do {
+                            try ride.proximity.attachRackPhoto(photoData, to: rackID, repository: repo, ride: ride)
+                            if let card = ride.data.parking { ParkedCardStore.save(card) }
+                        } catch {
+                            appState.emitCommandMessage("Couldn’t save rack photo.", isError: true, feedback: .error)
+                        }
                     },
                     openCockpit: { appState.presentCockpit() },
                     connecting: appState.bleManager.isConnecting,
@@ -80,12 +93,23 @@ struct RootView: View {
                     case .controls:
                         ControlsPresetsSheet(
                             ride: ride,
-                            applyDriveEffect: { await appState.applyDriveAmbientEffect($0) },
-                            applyAmbientEffect: { effect, mode in await appState.setAmbientEffect(effect, for: mode) },
-                            applyAmbientEnabled: { await appState.setAmbientEnabled($0) },
-                            applyRideMode: { await appState.setRideMode($0) },
-                            applyTailLightMode: { await appState.setTailLightMode($0) },
-                            applyScooterSetting: { index, value in await appState.writeScooterSetting(index: index, value: value) },
+                            applyDriveEffect: { effect in
+                                await appState.exclusive(busy: .skippedDuplicate) { await appState.applyDriveAmbientEffect(effect) }
+                            },
+                            applyAmbientEffect: { effect, mode in
+                                await appState.exclusive(busy: .skippedDuplicate) { await appState.setAmbientEffect(effect, for: mode) }
+                            },
+                            applyAmbientEnabled: { enabled in
+                                await appState.exclusive(busy: .skippedDuplicate) { await appState.setAmbientEnabled(enabled) }
+                            },
+                            applyTailLightMode: { mode in
+                                await appState.exclusive(busy: .skippedDuplicate) { await appState.setTailLightMode(mode) }
+                            },
+                            applyScooterSetting: { index, value in
+                                await appState.exclusive(busy: .skippedDuplicate) {
+                                    await appState.writeScooterSetting(index: index, value: value)
+                                }
+                            },
                             loadScooterSettings: { await appState.readControllerSettings() },
                             cooldownRemaining: { await appState.ambientCooldownRemaining() }
                         )
@@ -96,13 +120,47 @@ struct RootView: View {
                     case .developer: RegisterLabView(appState: appState)
                     }
                 }
-                .fullScreenCover(isPresented: $appState.isPlannerPresented) {
-                    ScooterMapView(ride: ride)
+                .sheet(item: Binding(
+                    get: { ride.data.moving ? nil : ride.pendingRideSummary },
+                    set: { ride.pendingRideSummary = $0 }
+                )) { summary in
+                    RideSummarySheet(summary: summary)
                 }
+            }
+        }
+        // Maps slides in from the side it was swiped from.
+        .overlay {
+            if appState.isPlannerPresented && appState.routeMode == .parked {
+                ScooterMapView(ride: ride, startSearching: appState.mapsOpensSearch) {
+                    appState.isPlannerPresented = false
+                }
+                .transition(.move(edge: .trailing))
+            }
+        }
+        .animation(motion && !reduceMotion ? DesignSystem.Motion.navigation : nil, value: appState.isPlannerPresented)
+        .overlay(alignment: .top) {
+            if let message = appState.controlMessage, appState.activeDrawer == nil {
+                FloatingCommandToast(
+                    message: message,
+                    isError: appState.controlMessageIsError,
+                    dismiss: { appState.dismissControlMessage() }
+                )
+                // Sit below the cockpit's turn banner rather than on top of it.
+                .padding(.top, appState.routeMode == .cockpit
+                         ? DesignSystem.Metrics.minimumTouchTarget + DesignSystem.Spacing.xxl : DesignSystem.Spacing.sm)
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .animation(motion && !reduceMotion && !ride.data.moving ? DesignSystem.Motion.navigation : nil,
                    value: appState.routeMode)
+        .animation(reduceMotion ? nil : DesignSystem.Motion.snappy, value: appState.controlMessage)
+        .sensoryFeedback(trigger: appState.commandFeedbackID) { _, _ in
+            switch appState.commandFeedback {
+            case .success: return DesignSystem.Haptics.success
+            case .error: return DesignSystem.Haptics.warning
+            case .none: return nil
+            }
+        }
         .alert("Ride history", isPresented: Binding(
             get: { ride.historyError != nil && !ride.data.moving },
             set: { if !$0 { ride.historyError = nil } }
@@ -110,10 +168,13 @@ struct RootView: View {
             Button("OK") { ride.historyError = nil }
         } message: { Text(ride.historyError ?? "") }
         .modifier(ChargingMonitor(ride: ride))
+        .modifier(LinkApprovalDialog(appState: appState))
         .onAppear {
             ride.refreshEnergyProfile(in: context)
             if provider == nil {
-                provider = CopilotProvider(ride: ride, context: context)
+                provider = CopilotProvider(ride: ride, context: context, conditions: .shared)
+                let handlers = CopilotToolHandlers(ride: ride, modelContext: context)
+                provider?.mobility = MobilityCopilotService(handlers: handlers, modelContext: context)
                 provider?.connect()
             }
         }
@@ -122,10 +183,14 @@ struct RootView: View {
         }
         .onChange(of: ride.guidanceID) { _, id in
             if id != nil {
-                appState.activeDrawer = nil
-                appState.isCopilotPresented = false
-                appState.isPlannerPresented = false
-                appState.presentCockpit()
+                Task {
+                    // Let the sheet that started the ride finish closing before swapping screens.
+                    try? await Task.sleep(for: .milliseconds(450))
+                    appState.activeDrawer = nil
+                    appState.isCopilotPresented = false
+                    appState.isPlannerPresented = false
+                    appState.presentCockpit()
+                }
             }
         }
         .onChange(of: keepAwake, initial: true) { _, active in updateTimer(active) }

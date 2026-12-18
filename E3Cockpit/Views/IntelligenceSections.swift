@@ -10,7 +10,7 @@ struct IntelligenceAccuracySummarySection: View {
         let summary = ModelAccuracyTracker().summarize(records)
         Section("Rolling 30-ride accuracy") {
             metricRow("ETA", summary.etaMinutes, unit: "min")
-            metricRow("Arrival SoC", summary.arrivalSoCPP, unit: "pp")
+            metricRow("Arrival battery", summary.arrivalSoCPP, unit: "%")
             metricRow("Energy", summary.energyWhPerMile, unit: "Wh/mi")
             if summary.hasWeakPredictions {
                 Label("Low-confidence predictions detected", systemImage: "exclamationmark.triangle")
@@ -24,11 +24,11 @@ struct IntelligenceAccuracySummarySection: View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
             Text(title).drawerNote()
             TelemetryReadout(reading: reading, font: F.detail) { metric in
-                Text("MAE \(metric.mae, specifier: "%.1f") · RMSE \(metric.rmse, specifier: "%.1f") \(unit)")
+                Text("Usually off by \(metric.mae, specifier: "%.1f") \(unit)")
             }
             if let metric = reading.value {
                 HStack(spacing: DesignSystem.Spacing.sm) {
-                    Text("Bias \(metric.bias, specifier: "%+.1f") \(unit) · \(metric.sampleCount) rides").drawerNote()
+                    Text("\(abs(metric.bias) < 0.05 ? "No consistent lean" : (metric.bias > 0 ? "Tends high" : "Tends low")) · \(metric.sampleCount) rides").drawerNote()
                     if metric.hasWeakPredictions {
                         Text("\(metric.weakPredictionCount) weak")
                             .font(F.pill)
@@ -52,8 +52,8 @@ struct IntelligenceSegmentsAndBinsSection: View {
     var body: some View {
         Section("Learned route segments") {
             if segments.isEmpty { Text("No learned segments yet.").drawerNote() }
-            ForEach(segments, id: \.persistentModelID) { segment in
-                segmentRow(segment)
+            ForEach(Array(segments.enumerated()), id: \.element.persistentModelID) { index, segment in
+                segmentRow(segment, number: index + 1)
                     .swipeActions {
                         Button("Delete", role: .destructive) { onDeleteSegment(segment) }
                     }
@@ -77,10 +77,10 @@ struct IntelligenceSegmentsAndBinsSection: View {
         }
     }
 
-    private func segmentRow(_ segment: SegmentStat) -> some View {
+    private func segmentRow(_ segment: SegmentStat, number: Int) -> some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
             HStack {
-                Text("Seg \(String(segment.segmentHash.prefix(6))) · \(segment.weekday.map { String(describing: $0).capitalized } ?? "Unknown") · \(segment.timeOfDay?.rawValue ?? "Unknown")")
+                Text("Route section \(number) · \(segment.weekday.map { String(describing: $0).capitalized } ?? "Unknown") · \(segment.timeOfDay?.rawValue ?? "Unknown")")
                     .font(F.detail)
                 Spacer()
                 if segment.preferenceFlags.requiresDismount {
@@ -126,12 +126,10 @@ struct IntelligenceChargingAndCapacitySection: View {
                         set: { onToggleWindow(window, $0) }
                     )) {
                         VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
-                            Text(String(format: "%02d:%02d – %02d:%02d",
-                                        window.startMinuteOfDay / 60, window.startMinuteOfDay % 60,
-                                        window.endMinuteOfDay / 60, window.endMinuteOfDay % 60))
+                            Text("\(ClockText.minute(window.startMinuteOfDay)) – \(ClockText.minute(window.endMinuteOfDay))")
                                 .font(F.detail)
                             if let target = window.targetSoCPercent {
-                                Text("Target \(Int(target.rounded()))% SoC · \(window.timeZoneID)").drawerNote()
+                                Text("Charges to about \(Int(target.rounded()))% battery").drawerNote()
                             }
                         }
                     }

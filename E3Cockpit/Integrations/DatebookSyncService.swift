@@ -107,13 +107,22 @@ final class DatebookSyncService {
         }
     }
 
+    static var isSyncEnabled: Bool {
+        UserDefaults.standard.bool(forKey: "datebook.syncEnabled")
+    }
+
     func scheduleBackgroundRefresh(earliestBeginDate: Date = Date().addingTimeInterval(3_600)) {
+        guard Self.isSyncEnabled else { return }
         let request = BGAppRefreshTaskRequest(identifier: Self.backgroundTaskIdentifier)
         request.earliestBeginDate = earliestBeginDate
         try? BGTaskScheduler.shared.submit(request)
     }
 
     func handleBackgroundRefresh(_ task: BGAppRefreshTask) {
+        guard Self.isSyncEnabled else {
+            task.setTaskCompleted(success: true)
+            return
+        }
         scheduleBackgroundRefresh()
         let work = Task { @MainActor [weak self] in
             guard let self else {

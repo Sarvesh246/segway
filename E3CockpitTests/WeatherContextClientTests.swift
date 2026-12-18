@@ -15,10 +15,10 @@ private struct WeatherRequests {
 }
 
 final class WeatherContextClientTests: XCTestCase {
-    func testStructuredQuotaDenialFallsBackButGenericDenialDoesNot() async throws {
-        for (body, shouldFallback) in [
-            (#"{"error":{"status":"RESOURCE_EXHAUSTED"}}"#, true),
-            (#"{"error":{"status":"PERMISSION_DENIED"}}"#, false)
+    func testQuotaAndGenericDenialsBothFallBack() async throws {
+        for body in [
+            #"{"error":{"status":"RESOURCE_EXHAUSTED"}}"#,
+            #"{"error":{"status":"PERMISSION_DENIED"}}"#
         ] {
             let hosts = Mutex<[String]>([])
             let gate = NavigationQuotaGate(
@@ -36,8 +36,7 @@ final class WeatherContextClientTests: XCTestCase {
             }
             let client = WeatherContextClient(googleAPIKey: "gkey", quotaGate: gate)
             _ = try await client.weather(at: .init(latitude: 30.61, longitude: -96.34))
-            XCTAssertEqual(hosts.withLock { $0 },
-                           shouldFallback ? ["weather.googleapis.com", "api.open-meteo.com"] : ["weather.googleapis.com"])
+            XCTAssertEqual(hosts.withLock { $0 }, ["weather.googleapis.com", "api.open-meteo.com"])
         }
     }
 

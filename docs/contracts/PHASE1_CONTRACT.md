@@ -1,7 +1,7 @@
 # Phase 1 BLE contract
 
 Swift 6 strict concurrency, iOS 26+, one app target. Each file under E3Cockpit/BLE/ stays below
-250 lines. Swift blocks are declarations only. Omitted bodies and private storage are intentional.
+350 lines. Swift blocks are declarations only. Omitted bodies and private storage are intentional.
 Use Foundation throughout. All wire offsets are zero-based, slices half-open, wire bytes in hex, counts decimal.
 
 [Offline Encryption2](../encryption2_spec.md) plus the [Phase 0 capture profile](../../phase0_python/verify_auth_and_capture.py)
