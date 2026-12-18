@@ -32,7 +32,8 @@ struct MultiStopPlannerSheet: View {
                     templates.listRowBackground(P.canvas)
                 } header: { heading("Saved trip templates") }
                 if let result = session.result {
-                    if let entry = ride.copilot.entries.first(where: { $0.message.itinerary?.id == result.plan.id }),
+                    if let entry = (ride.copilot.entries + [ride.copilot.accepted].compactMap { $0 })
+                        .first(where: { $0.message.itinerary?.id == result.plan.id }),
                        ride.data.departure?.id == result.plan.id, session.start != nil {
                         Section {
                             Button {

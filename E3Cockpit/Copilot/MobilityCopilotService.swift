@@ -39,15 +39,6 @@ enum MobilityCopilotError: Error, Equatable, Sendable, LocalizedError {
 final class MobilityCopilotService {
     static let maxToolIterations = 6
     static let defaultModelID = "gemini-3.5-flash-lite"
-    static let modelIDDefaultsKey = "copilot.geminiModelID"
-
-    static let systemInstruction = """
-    You are Segway + Mobility Copilot for a Segway Ninebot E3 Pro rider.
-    NEVER invent travel times, distances, energy (Wh), battery percentages (SoC), range miles, or feasibility. \
-    Every numeric figure and feasibility claim MUST come verbatim from a tool response. \
-    ALWAYS surface .stale ("Last known") or .estimated or .unavailable provenance explicitly. \
-    Use propose_itinerary to present an itinerary card for user confirmation.
-    """
 
     private let credentials: KeychainCredentialStore
     private let transport: any GeminiHTTPTransport
@@ -58,6 +49,7 @@ final class MobilityCopilotService {
     var modelID: String
     /// Recent turns as plain text, so follow-up questions keep their context.
     private var history: [[String: Any]] = []
+    private var conversation = 0
     private static let historyLimit = 12
 
     var hasKey: Bool {
@@ -77,7 +69,13 @@ final class MobilityCopilotService {
         self.handlers = handlers
         self.registry = CopilotToolRegistry(handlers: handlers)
         self.modelContext = modelContext
-        self.modelID = modelID ?? UserDefaults.standard.string(forKey: Self.modelIDDefaultsKey) ?? Self.defaultModelID
+        self.modelID = modelID ?? Self.defaultModelID
+    }
+
+    /// Starts a new chat with no memory of the previous one.
+    func reset() {
+        conversation += 1
+        history = []
     }
 
     func attach(to session: CopilotSession, ride: CockpitRide) {
@@ -105,13 +103,17 @@ final class MobilityCopilotService {
         let declarationsObj = try JSONSerialization.jsonObject(with: try registry.declarationsJSONData())
         // A card proposed for an earlier question must not attach to this answer.
         handlers.lastProposedItinerary = nil
+        handlers.wantsWake = false
+        handlers.locationProblem = nil
+        let startedIn = conversation
+        let instruction = Self.systemInstruction + "\n\nCurrent state:\n" + (await handlers.contextSummary())
         let question: [String: Any] = ["role": "user", "parts": [["text": query]]]
         var contents = history + [question]
         var finalText: String?
 
         for _ in 0..<Self.maxToolIterations {
             let body: [String: Any] = [
-                "systemInstruction": ["parts": [["text": Self.systemInstruction]]],
+                "systemInstruction": ["parts": [["text": instruction]]],
                 "contents": contents,
                 "tools": [["functionDeclarations": declarationsObj]]
             ]
@@ -162,10 +164,13 @@ final class MobilityCopilotService {
             throw MobilityCopilotError.maxIterationsExceeded
         }
 
-        history = Array((history + [question, ["role": "model", "parts": [["text": text]]]]).suffix(Self.historyLimit))
+        if startedIn == conversation {
+            history = Array((history + [question, ["role": "model", "parts": [["text": text]]]]).suffix(Self.historyLimit))
+        }
 
         let scooterSource = ride.data.telemetry.stateOfChargePercent.displayed(connected: ride.data.connected).provenance
-        return CopilotEntry(
+        let wantsWake = handlers.wantsWake || CopilotProvider.Intent(query) == .range
+        var entry = CopilotEntry(
             message: CopilotMessage(
                 role: .assistant,
                 text: text,
@@ -175,6 +180,13 @@ final class MobilityCopilotService {
             scooterSource: scooterSource,
             contextSource: handlers.lastProposedItinerary?.plan.departure.provenance
         )
+        if wantsWake && ride.canOfferWake {
+            entry.action = .wakeScooter
+            entry.followUp = query
+        } else if handlers.locationProblem != nil && (handlers.location as? TripLocation)?.isDenied == true {
+            entry.action = .openLocationSettings
+        }
+        return entry
     }
 
     func recordFeedback(accepted: Bool, card: ProposedItineraryCard) {

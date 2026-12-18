@@ -15,6 +15,8 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
     var onHeading: ((Double) -> Void)?
     /// Off for passive map browsing, which must not keep GPS running in the background.
     var backgroundUpdates = true
+    /// Metres. Applies to one-off lookups only; live tracking keeps the strict limit.
+    var requiredAccuracy: CLLocationAccuracy = 50
     private var lastDelivered: Date?
     private var pending: CheckedContinuation<GeoCoordinate, Error>?
     private var expiry: Task<Void, Never>?
@@ -34,7 +36,7 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
 
     func origin() async throws -> GeoCoordinate {
         if location.authorizationStatus == .authorizedAlways || location.authorizationStatus == .authorizedWhenInUse,
-           let fix = location.location, Self.valid(fix) { return point(fix) }
+           let fix = location.location, Self.valid(fix, within: requiredAccuracy) { return point(fix) }
         guard pending == nil else { throw TripSources.Missing("Location request in progress.") }
         return try await withCheckedThrowingContinuation { continuation in
             pending = continuation
@@ -90,8 +92,8 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
         fail()
     }
 
-    static func valid(_ fix: CLLocation) -> Bool {
-        fix.horizontalAccuracy >= 0 && fix.horizontalAccuracy <= 50 &&
+    static func valid(_ fix: CLLocation, within accuracy: CLLocationAccuracy = 50) -> Bool {
+        fix.horizontalAccuracy >= 0 && fix.horizontalAccuracy <= accuracy &&
         abs(fix.timestamp.timeIntervalSinceNow) < 30 && CLLocationCoordinate2DIsValid(fix.coordinate)
     }
 
@@ -104,7 +106,7 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let fix = locations.last, Self.valid(fix),
+        guard let fix = locations.last, Self.valid(fix, within: update == nil ? requiredAccuracy : 50),
               lastDelivered.map({ fix.timestamp >= $0 }) ?? true else { return }
         lastDelivered = fix.timestamp
         let here = point(fix)

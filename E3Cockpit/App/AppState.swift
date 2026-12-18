@@ -129,6 +129,10 @@ final class AppState {
         self.ride.send = { [weak self] action in
             self?.handle(action)
         }
+        self.ride.copilotWake = { [weak self] in
+            guard let self else { return "Reopen Segway + and try again." }
+            return await self.wakeForCopilot()
+        }
         if let saved = defaults.data(forKey: CockpitRide.batteryLogKey) { ride.batteryLog.restore(from: saved) }
         if let pairing = try? KeychainCredentialStore.shared.loadBLEPairing() {
             restoreCachedStateIfNeeded(for: pairing.serial)

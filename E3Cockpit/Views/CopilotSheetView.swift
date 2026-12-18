@@ -9,6 +9,7 @@ struct CopilotSheetView: View {
     let ride: CockpitRide
     var onStart: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @FocusState private var typing: Bool
     @State private var draft = ""
     private var session: CopilotSession { ride.copilot }
@@ -19,6 +20,10 @@ struct CopilotSheetView: View {
                 Image(systemName: "waveform")
                 Text("Copilot").font(F.reading)
                 Spacer()
+                if !session.entries.isEmpty {
+                    Button { session.reset() } label: { Image(systemName: "square.and.pencil").gloveTapTarget() }
+                        .accessibilityLabel("New chat")
+                }
                 Button { dismiss() } label: { Image(systemName: "xmark").gloveTapTarget() }
                     .accessibilityLabel("Close Copilot")
             }
@@ -44,6 +49,8 @@ struct CopilotSheetView: View {
         .onChange(of: ride.data.moving, initial: true) { _, moving in
             if moving { typing = false; dismiss() }
         }
+        // Closing the sheet ends the session; the next one starts clean.
+        .onDisappear { session.reset() }
     }
 
     private var transcript: some View {
@@ -96,7 +103,12 @@ struct CopilotSheetView: View {
                 Text("Scooter").font(F.pill).provenancePill(for: source)
             }
             if let source = entry.contextSource, source.shouldDisplayPill { ProvenancePill(source: source) }
-            Text(message.text).fixedSize(horizontal: false, vertical: true)
+            if message.role == .assistant {
+                CopilotMessageText(text: message.text)
+            } else {
+                Text(message.text).fixedSize(horizontal: false, vertical: true)
+            }
+            if let action = entry.action { actionButtons(action, entry: entry) }
             if let spot = entry.parking, spot.coordinate.isValid {
                 RideMap(
                     camera: .init(target: spot.coordinate, tilt: 0),
@@ -117,6 +129,36 @@ struct CopilotSheetView: View {
                     if action == .start { dismiss(); onStart?() }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func actionButtons(_ action: CopilotAction, entry: CopilotEntry) -> some View {
+        HStack(spacing: S.sm) {
+            switch action {
+            case .wakeScooter:
+                pill("Turn on scooter", icon: "power", tint: P.regen) {
+                    session.resolve(entry, approved: true, ride: ride)
+                }
+                pill("Not now", icon: "xmark", tint: P.textSecondary) {
+                    session.resolve(entry, approved: false, ride: ride)
+                }
+            case .openLocationSettings:
+                pill("Open location settings", icon: "location", tint: P.powerDraw) {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                }
+            }
+        }
+        .disabled(session.waiting || ride.data.moving)
+    }
+
+    private func pill(_ title: String, icon: String, tint: Color, run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Label(title, systemImage: icon)
+                .padding(.horizontal, S.lg).gloveTapTarget()
+                .foregroundStyle(tint)
+                .background(P.surface1, in: M.capsule)
+                .overlay(M.capsule.strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
         }
     }
 

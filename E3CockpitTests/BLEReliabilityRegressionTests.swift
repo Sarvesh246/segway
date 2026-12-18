@@ -37,7 +37,8 @@ final class BLEReliabilityRegressionTests: XCTestCase {
 
         for _ in 0..<150 {
             let sample = await actor.snapshot().3
-            if sample.isScooterAwake.live == false { break }
+            // Standby is published just before the lock register is read back.
+            if sample.isScooterAwake.live == false && sample.isLocked.live != nil { break }
             try await Task.sleep(for: .milliseconds(30))
         }
         let sample = await actor.snapshot().3

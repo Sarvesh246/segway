@@ -32,8 +32,10 @@ final class CopilotToolRegistry {
         do {
             switch tool {
             case .getScooterStatus:
+                handlers.wantsWake = true
                 return try encoder.encode(handlers.getScooterStatus())
             case .getPersonalizedRange:
+                handlers.wantsWake = true
                 let args = try decode(PersonalizedRangeArgs.self, from: argumentsJSON)
                 return try encoder.encode(handlers.getPersonalizedRange(args))
             case .searchDestinations:
@@ -59,7 +61,7 @@ final class CopilotToolRegistry {
                 return try encoder.encode(try await handlers.evaluateMultiStop(args))
             case .getDatebookSchedule:
                 let args = try decode(GetDatebookScheduleArgs.self, from: argumentsJSON)
-                return try encoder.encode(handlers.getDatebookSchedule(args))
+                return try encoder.encode(try await handlers.getSchedule(args))
             case .searchLocationMemory:
                 let args = try decode(SearchLocationMemoryArgs.self, from: argumentsJSON)
                 return try encoder.encode(handlers.searchLocationMemory(args))
@@ -77,9 +79,20 @@ final class CopilotToolRegistry {
             case .proposeItinerary:
                 let args = try decode(ProposeItineraryArgs.self, from: argumentsJSON)
                 return try encoder.encode(try await handlers.proposeItinerary(args))
+            case .getCurrentLocation:
+                return try encoder.encode(await handlers.getCurrentLocation())
+            case .requestScooterWake:
+                handlers.wantsWake = true
+                let offered = handlers.ride.canOfferWake
+                return try encoder.encode(WakeRequestResult(
+                    buttonShown: offered,
+                    note: offered ? "A Turn on scooter button appears under your reply."
+                        : "No button: the scooter is already on, or it cannot be turned on right now."))
             }
-        } catch {
+        } catch let error as DecodingError {
             return encodeError(tool: toolName, error: "invalid_arguments", detail: error.localizedDescription)
+        } catch {
+            return encodeError(tool: toolName, error: "lookup_failed", detail: error.localizedDescription)
         }
     }
 
@@ -126,6 +139,8 @@ final class CopilotToolRegistry {
         .init(name: CopilotToolName.getRiderPreferences.rawValue, description: "Read learned trade-off weights, adaptive reserve, and routines.", parameters: .init(properties: [:], required: [])),
         .init(name: CopilotToolName.findCrossDayErrandMatches.rawValue, description: "Find lowest-Wh pairings for pending errands across upcoming days.", parameters: .init(properties: ["days_ahead": .init(type: "INTEGER")], required: [])),
         .init(name: CopilotToolName.explainRecommendation.rawValue, description: "Explain deterministic factors behind a recommendation_id.", parameters: .init(properties: ["recommendation_id": .init(type: "STRING")], required: ["recommendation_id"])),
-        .init(name: CopilotToolName.proposeItinerary.rawValue, description: "Build and attach a ProposedItineraryCard for user confirmation.", parameters: .init(properties: ["stops": stopArrayProp, "template_name": .init(type: "STRING")], required: ["stops"]))
+        .init(name: CopilotToolName.proposeItinerary.rawValue, description: "Build and attach a ProposedItineraryCard for user confirmation.", parameters: .init(properties: ["stops": stopArrayProp, "template_name": .init(type: "STRING")], required: ["stops"])),
+        .init(name: CopilotToolName.getCurrentLocation.rawValue, description: "Read the rider's current location from the phone.", parameters: .init(properties: [:], required: [])),
+        .init(name: CopilotToolName.requestScooterWake.rawValue, description: "Offer the rider a button that connects to and powers on the scooter. Use when an answer needs a live reading.", parameters: .init(properties: [:], required: []))
     ]
 }
