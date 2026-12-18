@@ -37,7 +37,8 @@ final class ComprehensiveFeatureTests: XCTestCase {
         XCTAssertEqual(msg, "On")
 
         // Unexpected disconnect with autoConnectEnabled should not surface "Scooter connection closed."
-        let session = try XCTUnwrap(await manager.actor.session)
+        let rawSession = await manager.actor.session
+        let session = try XCTUnwrap(rawSession)
         manager.handleScenePhase(.background, appState: appState, keepAliveForRide: false)
         link.emit(.closed, for: session)
         manager.handleUnexpectedDisconnect(deviceID: deviceID)
@@ -135,7 +136,8 @@ final class ComprehensiveFeatureTests: XCTestCase {
         let actor = ScooterBLEActor(link: link, registers: try .bundled())
         let device = UUID()
         try await actor.connect(device: device, pairing: BLETestData.pairing)
-        let firstSession = try XCTUnwrap(await actor.session)
+        let rawFirstSession = await actor.session
+        let firstSession = try XCTUnwrap(rawFirstSession)
 
         // A powered-off central emits .failed rather than .closed; both must clear `closing`.
         link.emit(.failed(.unavailable), for: firstSession)
@@ -175,7 +177,7 @@ final class ComprehensiveFeatureTests: XCTestCase {
             _ = try await actor.forceRepair(approval, replacement: Data(repeating: 0xAA, count: 16), forceRepairConfirmation: false)
             XCTFail("Expected invalidApproval when forceRepairConfirmation is false")
         } catch BLEError.invalidApproval {}
-        let stagedKey = KeychainCredentialStore.Key.blePwdPending
+        let stagedKey = CredentialKey.blePwdPending
         XCTAssertEqual(stagedKey.rawValue, "ble.pwdPending")
         await actor.releaseToSegwayApp()
     }

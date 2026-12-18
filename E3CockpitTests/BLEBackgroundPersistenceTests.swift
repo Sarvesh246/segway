@@ -106,7 +106,8 @@ final class BLEBackgroundPersistenceTests: XCTestCase {
     func testUnexpectedDisconnectInBackgroundQueuesPendingConnect() async throws {
         let deviceID = UUID()
         let (link, manager, appState) = try await makeConnectedManager(deviceID: deviceID)
-        let session = try XCTUnwrap(await manager.actor.session)
+        let rawSession = await manager.actor.session
+        let session = try XCTUnwrap(rawSession)
 
         manager.handleScenePhase(.background, appState: appState, keepAliveForRide: false)
         try await Task.sleep(for: .milliseconds(30))
