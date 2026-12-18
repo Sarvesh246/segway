@@ -205,7 +205,7 @@ struct AppleMapBridgeView: UIViewRepresentable {
             guard !bounds.isNull, bounds.width > 1 || bounds.height > 1 else { return }
             c.programmaticChange = true
             map.setVisibleMapRect(bounds, edgePadding: UIEdgeInsets(top: S.xxl, left: S.xxl,
-                bottom: S.xxl, right: S.xxl), animated: false)
+                bottom: DesignSystem.Metrics.minimumTouchTarget, right: S.xxl), animated: false)
             c.programmaticChange = false
         }
     }

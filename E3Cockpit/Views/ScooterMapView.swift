@@ -74,7 +74,7 @@ struct ScooterMapView: View {
         GeometryReader { geometry in
             ZStack {
                 P.canvas.ignoresSafeArea()
-                map.id(reload).ignoresSafeArea()
+                map(compact: geometry.size.width > geometry.size.height).id(reload).ignoresSafeArea()
                 if !ride.data.moving {
                     VStack(spacing: S.sm) {
                         toolbar(compact: geometry.size.width > geometry.size.height)
@@ -90,8 +90,7 @@ struct ScooterMapView: View {
                                 }
                             }
                         }
-                        MapSources(camera: ride.camera.provenance, segments: layers.segments,
-                                   locationDenied: liveSession.locationDenied)
+                        if geometry.size.width <= geometry.size.height { sources }
                         Spacer(minLength: S.xs)
                         VStack(spacing: S.sm) {
                             if let option = options.first(where: { $0.id == selection }) {
@@ -161,8 +160,14 @@ struct ScooterMapView: View {
         }
     }
 
-    @ViewBuilder private var map: some View {
-        RideMap(camera: ride.overviewCamera, cameraController: liveSession.overview, tracking: ride.showPosition, layers: layers,
+    private var sources: some View {
+        MapSources(camera: ride.camera.provenance, segments: layers.segments, locationDenied: liveSession.locationDenied)
+    }
+
+    private func map(compact: Bool) -> some View {
+        var camera = ride.overviewCamera
+        if compact { camera.zoom += 1; camera.appleDistance = RideMap.distance(for: camera.zoom) / 2 }
+        return RideMap(camera: camera, cameraController: liveSession.overview, tracking: ride.showPosition, layers: layers,
                             interactive: !ride.data.moving, riding: ride.data.moving,
                             recenter: liveSession.recenterCount,
                             bottomInset: inset + S.xl, riderPosition: ride.riderPosition,
@@ -179,6 +184,7 @@ struct ScooterMapView: View {
                 Button { dismiss() } label: {
                     Image(systemName: "xmark").gloveTapTarget().background(P.surface1, in: Circle())
                 }.accessibilityLabel("Close map")
+                if compact { sources }
                 if compact, let bubble = exploreBubble {
                     ExploreBubblePill(mode: $mode, radiusMiles: bubble.radiusMiles, metric: metric)
                 }

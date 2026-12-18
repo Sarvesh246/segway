@@ -199,7 +199,9 @@ struct GoogleMapBridgeView: UIViewRepresentable {
         }
         if fitPins, let line = path(layers.fitPoints) {
             let bounds = GMSCoordinateBounds(path: line)
-            map.moveCamera(GMSCameraUpdate.fit(bounds, withPadding: S.xxl))
+            let padding = UIEdgeInsets(top: S.xxl, left: S.xxl,
+                                       bottom: DesignSystem.Metrics.minimumTouchTarget, right: S.xxl)
+            map.moveCamera(GMSCameraUpdate.fit(bounds, with: padding))
         }
     }
 
