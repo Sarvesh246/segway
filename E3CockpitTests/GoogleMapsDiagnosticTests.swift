@@ -1,3 +1,4 @@
+import Synchronization
 import XCTest
 @testable import E3Cockpit
 
@@ -19,7 +20,7 @@ final class GoogleMapsDiagnosticTests: XCTestCase {
     }
 
     func testGoogleTripSearchWorksWithoutOriginAndRequestsMultipleResults() async throws {
-        var capturedBody: [String: Any]?
+        let capturedData = Mutex<Data?>(nil)
         let json = """
         {
           "places": [
@@ -34,12 +35,12 @@ final class GoogleMapsDiagnosticTests: XCTestCase {
         """.data(using: .utf8)!
 
         let client = GoogleTripClient(key: "AIzaTestKey12345") { request in
-            if let body = request.httpBody {
-                capturedBody = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
-            }
+            capturedData.withLock { $0 = request.httpBody }
             return (json, 200)
         }
         let stops = try await client.search("Zachry", near: nil, food: false)
+        let bodyData = try XCTUnwrap(capturedData.withLock { $0 })
+        let capturedBody = try JSONSerialization.jsonObject(with: bodyData) as? [String: Any]
         XCTAssertEqual(stops.count, 1)
         XCTAssertEqual(stops[0].subtitle, "125 Spence St, College Station, TX")
         XCTAssertEqual(capturedBody?["pageSize"] as? Int, 10)
