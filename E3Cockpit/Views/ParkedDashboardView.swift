@@ -110,7 +110,8 @@ struct ParkedDashboardView: View {
         }
         .compositingGroup()
         .opacity(awake == false ? 0.72 : 1)
-        .frame(height: DesignSystem.Dashboard.scooterHeight)
+        .frame(height: width > 0 && width < DesignSystem.Dashboard.compactWidth
+            ? DesignSystem.Dashboard.heroHeight : DesignSystem.Dashboard.scooterHeight)
         .featheredEdges()
         .accessibilityHidden(true)
         .frame(maxWidth: .infinity)

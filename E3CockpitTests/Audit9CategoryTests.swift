@@ -50,18 +50,22 @@ final class Audit9CategoryTests: XCTestCase {
         XCTAssertTrue(roundTrip?.envelope.dashed == true)
     }
 
-    func testStationaryDeadbandTreatsJitterBelowPointEightAsStopped() {
+    func testOnlyMeasuredZeroAllowsStationaryControls() {
         var snapshot = ParkedSnapshot()
         snapshot.connected = true
         XCTAssertFalse(snapshot.moving)
         XCTAssertFalse(snapshot.stopped)
 
-        snapshot.telemetry.speedMPH = .measured(0.4, at: .now)
+        snapshot.telemetry.speedMPH = .measured(0, at: .now)
         XCTAssertFalse(snapshot.moving)
         XCTAssertTrue(snapshot.stopped)
 
-        snapshot.telemetry.speedMPH = .measured(0.8, at: .now)
-        XCTAssertTrue(snapshot.moving)
+        for speed in [0.01, 0.4, 0.8] {
+            snapshot.telemetry.speedMPH = .measured(speed, at: .now)
+            XCTAssertTrue(snapshot.moving)
+            XCTAssertFalse(snapshot.stopped)
+        }
+        snapshot.telemetry.speedMPH = .stale(0, lastMeasured: .distantPast)
         XCTAssertFalse(snapshot.stopped)
     }
 

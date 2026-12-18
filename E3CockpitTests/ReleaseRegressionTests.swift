@@ -95,6 +95,11 @@ final class ReleaseRegressionTests: XCTestCase {
         standby.telemetry.isLocked = .measured(true, at: .now)
         try await render(ParkedDashboardView(data: standby, send: { _ in }, openCockpit: {}), phone, "Standby")
         try await render(ControlsPresetsSheet(ride: ride), phone, "Lights")
+        ride.data.telemetry.speedMPH = .measured(0.4, at: .now)
+        try await render(CockpitHUDView(ride: ride, exit: {}), phone, "Crawl")
+        ride.data.connected = false
+        try await render(CockpitHUDView(ride: ride, exit: {}), phone, "SignalLost")
+        ride.data.connected = true
         ride.data.telemetry.speedMPH = .measured(12, at: .now)
         ride.data.telemetry.stateOfChargePercent = .measured(70, at: .now)
         try await render(CockpitHUDView(ride: ride, exit: {}), CGSize(width: 390, height: 760), "Moving")

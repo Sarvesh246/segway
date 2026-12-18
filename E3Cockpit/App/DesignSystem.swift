@@ -53,6 +53,7 @@ enum DesignSystem {
     }
 
     enum Dashboard {
+        static let compactWidth: CGFloat = 360
         static let scooterHeight = Metrics.minimumTouchTarget * 4
         static let edgeZone = Spacing.xxl
         static let heroHeight = Metrics.minimumTouchTarget * 3

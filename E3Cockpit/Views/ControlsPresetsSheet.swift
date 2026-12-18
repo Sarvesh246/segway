@@ -73,6 +73,8 @@ struct ControlsPresetsSheet: View {
             .background(P.canvas.ignoresSafeArea()).foregroundStyle(P.textPrimary)
             .font(F.detail).monospacedDigit().buttonStyle(.plain)
             .navigationTitle("Controls & Lights").navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(P.canvas, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
         }
