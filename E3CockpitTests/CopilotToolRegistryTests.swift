@@ -4,7 +4,7 @@ import XCTest
 
 final class CopilotToolRegistryTests: XCTestCase {
     @MainActor
-    func testAll14SchemasEncodeAndInvalidArgsReturnStructuredError() async throws {
+    func testAllSchemasEncodeAndInvalidArgsReturnStructuredError() async throws {
         let container = try ModelContainer(
             for: IntelligenceProfile.self, TripTemplate.self, TripRecord.self, ParkingSpot.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)
@@ -19,7 +19,7 @@ final class CopilotToolRegistryTests: XCTestCase {
         let handlers = CopilotToolHandlers(ride: ride, modelContext: container.mainContext)
         let registry = CopilotToolRegistry(handlers: handlers)
 
-        XCTAssertEqual(registry.declarations.count, 14)
+        XCTAssertEqual(registry.declarations.count, CopilotToolName.allCases.count)
         let declJSON = try registry.declarationsJSONData()
         XCTAssertFalse(declJSON.isEmpty)
 

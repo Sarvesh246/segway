@@ -51,7 +51,7 @@ extension CopilotToolHandlers {
         let now = Date()
         let snap = currentSnapshot(at: now)
         let stops = makeStops(from: args.stops)
-        guard let origin = currentOrigin() else {
+        guard let origin = await currentOrigin() else {
             let missing = "Current location is unavailable."
             return MultiStopFeasibilityResult(
                 status: FeasibilityResult.Status.undetermined.rawValue,
@@ -114,7 +114,7 @@ extension CopilotToolHandlers {
 
     func findCrossDayErrandMatches(_ args: FindCrossDayErrandsArgs) async -> FindCrossDayErrandsResult {
         let now = Date()
-        guard let origin = currentOrigin() else { return FindCrossDayErrandsResult(matches: []) }
+        guard let origin = await currentOrigin() else { return FindCrossDayErrandsResult(matches: []) }
         let tasks = (datebookSync?.tasks ?? []).filter { !$0.isCompleted }.map { ErrandCandidate(task: $0, coordinate: origin) }
         let events = datebookSync?.resolvedEvents ?? []
         let pairings = await errandOptimizer.optimize(
@@ -144,7 +144,7 @@ extension CopilotToolHandlers {
         let stops = makeStops(from: args.stops)
         let title = args.template_name ?? (stops.first?.title ?? "Proposed Trip")
         let card: ProposedItineraryCard
-        if let origin = currentOrigin() {
+        if let origin = await currentOrigin() {
             let eval = try await runPlanner(stops: stops, origin: origin, startSoC: nil, minReserve: nil, snap: snap, now: now)
             card = ProposedItineraryCard(title: title, plan: eval.plan, feasibility: eval.feasibility)
         } else {

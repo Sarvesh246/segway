@@ -66,6 +66,7 @@ final class CopilotProvider {
                 return local
             }
         }
+        ride.copilot.onReset = { [weak self] in self?.mobility?.reset() }
         ride.copilot.onDecline = { [weak self] card in
             self?.routes[card.id] = nil
             if let place = card.plan.visits.first?.stop.placeID { self?.declined.insert(place) }
@@ -168,7 +169,9 @@ final class CopilotProvider {
             whPerMile: inputs.rate, mode: inputs.mode
         )
         guard let value = bands.value, let reserve = inputs.reserve.value else {
-            return answer("Live battery range is unavailable until the scooter connects with a current charge and mode.")
+            var entry = answer("I need your scooter on to read the battery and work out your range.")
+            if ride.canOfferWake { entry.action = .wakeScooter; entry.followUp = "What is my range?" }
+            return entry
         }
         let staleNote = bands.provenance.isStale ? " Based on your last known charge." : ""
         let text = String(

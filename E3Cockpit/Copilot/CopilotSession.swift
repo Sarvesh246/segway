@@ -9,6 +9,9 @@ struct CopilotEntry: Identifiable, Sendable {
     var contextSource: DataProvenance?
     var details: CopilotTripDetails?
     var parking: ParkedCardItem?
+    var action: CopilotAction?
+    /// The question to answer again once the action succeeds.
+    var followUp: String?
 }
 
 @MainActor @Observable
@@ -23,13 +26,25 @@ final class CopilotSession {
     var onDecline: ((ProposedItineraryCard) -> Void)?
     private(set) var waiting = false
     var actionError: String?
+    var onReset: (() -> Void)?
+    /// The accepted plan stays startable from the planner after the chat is cleared.
+    private(set) var accepted: CopilotEntry?
+    private var generation = 0
+
+    func reset() {
+        generation += 1
+        entries = []
+        waiting = false
+        actionError = nil
+        onReset?()
+    }
 
     func ask(_ input: String, ride: CockpitRide) {
         let query = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !ride.data.moving, !waiting, !query.isEmpty else { return }
         actionError = nil
         entries.append(.init(message: .init(role: .rider, text: query, createdAt: .now)))
-        guard let respond else {
+        guard respond != nil else {
             let reply: String
             if query.lowercased().contains("park") {
                 reply = ride.data.parking.map { "Last saved parking spot · " + $0.title }
@@ -45,26 +60,61 @@ final class CopilotSession {
             entries.append(.init(message: .init(role: .assistant, text: reply, createdAt: .now)))
             return
         }
+        answer(query)
+    }
+
+    private func answer(_ query: String) {
+        guard let respond else { return }
+        let turn = generation
         waiting = true
         Task { @MainActor in
-            defer { waiting = false }
+            let reply: CopilotEntry
             do {
-                let answer = try await respond(query)
-                entries.append(answer)
+                reply = try await respond(query)
             } catch {
-                entries.append(.init(message: .init(role: .assistant,
-                    text: "Couldn’t load a recommendation. Try again.", createdAt: .now)))
+                reply = .init(message: .init(role: .assistant,
+                    text: "Sorry, I couldn’t answer that. Try again.", createdAt: .now))
+            }
+            // A reply to a cleared chat must not reappear in the new one.
+            guard turn == generation else { return }
+            entries.append(reply)
+            waiting = false
+        }
+    }
+
+    /// The rider's yes or no to an offered action.
+    func resolve(_ entry: CopilotEntry, approved: Bool, ride: CockpitRide) {
+        guard !ride.data.moving, !waiting,
+              let index = entries.firstIndex(where: { $0.id == entry.id }),
+              let action = entries[index].action else { return }
+        entries[index].action = nil
+        guard approved, action == .wakeScooter, let wake = ride.copilotWake else { return }
+        let question = entries[index].followUp ?? "What is my range?"
+        let turn = generation
+        actionError = nil
+        waiting = true
+        Task { @MainActor in
+            let failure = await wake()
+            guard turn == generation else { return }
+            waiting = false
+            if let failure {
+                entries.append(.init(message: .init(role: .assistant, text: failure, createdAt: .now),
+                                     action: .wakeScooter, followUp: question))
+            } else {
+                answer("My scooter is on now. Please answer my earlier question: " + question)
             }
         }
     }
 
     func perform(_ action: CopilotItineraryCard.Action, entry: CopilotEntry, ride: CockpitRide) -> Bool {
+        let index = entries.firstIndex(where: { $0.id == entry.id })
+        let current = index.map { entries[$0] } ?? (action == .start ? accepted : nil)
         guard !ride.data.moving, let card = entry.message.itinerary,
-              let index = entries.firstIndex(where: { $0.id == entry.id }),
-              entries[index].message.itinerary == card else { return false }
+              current?.id == entry.id, current?.message.itinerary == card else { return false }
         actionError = nil
         switch action {
         case .decline:
+            guard let index else { return false }
             entries[index].message.itinerary = nil
             entries[index].details = nil
             entries[index].message.text = "Recommendation dismissed."
@@ -78,6 +128,7 @@ final class CopilotSession {
             ride.planning.result = PlannerResult(plan: card.plan, feasibility: card.feasibility,
                                                 maximumDwell: [:], returnGains: [:])
             ride.data.departure = card
+            accepted = entry
             onAccept?(card)
         case .start:
             guard card.feasibility.status != .infeasible, let first = card.plan.visits.first,

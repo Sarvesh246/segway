@@ -29,19 +29,41 @@ final class CopilotToolHandlers {
     var cachedPlaceDetails: [String: DestinationDetailsResult] = [:]
     var explanations: [String: ExplainRecommendationResult] = [:]
     var lastProposedItinerary: ProposedItineraryCard?
+    /// Set when this turn needed a reading the scooter could only give while on.
+    var wantsWake = false
+    var locationProblem: String?
+    let location: (any TripPositioning)?
+    private let calendar: (any TripSourcing)?
 
     init(
         ride: CockpitRide,
         modelContext: ModelContext? = nil,
         intelligence: IntelligenceCoordinator? = nil,
         placesClient: any DetourPlacesProviding = GoogleDetourPlacesClient(),
-        datebookSync: DatebookSyncService? = nil
+        datebookSync: DatebookSyncService? = nil,
+        location: (any TripPositioning)? = nil,
+        calendar: (any TripSourcing)? = nil
     ) {
         self.ride = ride
         self.modelContext = modelContext
         self.intelligence = intelligence
         self.placesClient = placesClient
         self.datebookSync = datebookSync
+        self.location = location
+        self.calendar = calendar
+    }
+
+    /// Falls back to the phone's own Calendar and Reminders when no Datebook service is attached.
+    func getSchedule(_ args: GetDatebookScheduleArgs) async throws -> DatebookScheduleResult {
+        guard datebookSync == nil, let calendar else { return getDatebookSchedule(args) }
+        let now = Date()
+        let events = try await calendar.classes(now: now).filter {
+            guard let start = $0.start.value else { return false }
+            return start >= args.start_date && start <= args.end_date
+        }
+        let tasks = try await calendar.errands(now: now)
+        return DatebookScheduleResult(events: events, tasks: tasks,
+                                      note: "Events cover the rest of today; reminders cover this week.")
     }
 
     func getScooterStatus() -> ScooterStatusResult {
@@ -84,7 +106,7 @@ final class CopilotToolHandlers {
     }
 
     func searchDestinations(_ args: SearchDestinationsArgs) async throws -> SearchDestinationsResult {
-        guard let center = currentOrigin() else { throw CopilotDataError.locationUnavailable }
+        guard let center = await currentOrigin() else { throw CopilotDataError.locationUnavailable }
         let category = DetourCategory.allCases.first { $0.rawValue.caseInsensitiveCompare(args.category ?? "") == .orderedSame } ?? .food
         let places = try await placesClient.search(query: DetourQuery(category: category, textQuery: args.query), near: center)
         let visited = Set(((try? modelContext?.fetch(FetchDescriptor<TripRecord>())) ?? []).flatMap(\.visitedPlaceIDs))
@@ -94,6 +116,8 @@ final class CopilotToolHandlers {
         // Without a battery reading, reachability is unknown rather than assumed.
         let rangeMiles = getPersonalizedRange(PersonalizedRangeArgs(mode: nil, reserve_pct: nil)).realisticMiles.value
 
+        if rangeMiles == nil { wantsWake = true }
+
         var candidates: [DestinationCandidateDTO] = []
         for place in places {
             if excludeVisited && visited.contains(place.id) { excludedCount += 1; continue }
@@ -102,10 +126,11 @@ final class CopilotToolHandlers {
             candidates.append(DestinationCandidateDTO(
                 placeID: place.id, name: place.name,
                 coordinate: CoordinateDTO(latitude: place.coordinate.latitude, longitude: place.coordinate.longitude),
-                categories: place.types, reachable: rangeMiles.map { distMiles * 2 <= $0 }, nearestRackID: rackID
+                categories: place.types, reachable: rangeMiles.map { distMiles * 2 <= $0 }, nearestRackID: rackID,
+                distanceMiles: (distMiles * 10).rounded() / 10
             ))
         }
-        return SearchDestinationsResult(candidates: Array(candidates.prefix(5)), excludedVisitedCount: excludedCount)
+        return SearchDestinationsResult(candidates: Array(candidates.prefix(8)), excludedVisitedCount: excludedCount)
     }
 
     func getDestinationDetails(_ args: DestinationDetailsArgs) -> DestinationDetailsResult {
@@ -129,11 +154,6 @@ final class CopilotToolHandlers {
                 isFavorite: rec.isBuildingFavorite, zoneRule: rec.spot.zoneRule.rawValue
             )
         })
-    }
-
-    /// The rider's position, or the parked scooter's. Never a made-up default.
-    func currentOrigin() -> GeoCoordinate? {
-        ride.camera.value?.target ?? ride.data.parking?.coordinate
     }
 
     func currentSnapshot(at date: Date = Date()) -> LearningSnapshot {

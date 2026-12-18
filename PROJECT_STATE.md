@@ -45,6 +45,9 @@
   traffic-light/stop-sign/crosswalk cues (graceful offline fallback), and background `location` + `audio` support.
 - Mobility Copilot (`MobilityCopilotService`) defaults to `gemini-3.5-flash-lite` (replacing deprecated
   `gemini-2.5-flash`) and surfaces Gemini HTTP/API error messages in `CopilotProvider` fallbacks.
+- Copilot resolves location from the phone when no map is open and sends a current-state summary with
+  each question. Waking the scooter from chat needs a tap (`CopilotAction.wakeScooter`), then the original
+  question is answered. Closing the sheet starts a new chat; the accepted plan stays startable.
 - Google Maps diagnostics surface installed sideloaded Bundle IDs, tile status, and user-initiated
   Places/Routes tests, with non-destructive temporary Apple Maps fallback on tile timeout.
 - The former phase 3 provider restriction is superseded for RideMap and DestinationSearch only.

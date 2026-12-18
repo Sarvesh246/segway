@@ -101,6 +101,8 @@ final class CockpitRide {
     var positiveMeansDraw: Bool? = UserDefaults.standard.object(forKey: "telemetry.positiveMeansDraw") as? Bool
     @ObservationIgnored private var powerSignVotes = (positive: 0, total: 0)
     var send: ((ParkedAction) -> Void)?
+    /// Connects and powers on after the rider approves it in Copilot. Returns a failure message.
+    var copilotWake: (@MainActor () async -> String?)?
     var navigate: ((RouteAction) -> Void)?
 
     /// Riding is mostly motor draw, so learn the sign from a clear majority. One downhill regen

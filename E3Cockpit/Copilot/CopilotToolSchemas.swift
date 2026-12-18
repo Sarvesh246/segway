@@ -15,6 +15,8 @@ enum CopilotToolName: String, CaseIterable, Codable, Sendable {
     case findCrossDayErrandMatches = "find_cross_day_errand_matches"
     case explainRecommendation = "explain_recommendation"
     case proposeItinerary = "propose_itinerary"
+    case getCurrentLocation = "get_current_location"
+    case requestScooterWake = "request_scooter_wake"
 }
 
 struct GeminiSchemaProperty: Codable, Equatable, Sendable {
@@ -106,6 +108,7 @@ struct ProvenancedDTO<Value: Codable & Equatable & Sendable>: Codable, Equatable
 
 struct CoordinateDTO: Codable, Equatable, Sendable { let latitude: Double; let longitude: Double }
 struct EmptyToolArgs: Codable, Equatable, Sendable {}
+struct WakeRequestResult: Codable, Equatable, Sendable { let buttonShown: Bool; let note: String }
 
 struct ScooterStatusResult: Codable, Equatable, Sendable {
     let connected: Bool
@@ -126,6 +129,7 @@ struct SearchDestinationsArgs: Codable, Equatable, Sendable {
 struct DestinationCandidateDTO: Codable, Equatable, Sendable {
     let placeID: String; let name: String; let coordinate: CoordinateDTO
     let categories: [String]; let reachable: Bool?; let nearestRackID: String?
+    var distanceMiles: Double? = nil
 }
 struct SearchDestinationsResult: Codable, Equatable, Sendable { let candidates: [DestinationCandidateDTO]; let excludedVisitedCount: Int }
 
