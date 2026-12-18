@@ -52,13 +52,13 @@ final class RoadControlFeaturesTests: XCTestCase {
 
         // Case 1: One light between rider and turn + one light at turn -> "Pass this light, then at the next light..."
         let twoLights = [
-            RoadControlFeature(id: "traffic_signals:1", kind: .trafficSignal, coordinate: firstLight, distanceAlongRouteMeters: 100),
+            RoadControlFeature(id: "traffic_signals:1", kind: .trafficSignal, coordinate: firstLight, distanceAlongRouteMeters: 140),
             RoadControlFeature(id: "traffic_signals:2", kind: .trafficSignal, coordinate: turnPoint, distanceAlongRouteMeters: 220),
         ]
         var p1 = ManeuverAnnouncementPolicy()
         let msg1 = p1.nextAnnouncement(
-            stepIndex: 0, steps: steps, distanceToStepMeters: 210, speedMPH: 15, metric: false,
-            roadControls: twoLights, currentDistanceAlongRouteMeters: 10
+            stepIndex: 0, steps: steps, distanceToStepMeters: 115, speedMPH: 15, metric: false,
+            roadControls: twoLights, currentDistanceAlongRouteMeters: 105
         )
         XCTAssertEqual(msg1?.text, "Pass this light, then at the next light, turn right onto College Ave.")
 
@@ -77,8 +77,8 @@ final class RoadControlFeaturesTests: XCTestCase {
         ]
         var p3 = ManeuverAnnouncementPolicy()
         let msg3 = p3.nextAnnouncement(
-            stepIndex: 0, steps: steps, distanceToStepMeters: 20, speedMPH: 10, metric: false,
-            roadControls: stopOnly, currentDistanceAlongRouteMeters: 200
+            stepIndex: 0, steps: steps, distanceToStepMeters: 15, speedMPH: 10, metric: false,
+            roadControls: stopOnly, currentDistanceAlongRouteMeters: 205
         )
         XCTAssertEqual(msg3?.text, "Turn right onto College Ave at the stop sign")
     }

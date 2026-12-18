@@ -42,7 +42,7 @@ final class SpokenNavigationTests: XCTestCase {
 
         let imm = policy.nextAnnouncement(stepIndex: 0, steps: steps, distanceToStepMeters: 15, speedMPH: 15, metric: false)
         XCTAssertEqual(imm?.priority, .immediate)
-        XCTAssertEqual(imm?.text, "Turn right onto College Ave")
+        XCTAssertEqual(imm?.text, "Turn right onto College Ave, then in 350 feet, turn left onto Main St.")
     }
 
     func testCloselySpacedTurnsCombineIntoSinglePrompt() {
