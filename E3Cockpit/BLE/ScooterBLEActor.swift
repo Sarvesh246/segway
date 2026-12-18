@@ -8,7 +8,7 @@ actor ScooterBLEActor {
     private let crypto = DefaultEncryption2Crypto()
     let codec = DefaultNinebotFrameCodec()
     var handshake = HandshakeManager()
-    private var assembler = FrameAssembler()
+    var assembler = FrameAssembler()
     let now: @Sendable () -> ContinuousClock.Instant
     let fastSpeedKey: RegisterKey<Double>
     let ambientCooldown: AmbientCooldownStore
@@ -29,7 +29,7 @@ actor ScooterBLEActor {
     private var maxWriteBytes = 0
     private var writeWithResponse = true
     private var nonceDomains: Set<Data> = []
-    private var currentNonceDomain: Data?
+    var currentNonceDomain: Data?
     var queue: [BLEPendingRequest] = []
     var inFlight: BLEInFlightRequest?
     var consecutiveReadTimeouts = 0
