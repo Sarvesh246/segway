@@ -53,7 +53,8 @@ final class BLEReliabilityRegressionTests: XCTestCase {
         let key = BLETestRegisters.key("manual", register: 0x12, length: 1) { $0.first ?? 0 }
         let actor = ScooterBLEActor(link: link, registers: map)
         try await actor.connect(device: UUID(), pairing: BLETestData.pairing)
-        let session = try XCTUnwrap(await actor.session)
+        let currentSession = await actor.session
+        let session = try XCTUnwrap(currentSession)
 
         link.emit(.writeFailed, for: session)
         try await Task.sleep(for: .milliseconds(20))
@@ -78,7 +79,8 @@ final class BLEReliabilityRegressionTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(15))
         }
 
-        let session = try XCTUnwrap(await actor.session)
+        let currentSession = await actor.session
+        let session = try XCTUnwrap(currentSession)
         let task = Task { await actor.powerOffScooter(readbackDelay: .milliseconds(150)) }
         try await Task.sleep(for: .milliseconds(40))
         link.emit(.closed, for: session)
