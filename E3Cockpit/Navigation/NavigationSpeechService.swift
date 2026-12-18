@@ -60,7 +60,6 @@ final class AVNavigationSpeechService: NSObject, NavigationSpeaking, AVSpeechSyn
         utterance.volume = 1.0
         // Brief lead-in prevents Bluetooth headphones from clipping the first syllable.
         utterance.preUtteranceDelay = 0.05
-        utterance.postUtteranceDelay = 0.05
         currentUtteranceID = ObjectIdentifier(utterance)
         synthesizer.speak(utterance)
     }

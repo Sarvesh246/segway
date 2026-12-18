@@ -83,7 +83,7 @@ final class CockpitRide {
     var routeEnergyProfile: RouteEnergyProfile?
     var onValidatedFix: ((GeoCoordinate, Date, Double) -> Void)?
     var liveTracker: LiveTripTracker?
-    let speechCoordinator = NavigationAnnouncementCoordinator()
+    var speechCoordinator = NavigationAnnouncementCoordinator()
     let cameraController = NavigationCameraController()
     var camera: ProvenancedValue<GoogleMapBridgeView.Camera> = .unavailable(reason: "No location")
     var stop: CockpitStop?

@@ -31,13 +31,14 @@ final class CopilotProvider {
     private var seeded = false
 
     init(ride: CockpitRide, context: ModelContext, sources: any TripSourcing = TripSources(),
-         location: any TripPositioning = TripLocation(), conditions: RouteConditions? = nil) {
+         location: any TripPositioning = TripLocation(), conditions: RouteConditions? = nil,
+         roadControlFetcher: any RoadControlFetching = OverpassRoadControlClient()) {
         self.conditions = conditions
         self.sources = sources
         self.ride = ride
         self.context = context
         parking = ParkingRepository(container: context.container)
-        guidance = RouteGuidance(ride: ride, location: location)
+        guidance = RouteGuidance(ride: ride, location: location, roadControlFetcher: roadControlFetcher)
         // Used only when the rider taps Reroute; directions are never re-bought automatically.
         guidance.replanHandler = { [sources] here, stage in
             guard let path = try? await sources.path(from: here, to: stage.rack, walking: false) else { return nil }

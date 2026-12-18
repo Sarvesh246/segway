@@ -43,12 +43,25 @@ final class TripFixture: TripSourcing, TripPositioning {
     }
 
     func connected(_ ride: CockpitRide) throws -> CopilotProvider {
+        ride.speechCoordinator = NavigationAnnouncementCoordinator(speaker: SilentSpeechService())
         let container = try ModelContainer(for: ParkingSpot.self, IntelligenceProfile.self, VenueBinding.self,
                                            TripRecord.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        let provider = CopilotProvider(ride: ride, context: container.mainContext, sources: self, location: self)
+        let provider = CopilotProvider(ride: ride, context: container.mainContext, sources: self,
+                                       location: self, roadControlFetcher: EmptyRoadControlFetcher())
         provider.connect()
         return provider
     }
+}
+
+@MainActor
+private final class SilentSpeechService: NavigationSpeaking {
+    var isSpeaking = false
+    func speak(_ text: String, priority: SpeechPriority, settings: NavigationAudioSettings) {}
+    func stopImmediately() {}
+}
+
+private struct EmptyRoadControlFetcher: RoadControlFetching {
+    func fetchControls(along points: [GeoCoordinate]) async -> [RoadControlFeature] { [] }
 }
 
 final class CopilotProviderTests: XCTestCase {
