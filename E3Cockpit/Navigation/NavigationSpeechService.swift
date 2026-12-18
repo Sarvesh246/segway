@@ -15,7 +15,7 @@ protocol NavigationSpeaking: AnyObject {
 }
 
 @MainActor
-final class AVNavigationSpeechService: NSObject, NavigationSpeaking, @preconcurrency AVSpeechSynthesizerDelegate {
+final class AVNavigationSpeechService: NSObject, NavigationSpeaking, AVSpeechSynthesizerDelegate {
     private let synthesizer = AVSpeechSynthesizer()
     private var audioSessionActive = false
     private var observers: [NSObjectProtocol] = []

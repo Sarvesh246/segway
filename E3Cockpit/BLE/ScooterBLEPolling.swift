@@ -47,12 +47,13 @@ extension ScooterBLEActor {
             await actor.sampleSpeed(session)
         }
         poll(every: .milliseconds(2500)) { actor, tick in
-            if actor.signalDegraded && tick % 2 != 0 { return }
+            let degraded = await actor.signalDegraded
+            if degraded && tick % 2 != 0 { return }
             if tick > 0 { await actor.reconcilePowerState(session) }
-            await actor.sampleDashboard(session, full: !actor.signalDegraded && tick % 5 == 0)
+            await actor.sampleDashboard(session, full: !degraded && tick % 5 == 0)
         }
         poll(every: .seconds(30)) { actor, _ in
-            guard !actor.signalDegraded else { return }
+            guard await !actor.signalDegraded else { return }
             await actor.sampleCells(session)
         }
     }
