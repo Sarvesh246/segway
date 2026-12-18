@@ -193,9 +193,8 @@ struct GoogleMapBridgeView: UIViewRepresentable {
             marker.isTappable = !riding
             marker.title = rack.title
             marker.userData = rack.optionID
-            marker.icon = UIImage(systemName: rack.isRack ? "bicycle.circle.fill" : "mappin.circle.fill",
-                                  withConfiguration: UIImage.SymbolConfiguration(pointSize: S.xxl))?
-                .withTintColor(UIColor(rack.isRack ? P.regen : P.powerDraw), renderingMode: .alwaysOriginal)
+            marker.icon = rack.isRack ? RideMap.rackIcon : RideMap.destinationIcon
+            marker.groundAnchor = CGPoint(x: 0.5, y: 0.5)
             marker.map = map
         }
         if fitPins, let line = path(layers.fitPoints) {

@@ -120,10 +120,8 @@ struct AppleMapBridgeView: UIViewRepresentable {
                 ?? MKAnnotationView(annotation: annotation, reuseIdentifier: id)
             view.annotation = annotation
             view.canShowCallout = false
-            let sym = pin.isRack ? "bicycle.circle.fill" : "mappin.circle.fill"
-            let cfg = UIImage.SymbolConfiguration(pointSize: S.xxl)
-            view.image = UIImage(systemName: sym, withConfiguration: cfg)?
-                .withTintColor(UIColor(pin.isRack ? P.regen : P.powerDraw), renderingMode: .alwaysOriginal)
+            view.image = pin.isRack ? RideMap.rackIcon : RideMap.destinationIcon
+            view.accessibilityLabel = pin.title
             return view
         }
 

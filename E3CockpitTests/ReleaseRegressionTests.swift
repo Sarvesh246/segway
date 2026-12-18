@@ -135,7 +135,7 @@ final class ReleaseRegressionTests: XCTestCase {
         parent.view.addSubview(host.view)
         host.view.frame = CGRect(origin: .zero, size: size)
         host.didMove(toParent: parent)
-        try await Task.sleep(for: .milliseconds(["Campus", "RoutePreview", "Navigation", "Parking"].contains(title) ? 2000 : 250))
+        try await Task.sleep(for: .milliseconds(["Campus", "OverviewLandscape", "RoutePreview", "Navigation", "Parking"].contains(title) ? 4000 : 250))
         host.view.layoutIfNeeded()
         let image = UIGraphicsImageRenderer(size: size).image { _ in
             host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)

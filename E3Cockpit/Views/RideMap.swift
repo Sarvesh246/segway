@@ -23,12 +23,6 @@ struct RideMap: View {
     @State private var offline = false
     @State private var reload = 0
 
-    static var riderIcon: UIImage? {
-        let config = UIImage.SymbolConfiguration(pointSize: DesignSystem.Spacing.xl)
-            .applying(UIImage.SymbolConfiguration(paletteColors: [UIColor(P.powerDrawAccent), UIColor(P.textPrimary)]))
-        return UIImage(systemName: "circle.circle.fill", withConfiguration: config)?.withRenderingMode(.alwaysOriginal)
-    }
-
     static func openLocation(_ point: GeoCoordinate) {
         guard point.isValid else { return }
         let item = MKMapItem(location: .init(latitude: point.latitude, longitude: point.longitude), address: nil)
