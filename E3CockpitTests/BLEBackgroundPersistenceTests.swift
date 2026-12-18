@@ -39,11 +39,19 @@ final class BLEBackgroundPersistenceTests: XCTestCase {
         // Hold replies so a background read is in-flight when entering .background.
         link.holdReplies = true
         let pendingRead = Task { await manager.actor.read(.voltage) }
-        try await Task.sleep(for: .milliseconds(30))
+        for _ in 0..<20 {
+            if await manager.actor.inFlight != nil { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(appState.isBLEConnected)
 
         manager.handleScenePhase(.background, appState: appState, keepAliveForRide: false)
         let readResult = await pendingRead.value
         XCTAssertNil(readResult.live)
+        for _ in 0..<40 {
+            if await manager.actor.isPollingPaused { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
 
         let paused = await manager.actor.isPollingPaused
         let afterSession = await manager.actor.session
