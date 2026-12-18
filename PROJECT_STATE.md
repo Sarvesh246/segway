@@ -1,12 +1,12 @@
 # E3Cockpit project state
 
-**Updated 2026-12-18 · Segway + 1.2.2 (10)**
+**Updated 2026-12-18 · Segway + 1.2.3 (11)**
 
 ## Release
 - One iOS 26 app, com.e3cockpit.app, Swift 6, existing Keychain services and SwiftData schema.
 - Use python scripts/preflight_check.py and the exact main build-ipa run. Check phone-layouts,
   the arm64 E3Cockpit-unsigned-ipa package, then publish Segway-Plus-unsigned.ipa for personal signing.
-- Local preflight passed. Check the matching main run for UsageDayTests, large text layouts and IPA.
+- Local preflight passed. Check the matching main run for MapBehaviorTests, map previews and IPA.
 - Any nonzero live speed locks menus and controls. Missed polls retain the lock until stopped or
   disconnected. Above 2 mph Cockpit stays open through stops. Dashboard battery ages out after 15s.
 - Settings preserves setup across app switches. Charge automation needs a confirmed plug signal,
@@ -35,6 +35,9 @@
 - `LiveTripTracker` and `RouteGuidance` share a single validated GPS fix owner, enforce 30s freshness,
   advance steps monotonically with accuracy tolerance, support deviation replanning with cooldown,
   preserve 200 m recalibration, compute full-session energy, and distinguish early End from completion.
+- Overview and Cockpit share the validated rider fix but use separate follow states. The camera
+  looks ahead only in Cockpit. Cycling search never substitutes walking. Route progress uses
+  segment projection and warns after two off-route fixes. No automatic paid rerouting.
 - Location expires after 30 seconds. Map settings persist. Nearby rack recommendations come
   from ParkingRepository. Walk Back opens Apple Maps walking directions. A disconnect while moving
   or without a fresh fix no longer creates a parking card. Attaching a photo saves the local rack.

@@ -11,6 +11,7 @@ final class RouteGuidance {
     private var walking = false
     private var returning = false
     private var step = 0
+    private var progress: TripEngine.Path.Progress?
     private var lastFix: GeoCoordinate?
     private var offRouteCount = 0
     private var lastReplanAt: Date?
@@ -45,7 +46,7 @@ final class RouteGuidance {
         self.plan = plan
         self.stages = stages
         index = 0; walking = false; returning = false; step = 0
-        lastFix = nil; offRouteCount = 0; lastReplanAt = nil; replanTask?.cancel()
+        progress = nil; lastFix = nil; offRouteCount = 0; lastReplanAt = nil; replanTask?.cancel()
         ride.navigate = { [weak self] action in
             switch action { case .end: self?.end(); case .next: self?.next() }
         }
@@ -54,27 +55,19 @@ final class RouteGuidance {
         }
         publish()
         ride.guidanceID = plan.id
+        ride.cameraController.recenter()
         if ride.liveTracker?.isTracking != true {
-            location.track({ [weak self] here, date, course, accuracy in
-                guard let self, let ride = self.ride, here.isValid, accuracy >= 0, accuracy <= 25 else { return }
-                ride.cameraController.updateHeading(
-                    gpsCourse: course,
-                    compassHeading: nil,
-                    speedMPH: ride.data.telemetry.speedMPH.live ?? 0
-                )
-                ride.camera = .measured(.init(target: here, bearing: max(0, course)), at: date)
-                if self.stages.indices.contains(self.index) { self.update(here, at: date, accuracy: accuracy) }
-            }, failure: { [weak ride] in
-                ride?.camera = .unavailable(reason: "GPS unavailable")
-                ride?.stop?.ride.turn = .unavailable(reason: "GPS unavailable")
-                ride?.stop?.walk?.turn = .unavailable(reason: "GPS unavailable")
-            })
+            let tracker = LiveTripTracker(ride: ride, location: location)
+            ride.liveTracker = tracker
+            tracker.startTracking(plannedRouteWh: totalWh, usableCapacityWh: usableCapacityWh,
+                                  capacityProvenance: capacityProvenance, segmentProfile: profile,
+                                  returnLegWh: returnWh)
         }
     }
 
     private func end() {
         replanTask?.cancel()
-        location.track(nil, failure: nil)
+        if let tracker = ride?.liveTracker, tracker.isTracking { _ = tracker.stopTracking() }
         stages = []; plan = nil; lastFix = nil; offRouteCount = 0
         ride?.onValidatedFix = nil
         ride?.routeEnergyProfile = nil
@@ -90,7 +83,7 @@ final class RouteGuidance {
         guard stages.indices.contains(index + 1) else { return }
         if walking && !returning && stages[index].back != nil { returning = true }
         else { index += 1; walking = false; returning = false }
-        step = 0; offRouteCount = 0; replanTask?.cancel()
+        progress = nil; lastFix = nil; step = 0; offRouteCount = 0; replanTask?.cancel()
         publish()
     }
 
@@ -107,11 +100,12 @@ final class RouteGuidance {
         }
         let path = walking ? (returning ? stage.back : stage.walk) : stage.ride
         if let path {
+            progress = path.progress(at: here)
             let threshold = max(15, min(35, accuracy + 15))
-            if let hit = (step..<path.steps.count).last(where: { here.distance(to: path.steps[$0].end) <= threshold }) {
-                step = hit + 1
+            if path.steps.indices.contains(step), here.distance(to: path.steps[step].end) <= threshold {
+                step += 1
             }
-            if !walking, let minDistance = path.points.map({ here.distance(to: $0) }).min(), minDistance > 40 {
+            if !walking, let progress, progress.deviationMeters > 40 {
                 offRouteCount += 1
                 if offRouteCount >= 2, lastReplanAt.map({ date.timeIntervalSince($0) >= 15 }) ?? true {
                     triggerReplan(from: here, at: date)
@@ -134,7 +128,10 @@ final class RouteGuidance {
             guard let self, self.plan?.id == planID, self.ride?.guidanceID == planID,
                   self.stages.indices.contains(targetIndex) else { return }
             self.stages[targetIndex] = updated
-            if targetIndex == self.index { self.step = 0; self.offRouteCount = 0; self.publish() }
+            if targetIndex == self.index && !self.walking {
+                self.progress = self.lastFix.flatMap { updated.ride.progress(at: $0) }
+                self.step = 0; self.offRouteCount = 0; self.publish()
+            }
         }
     }
 
@@ -147,12 +144,12 @@ final class RouteGuidance {
             ? (ride.stop?.reachedRack ?? .unavailable(reason: "No fix"))
             : .unavailable(reason: "Rack arrival unconfirmed")
         let rideLeg = leg(stage.ride, walk: false)
-        let remainingRideSec = stage.ride.miles > 0
-            ? stage.ride.seconds * ((rideLeg.distanceMiles.value ?? stage.ride.miles) / stage.ride.miles)
-            : stage.ride.seconds
-        let eta: ProvenancedValue<Date> = returning
-            ? visit.departure.map { $0.addingTimeInterval(stage.outbound) }
-            : (lastFix != nil ? TripEngine.estimate(now.addingTimeInterval(remainingRideSec)) : visit.arrival)
+        let remaining = progress?.remainingFraction ?? 1
+        let seconds = walking ? (walk?.seconds ?? 0) * remaining
+            : stage.ride.seconds * remaining + (walk?.seconds ?? 0)
+        let eta: ProvenancedValue<Date> = lastFix != nil
+            ? TripEngine.estimate(now.addingTimeInterval(seconds))
+            : (returning ? visit.departure.map { $0.addingTimeInterval(stage.outbound) } : visit.arrival)
         let buffer: ProvenancedValue<Int> = {
             guard case .fixedDeadline(let deadline) = stage.stop.timing, let arrival = eta.value else {
                 return .unavailable(reason: "No fixed deadline")
@@ -175,7 +172,12 @@ final class RouteGuidance {
 
     private func leg(_ path: TripEngine.Path, walk: Bool) -> CockpitStop.Leg {
         let turn: ProvenancedValue<CockpitStop.Maneuver>
-        if path.steps.indices.contains(step) {
+        if !walk && offRouteCount >= 2 {
+            turn = TripEngine.estimate(.init(instruction: "Off route · Stop to review directions", symbol: "exclamationmark.triangle"))
+        } else if walk == walking, let lastFix, let end = path.points.last,
+                  lastFix.distance(to: end) <= 18, (progress?.remainingFraction ?? 1) < 0.1 {
+            turn = TripEngine.estimate(.init(instruction: "Arrived", symbol: "flag.checkered"))
+        } else if path.steps.indices.contains(step) {
             let text = path.steps[step].instruction
             turn = TripEngine.estimate(.init(instruction: text, symbol: symbol(for: text, walk: walk)))
         } else if step > 0 || path.miles == 0 {
@@ -184,15 +186,11 @@ final class RouteGuidance {
         } else {
             turn = .unavailable(reason: "No further instructions")
         }
-        let remainingMiles: Double = {
-            guard !walk, let here = lastFix, path.steps.indices.contains(step),
-                  let end = path.points.last else { return path.miles }
-            let direct = here.distance(to: end) / EnergyPredictor.metersPerMile
-            return min(path.miles, max(0, direct))
-        }()
+        let remainingMiles = walk == walking ? path.miles * (progress?.remainingFraction ?? 1) : path.miles
         return .init(turn: turn, segments: [.init(points: path.points,
             gradePercent: .unavailable(reason: "No elevation profile"))],
-            distanceMiles: TripEngine.estimate(remainingMiles), kind: walk ? .betaWalking : .betaBicycle)
+            distanceMiles: !walk && offRouteCount >= 2 ? .unavailable(reason: "Off route") : TripEngine.estimate(remainingMiles),
+            kind: walk ? .betaWalking : .betaBicycle)
     }
 
     private func symbol(for instruction: String, walk: Bool) -> String {

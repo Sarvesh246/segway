@@ -108,7 +108,7 @@ final class LiveTripTracker {
                 connected: connected
             )
         }, failure: { [weak self] in
-            self?.ride?.camera = .unavailable(reason: "GPS unavailable")
+            self?.ride?.locationLost()
         })
     }
 
@@ -134,6 +134,8 @@ final class LiveTripTracker {
     ) {
         guard isTracking, coordinate.isValid, accuracy >= 0, accuracy <= Self.maxHorizontalAccuracyMeters,
               samples.last.map({ date > $0.timestamp }) ?? true else { return }
+        ride?.cameraController.updateHeading(gpsCourse: course, compassHeading: nil,
+                                             speedMPH: connected ? telemetry.speedMPH.live ?? 0 : 0)
         ride?.camera = .measured(.init(target: coordinate, bearing: max(0, course)), at: date)
         ride?.onValidatedFix?(coordinate, date, accuracy)
 

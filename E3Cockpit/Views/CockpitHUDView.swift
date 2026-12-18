@@ -20,14 +20,14 @@ struct CockpitHUDView: View {
             RideMap(
                 camera: ride.trackingCamera,
                 cameraController: ride.cameraController,
-                tracking: !ride.camera.provenance.isStale,
+                tracking: ride.showPosition,
                 layers: ride.stop?.layers ?? .init(),
                 interactive: !ride.data.moving,
                 riding: true,
                 recenter: recenter,
                 bottomInset: bottomInset,
-                showPosition: ride.showPosition,
-                useGoogle: ride.stop != nil && !ride.nativeRoute ? nil : (ride.stop != nil && ride.nativeRoute ? false : nil)
+                riderPosition: ride.riderPosition,
+                useGoogle: ride.nativeRoute ? false : nil
             )
             .ignoresSafeArea()
             .allowsHitTesting(!ride.data.moving)
@@ -64,6 +64,9 @@ struct CockpitHUDView: View {
         .monospacedDigit()
         .background(P.canvas.ignoresSafeArea())
         .buttonStyle(.plain)
+        .onChange(of: ride.data.moving, initial: true) { _, moving in
+            if moving { ride.cameraController.recenter(); recenter += 1 }
+        }
         .onAppear { syncTracker(); locationDenied = tracker?.locationDenied == true }
         .onChange(of: phase) { _, active in
             if active == .active { locationDenied = tracker?.locationDenied == true }
@@ -76,7 +79,7 @@ struct CockpitHUDView: View {
     }
 
     private func syncTracker() {
-        let active = tracker ?? ride.liveTracker ?? LiveTripTracker(ride: ride)
+        let active = ride.liveTracker ?? tracker ?? LiveTripTracker(ride: ride)
         tracker = active
         ride.liveTracker = active
         if !active.isTracking {

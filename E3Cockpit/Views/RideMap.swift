@@ -14,7 +14,7 @@ struct RideMap: View {
     var riding = false
     var recenter = 0
     var bottomInset: CGFloat = 0
-    var showPosition = false
+    var riderPosition: GeoCoordinate? = nil
     var fitPins = false
     var onSelect: ((UUID) -> Void)?
     var onUserGesture: (() -> Void)? = nil
@@ -22,6 +22,12 @@ struct RideMap: View {
     @State private var mapsState = MapsState.shared
     @State private var offline = false
     @State private var reload = 0
+
+    static var riderIcon: UIImage? {
+        let config = UIImage.SymbolConfiguration(pointSize: DesignSystem.Spacing.xl)
+            .applying(UIImage.SymbolConfiguration(paletteColors: [UIColor(P.powerDrawAccent), UIColor(P.textPrimary)]))
+        return UIImage(systemName: "circle.circle.fill", withConfiguration: config)?.withRenderingMode(.alwaysOriginal)
+    }
 
     static func openLocation(_ point: GeoCoordinate) {
         guard point.isValid else { return }
@@ -43,22 +49,21 @@ struct RideMap: View {
     }
 
     private var shouldUseGoogle: Bool {
-        if let useGoogle { return useGoogle }
-        return mapsState.provider == .google
+        useGoogle != false && mapsState.usesGoogle
     }
 
     var body: some View {
         mapContent
             .id("\(reload)-\(shouldUseGoogle)-\(mapsState.keyVersion)")
-            .overlay(alignment: .topTrailing) {
-                if offline && riding {
+            .overlay(alignment: .center) {
+                if offline && interactive && !riding {
                     Label("Offline", systemImage: "wifi.slash")
                         .font(DesignSystem.Typography.pill).foregroundStyle(P.caution)
                         .padding(DesignSystem.Spacing.sm).background(P.surface1, in: Capsule())
                         .padding(DesignSystem.Spacing.sm)
                 }
             }
-            .task {
+            .task(id: interactive || riding) {
                 guard interactive || riding else { return }
                 let monitor = NWPathMonitor()
                 defer { monitor.cancel() }
@@ -81,7 +86,7 @@ struct RideMap: View {
                 riding: riding,
                 recenter: recenter,
                 bottomInset: bottomInset,
-                showPosition: showPosition,
+                riderPosition: riderPosition,
                 fitPins: fitPins,
                 onSelect: onSelect,
                 onUserGesture: onUserGesture
@@ -96,7 +101,7 @@ struct RideMap: View {
                 riding: riding,
                 recenter: recenter,
                 bottomInset: bottomInset,
-                showPosition: showPosition,
+                riderPosition: riderPosition,
                 fitPins: fitPins,
                 onSelect: onSelect,
                 onUserGesture: onUserGesture

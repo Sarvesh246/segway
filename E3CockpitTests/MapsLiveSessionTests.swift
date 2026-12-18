@@ -24,6 +24,8 @@ final class MapsLiveSessionTests: XCTestCase {
     func testMapsStateActivatesOnFirstSaveAndFlagsRestartOnlyOnReplacement() {
         let store = KeychainCredentialStore(service: "test.maps", backend: MapTestKeychainBackend())
         let state = MapsState(store: store, isShared: false)
+        state.provider = .google
+        XCTAssertFalse(state.usesGoogle)
         XCTAssertFalse(state.hasSavedKey)
         XCTAssertFalse(state.isSDKActive)
 
@@ -35,6 +37,7 @@ final class MapsLiveSessionTests: XCTestCase {
         XCTAssertEqual(providedKeys, ["AIzaTestKey123"])
         XCTAssertTrue(state.hasSavedKey)
         XCTAssertTrue(state.isSDKActive)
+        XCTAssertTrue(state.usesGoogle)
         XCTAssertFalse(state.needsRestartForNewKey)
 
         XCTAssertTrue(state.save("AIzaSecondKey456", provideKey: {
@@ -43,10 +46,12 @@ final class MapsLiveSessionTests: XCTestCase {
         }))
         XCTAssertEqual(providedKeys.count, 1)
         XCTAssertTrue(state.needsRestartForNewKey)
+        XCTAssertFalse(state.usesGoogle)
 
         state.remove()
         XCTAssertFalse(state.hasSavedKey)
         XCTAssertTrue(state.needsRestartForNewKey)
+        XCTAssertFalse(state.usesGoogle)
     }
 
     @MainActor

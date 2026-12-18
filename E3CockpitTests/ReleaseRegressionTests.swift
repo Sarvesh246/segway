@@ -71,6 +71,20 @@ final class ReleaseRegressionTests: XCTestCase {
         mapPreview.camera = .measured(.init(target: .init(latitude: 30.6151563, longitude: -96.3428973)), at: .now)
         try await render(ScooterMapView(ride: mapPreview).modelContainer(store), phone, "Campus")
         try await render(DestinationSearch(ride: mapPreview), phone, "Search")
+        let origin = try XCTUnwrap(mapPreview.riderPosition)
+        let corner = origin.offset(meters: 350, bearingDegrees: 0)
+        let end = corner.offset(meters: 400, bearingDegrees: 90)
+        let path = TripEngine.Path(points: [origin, corner, end], steps: [], seconds: 170, miles: 0.47)
+        let stage = TripEngine.Stage(stop: .init(title: "Library", coordinate: end), rackID: nil,
+                                     rackName: "Library", rack: end, ride: path, walk: nil, back: nil)
+        let preview = RoutePreviewMap(origin: origin, stages: [stage])
+        XCTAssertTrue(preview.layers.fitPoints.contains(corner))
+        try await render(preview, CGSize(width: 320, height: 240), "RoutePreview")
+        try await render(RideMap(camera: mapPreview.trackingCamera, layers: preview.layers,
+                                 interactive: false, riding: true, riderPosition: origin), phone, "Navigation")
+        try await render(RideMap(camera: .init(target: end, tilt: 0),
+                                 layers: .init(racks: [.init(title: "Saved rack", coordinate: end)]),
+                                 interactive: false), CGSize(width: 320, height: 168), "Parking")
         ride.data.connected = true
         ride.data.telemetry.rideMode = .measured(.drive, at: .now)
         ride.data.telemetry.powerWatts = .measured(420, at: .now)
@@ -119,7 +133,7 @@ final class ReleaseRegressionTests: XCTestCase {
         parent.view.addSubview(host.view)
         host.view.frame = CGRect(origin: .zero, size: size)
         host.didMove(toParent: parent)
-        try await Task.sleep(for: .milliseconds(title == "Campus" ? 3500 : 250))
+        try await Task.sleep(for: .milliseconds(["Campus", "RoutePreview", "Navigation", "Parking"].contains(title) ? 2000 : 250))
         host.view.layoutIfNeeded()
         let image = UIGraphicsImageRenderer(size: size).image { _ in
             host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)

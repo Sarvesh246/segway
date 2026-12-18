@@ -12,7 +12,8 @@ extension GoogleMapBridgeView {
     }
 
     static func gradeColor(_ grade: ProvenancedValue<Double>) -> Color {
-        guard let value = grade.value, !grade.provenance.isStale else { return DesignSystem.Palette.stale }
+        if grade.provenance.isStale { return DesignSystem.Palette.stale }
+        guard let value = grade.value else { return DesignSystem.Palette.powerDrawAccent }
         if value > 12 { return DesignSystem.Palette.caution }
         return value < 0 ? DesignSystem.Palette.regen : DesignSystem.Palette.powerDrawAccent
     }

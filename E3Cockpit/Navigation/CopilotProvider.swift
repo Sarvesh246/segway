@@ -60,7 +60,7 @@ final class CopilotProvider {
                 return "This route would use your battery reserve. Charge first or choose a closer destination."
             }
             self.guidance.start(
-                result.card.plan, stages: stages, native: true,
+                result.card.plan, stages: stages, native: !MapsState.shared.usesGoogle,
                 usableCapacityWh: inputs.capacity.value ?? EnergyPredictor.priorCapacityWh,
                 capacityProvenance: inputs.capacity.provenance
             )

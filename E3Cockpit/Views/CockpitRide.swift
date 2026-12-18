@@ -104,9 +104,23 @@ final class CockpitRide {
 
     var headlight: Bool? { data.connected ? data.telemetry.isHeadlightOn.live : nil }
 
+    func locationLost() {
+        camera = camera.displayed(connected: false)
+        stop?.ride.distanceMiles = .unavailable(reason: "GPS unavailable")
+        stop?.walk?.distanceMiles = .unavailable(reason: "GPS unavailable")
+        stop?.ride.turn = .unavailable(reason: "GPS unavailable")
+        stop?.walk?.turn = .unavailable(reason: "GPS unavailable")
+    }
+
     var showPosition: Bool {
         guard case .measured(let stamp) = camera.provenance else { return false }
         return camera.value?.target.isValid == true && abs(stamp.timeIntervalSinceNow) < 30
+    }
+
+    var riderPosition: GeoCoordinate? { showPosition ? camera.live?.target : nil }
+
+    var overviewCamera: GoogleMapBridgeView.Camera {
+        .init(target: camera.value?.target ?? trackingCamera.target, zoom: DesignSystem.MapStyle.zoom, tilt: 0)
     }
 
     var trackingCamera: GoogleMapBridgeView.Camera {

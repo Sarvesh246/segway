@@ -17,10 +17,10 @@ struct ExploreBubblePill: View {
             HStack(spacing: S.xs) {
                 Image(systemName: mode == .roundTrip ? "arrow.uturn.left.circle.fill" : "arrow.up.right.circle.fill")
                     .foregroundStyle(P.powerDrawAccent)
-                Text(mode == .roundTrip ? "Safe Return" : "One-Way")
+                Text(mode == .roundTrip ? "Round trip" : "One-Way")
                 if let radiusMiles, radiusMiles > 0 {
                     let dist = metric ? radiusMiles * 1.609344 : radiusMiles
-                    Text("· \(dist, format: .number.precision(.fractionLength(1))) \(metric ? "km" : "mi")")
+                    Text("· ~\(dist, format: .number.precision(.fractionLength(1))) \(metric ? "km" : "mi")")
                         .foregroundStyle(P.textSecondary)
                 }
             }

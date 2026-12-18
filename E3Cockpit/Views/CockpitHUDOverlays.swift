@@ -32,7 +32,7 @@ struct CockpitTopBanner: View {
                             .foregroundStyle(stop.walking ? P.regen : P.textSecondary)
                             .lineLimit(1)
                     }
-                    Text(turn.value?.instruction ?? "Awaiting directions")
+                    Text(turn.value?.instruction ?? (ride.showPosition ? "Follow the route" : "Waiting for GPS…"))
                         .font(F.reading)
                         .foregroundStyle(turn.provenance.isStale ? P.staleText : P.textPrimary)
                         .lineLimit(2)
@@ -42,7 +42,7 @@ struct CockpitTopBanner: View {
                 Image(systemName: "scooter").font(F.reading).foregroundStyle(P.powerDrawAccent)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Free Ride").font(F.reading)
-                    Text(ride.data.connected ? "E3 Pro connected" : "Phone-only map")
+                    Text(ride.showPosition ? (ride.data.connected ? "E3 Pro connected" : "Phone-only map") : (locationDenied ? "Location off" : "Waiting for GPS…"))
                         .font(F.pill).foregroundStyle(P.textSecondary)
                 }
             }

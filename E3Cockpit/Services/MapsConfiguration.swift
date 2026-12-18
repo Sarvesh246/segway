@@ -74,6 +74,10 @@ final class MapsState {
     private(set) var isSDKActive = false
     private(set) var needsRestartForNewKey = false
     private(set) var keyVersion = 0
+    var usesGoogle: Bool {
+        provider == .google && hasSavedKey && isSDKActive && !needsRestartForNewKey
+    }
+
     var provider: MapProvider {
         didSet {
             if usesProcessLock { MapsConfiguration.setProvider(provider) }

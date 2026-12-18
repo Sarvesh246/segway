@@ -7,6 +7,7 @@ import SwiftData
 @Observable
 final class MapLiveSession {
     private let location = TripLocation()
+    let overview = NavigationCameraController()
     private var isTracking = false
     private var hasCenteredOnGPS = false
     private var lastRefreshKey: String?
@@ -65,7 +66,7 @@ final class MapLiveSession {
                 speedMPH: ride.data.telemetry.speedMPH.live ?? 0
             )
             ride.camera = .measured(.init(target: here, bearing: max(0, course)), at: date)
-            if !self.hasCenteredOnGPS, here.isValid {
+            if !self.hasCenteredOnGPS, self.overview.isAutoFollowing, here.isValid {
                 self.hasCenteredOnGPS = true
                 self.recenterCount += 1
             }
@@ -86,8 +87,11 @@ final class MapLiveSession {
     }
 
     func recenter(ride: CockpitRide) {
-        ride.cameraController.recenter()
-        if !ride.showPosition || !isTracking { start(ride: ride) }
+        overview.recenter()
+        if !ride.showPosition || !isTracking {
+            hasCenteredOnGPS = false
+            start(ride: ride)
+        }
         recenterCount += 1
     }
 
@@ -102,10 +106,10 @@ final class MapLiveSession {
         let awake = ride.data.telemetry.isScooterAwake.live.map { $0 ? 1 : 0 } ?? -1
         let soc = ride.data.telemetry.stateOfChargePercent.live.map { Int($0.rounded()) } ?? -1
         let mode = ride.data.telemetry.rideMode.live?.rawValue ?? "none"
-        let origin = ride.camera.value?.target
+        let origin = ride.riderPosition
         let lat = origin.map { Int(($0.latitude * 1_000).rounded()) } ?? 0
         let lon = origin.map { Int(($0.longitude * 1_000).rounded()) } ?? 0
-        return "\(connected):\(awake):\(soc):\(mode):\(lat),\(lon):\(templates.count):\(sdkActive ? 1 : 0)"
+        return "\(origin != nil):\(connected):\(awake):\(soc):\(mode):\(lat),\(lon):\(templates.count):\(sdkActive ? 1 : 0)"
     }
 
     func syncReachability(

@@ -15,7 +15,7 @@ struct AppleMapBridgeView: UIViewRepresentable {
     var riding = false
     var recenter = 0
     var bottomInset: CGFloat = 0
-    var showPosition = false
+    var riderPosition: GeoCoordinate? = nil
     var fitPins = false
     var onSelect: ((UUID) -> Void)?
     var onUserGesture: (() -> Void)?
@@ -51,12 +51,33 @@ struct AppleMapBridgeView: UIViewRepresentable {
         var recenter = 0
         var userPanned = false
         var programmaticChange = false
+        var rider: MKPointAnnotation?
+
+        func updateRider(_ point: GeoCoordinate?, on map: MKMapView) {
+            guard let point, point.isValid else {
+                if let rider { map.removeAnnotation(rider) }
+                rider = nil
+                return
+            }
+            if let rider {
+                rider.coordinate = point.mapPoint
+            } else {
+                let marker = MKPointAnnotation()
+                marker.coordinate = point.mapPoint
+                marker.title = "Your location"
+                rider = marker
+                map.addAnnotation(marker)
+            }
+        }
+
+        private func isManipulating(_ view: UIView) -> Bool {
+            view.gestureRecognizers?.contains { $0.state == .began || $0.state == .changed } == true
+                || view.subviews.contains { isManipulating($0) }
+        }
 
         func mapView(_ mapView: MKMapView, regionWillChangeAnimated animated: Bool) {
             guard !programmaticChange else { return }
-            if mapView.gestureRecognizers?.contains(where: {
-                $0.state == .began || $0.state == .changed
-            }) == true {
+            if isManipulating(mapView) {
                 userPanned = true
                 cameraController?.pauseAutoFollow()
                 onUserGesture?()
@@ -84,6 +105,15 @@ struct AppleMapBridgeView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: any MKAnnotation) -> MKAnnotationView? {
+            if let rider, annotation === rider {
+                let view = MKAnnotationView(annotation: rider, reuseIdentifier: nil)
+                view.image = RideMap.riderIcon
+                view.isEnabled = false
+                view.displayPriority = .required
+                view.zPriority = .max
+                view.accessibilityLabel = "Your location"
+                return view
+            }
             guard let pin = annotation as? PinAnnotation else { return nil }
             let id = "e3pin"
             let view = mapView.dequeueReusableAnnotationView(withIdentifier: id)
@@ -114,7 +144,7 @@ struct AppleMapBridgeView: UIViewRepresentable {
         map.showsCompass = false
         map.showsScale = false
         map.showsBuildings = true
-        map.showsUserLocation = showPosition
+        map.showsUserLocation = false
         map.delegate = context.coordinator
         return map
     }
@@ -128,7 +158,7 @@ struct AppleMapBridgeView: UIViewRepresentable {
         map.isZoomEnabled = interactive
         map.isRotateEnabled = interactive
         map.isPitchEnabled = interactive
-        map.showsUserLocation = showPosition
+        c.updateRider(riderPosition, on: map)
         map.layoutMargins = UIEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
 
         let recentered = c.recenter != recenter
@@ -155,14 +185,14 @@ struct AppleMapBridgeView: UIViewRepresentable {
         map.removeOverlays(map.overlays)
         map.removeAnnotations(map.annotations.filter { $0 is PinAnnotation })
         for env in layers.envelopes {
-            guard let pts = env.boundary.value, pts.count >= 3 else { continue }
+            guard let pts = env.boundary.value, pts.count >= 3, pts.allSatisfy(\.isValid) else { continue }
             var coords = pts.map(\.mapPoint)
             let poly = StyledPolygon(coordinates: &coords, count: coords.count)
             poly.dashed = env.dashed
             poly.isStale = env.boundary.provenance.isStale
             map.addOverlay(poly, level: .aboveRoads)
         }
-        for seg in layers.segments where seg.points.count >= 2 {
+        for seg in layers.segments where seg.points.count >= 2 && seg.points.allSatisfy(\.isValid) {
             var coords = seg.points.map(\.mapPoint)
             let line = StyledPolyline(coordinates: &coords, count: coords.count)
             line.strokeColor = UIColor(GoogleMapBridgeView.gradeColor(seg.gradePercent))
@@ -170,9 +200,14 @@ struct AppleMapBridgeView: UIViewRepresentable {
         }
         let pins = layers.racks.filter(\.coordinate.isValid).map { PinAnnotation(rack: $0) }
         map.addAnnotations(pins)
-        if fitPins && pins.count > 1 {
+        if fitPins {
+            let bounds = layers.fitPoints.reduce(MKMapRect.null) { rect, point in
+                rect.union(MKMapRect(origin: MKMapPoint(point.mapPoint), size: MKMapSize(width: 1, height: 1)))
+            }
+            guard !bounds.isNull, bounds.width > 1 || bounds.height > 1 else { return }
             c.programmaticChange = true
-            map.showAnnotations(pins, animated: false)
+            map.setVisibleMapRect(bounds, edgePadding: UIEdgeInsets(top: S.xxl, left: S.xxl,
+                bottom: S.xxl, right: S.xxl), animated: false)
             c.programmaticChange = false
         }
     }

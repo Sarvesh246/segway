@@ -66,7 +66,7 @@ struct ScooterMapView: View {
         )
     }
 
-    private var useGoogle: Bool { mapsState.provider == .google && mapsState.hasSavedKey && mapsState.isSDKActive }
+    private var useGoogle: Bool { mapsState.usesGoogle }
 
     var body: some View {
         GeometryReader { geometry in
@@ -131,7 +131,10 @@ struct ScooterMapView: View {
         .sheet(isPresented: $planner) { MultiStopPlannerSheet(ride: ride) }
         .sheet(isPresented: $copilot) { CopilotSheetView(ride: ride, onStart: { dismiss() }) }
         .onChange(of: ride.data.moving) { _, moving in
-            if moving { planner = false; selection = nil; copilot = false }
+            if moving {
+                planner = false; selection = nil; copilot = false
+                preferences = false; search = false; destination = nil
+            }
         }
         .task(id: liveSession.refreshToken(ride: ride, templates: templates, sdkActive: mapsState.isSDKActive) + String(racks)) {
             liveSession.loadRacks(near: racks && ride.showPosition ? ride.camera.live?.target : nil, container: context.container)
@@ -157,12 +160,10 @@ struct ScooterMapView: View {
     }
 
     @ViewBuilder private var map: some View {
-        let camera = GoogleMapBridgeView.Camera(target: ride.trackingCamera.target,
-                                                 zoom: DesignSystem.MapStyle.zoom, tilt: 0)
-        RideMap(camera: camera, cameraController: ride.cameraController, tracking: false, layers: layers,
+        RideMap(camera: ride.overviewCamera, cameraController: liveSession.overview, tracking: ride.showPosition, layers: layers,
                             interactive: !ride.data.moving, riding: ride.data.moving,
                             recenter: liveSession.recenterCount,
-                            bottomInset: inset + S.xl, showPosition: ride.showPosition,
+                            bottomInset: inset + S.xl, riderPosition: ride.riderPosition,
                             onSelect: { id in
                                 if let rack = liveSession.nearbyRacks.first(where: { $0.id == id }) {
                                     destination = rack
@@ -182,8 +183,8 @@ struct ScooterMapView: View {
                         .padding(.horizontal, S.lg).gloveTapTarget().background(P.surface1, in: Capsule())
                 }
             }
-            if range && ride.showPosition {
-                ExploreBubblePill(mode: $mode, radiusMiles: exploreBubble?.radiusMiles.value, metric: metric)
+            if let bubble = exploreBubble {
+                ExploreBubblePill(mode: $mode, radiusMiles: bubble.radiusMiles.value, metric: metric)
             }
         }
     }
@@ -191,7 +192,7 @@ struct ScooterMapView: View {
     private var actions: some View {
         ScooterMapActionsOverlay(
             showBatteryHint: range && ride.data.telemetry.stateOfChargePercent.live == nil,
-            isAutoFollowing: ride.cameraController.isAutoFollowing,
+            isAutoFollowing: liveSession.overview.isAutoFollowing,
             onRecenter: { liveSession.recenter(ride: ride) },
             onSearch: { search = true },
             onPlanner: { planner = true },

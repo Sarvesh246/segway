@@ -36,6 +36,10 @@ struct GoogleMapBridgeView: UIViewRepresentable {
         var routeKind: RouteKind = .standard
         var envelopes: [ReachabilityEnvelope] = []
         var racks: [Rack] = []
+
+        var fitPoints: [GeoCoordinate] {
+            (segments.flatMap(\.points) + racks.map(\.coordinate)).filter(\.isValid)
+        }
     }
 
     var camera: Camera
@@ -46,7 +50,7 @@ struct GoogleMapBridgeView: UIViewRepresentable {
     var riding = false
     var recenter = 0
     var bottomInset: CGFloat = 0
-    var showPosition = false
+    var riderPosition: GeoCoordinate? = nil
     var fitPins = false
     var onSelect: ((UUID) -> Void)?
     var onUserGesture: (() -> Void)?
@@ -60,7 +64,6 @@ struct GoogleMapBridgeView: UIViewRepresentable {
         var onUserGesture: (() -> Void)?
         var cameraController: NavigationCameraController?
         var map: GMSMapView?
-        var badge: UIView?
         var tileErrorPill: UIView?
         var rider: GMSMarker?
         var camera: Camera?
@@ -113,13 +116,13 @@ struct GoogleMapBridgeView: UIViewRepresentable {
             map.mapType = .normal
         }
         map.isBuildingsEnabled = true
-        map.isMyLocationEnabled = true
+        map.isMyLocationEnabled = false
         map.delegate = context.coordinator
         pin(map, inside: host)
         context.coordinator.map = map
 
         let diag = overlayPill(
-            "Loading Google tiles · Check Bundle ID if blank",
+            "Map still loading. Check your connection.",
             icon: "map", tint: P.textSecondary, in: host
         )
         diag.isHidden = true
@@ -172,10 +175,7 @@ struct GoogleMapBridgeView: UIViewRepresentable {
         guard state.layers != layers else { return }
         state.layers = layers
         map.clear()
-        state.badge?.removeFromSuperview()
-        state.badge = nil
         for envelope in layers.envelopes { draw(envelope, on: map) }
-        var hasRoute = false
         for segment in layers.segments {
             guard let path = path(segment.points) else { continue }
             let line = GMSPolyline(path: path)
@@ -183,7 +183,6 @@ struct GoogleMapBridgeView: UIViewRepresentable {
             line.strokeColor = UIColor(Self.gradeColor(segment.gradePercent))
             line.zIndex = 2
             line.map = map
-            hasRoute = true
         }
         for rack in layers.racks where rack.coordinate.isValid {
             let marker = GMSMarker(position: rack.coordinate.location)
@@ -195,30 +194,23 @@ struct GoogleMapBridgeView: UIViewRepresentable {
                 .withTintColor(UIColor(rack.isRack ? P.regen : P.powerDraw), renderingMode: .alwaysOriginal)
             marker.map = map
         }
-        if fitPins, let first = layers.racks.first, let last = layers.racks.last,
-           first.coordinate != last.coordinate {
-            let bounds = GMSCoordinateBounds(coordinate: first.coordinate.location, coordinate: last.coordinate.location)
+        if fitPins, let line = path(layers.fitPoints) {
+            let bounds = GMSCoordinateBounds(path: line)
             map.moveCamera(GMSCameraUpdate.fit(bounds, withPadding: S.xxl))
-        }
-        if hasRoute && layers.routeKind != .standard {
-            let mode = layers.routeKind == .betaBicycle ? "Cycling" : "Walking"
-            state.badge = overlayPill("\(mode) beta · Check local access",
-                                      icon: "exclamationmark.triangle", tint: P.caution, in: host)
         }
     }
 
     private func updateRiderMarker(in state: Coordinator, map: GMSMapView) {
-        if showPosition && camera.target.isValid {
+        if let riderPosition, riderPosition.isValid {
             if state.rider == nil {
-                let marker = GMSMarker(position: camera.target.location)
-                marker.icon = UIImage(systemName: "location.north.circle.fill")?
-                    .withTintColor(UIColor(P.powerDrawAccent), renderingMode: .alwaysOriginal)
+                let marker = GMSMarker(position: riderPosition.location)
+                marker.icon = RideMap.riderIcon
                 marker.groundAnchor = CGPoint(x: 0.5, y: 0.5)
                 marker.isTappable = false
                 marker.zIndex = 3
                 state.rider = marker
             }
-            state.rider?.position = camera.target.location
+            state.rider?.position = riderPosition.location
             state.rider?.map = map
         } else {
             state.rider?.map = nil

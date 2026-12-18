@@ -13,6 +13,7 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
     private var update: ((GeoCoordinate, Date, Double, Double) -> Void)?
     private var failure: (() -> Void)?
     var onHeading: ((Double) -> Void)?
+    private var lastDelivered: Date?
     private var pending: CheckedContinuation<GeoCoordinate, Error>?
     private var expiry: Task<Void, Never>?
     private var timeout: Task<Void, Never>?
@@ -48,6 +49,7 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
         case .authorizedAlways, .authorizedWhenInUse:
             if let update {
                 if let fix = manager.location, Self.valid(fix) {
+                    lastDelivered = fix.timestamp
                     update(point(fix), fix.timestamp, fix.course, fix.horizontalAccuracy)
                     expire(after: fix.timestamp)
                 }
@@ -89,7 +91,9 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let fix = locations.last, Self.valid(fix) else { return }
+        guard let fix = locations.last, Self.valid(fix),
+              lastDelivered.map({ fix.timestamp >= $0 }) ?? true else { return }
+        lastDelivered = fix.timestamp
         let here = point(fix)
         timeout?.cancel()
         pending?.resume(returning: here)
@@ -110,6 +114,7 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
 
     func track(_ update: ((GeoCoordinate, Date, Double, Double) -> Void)?, failure: (() -> Void)?) {
         expiry?.cancel()
+        lastDelivered = nil
         self.update = update
         self.failure = failure
         if update == nil {

@@ -1,5 +1,6 @@
 import Foundation
 import MapKit
+import SwiftUI
 
 struct DestinationMatch: Identifiable {
     let id = UUID()
@@ -11,7 +12,7 @@ struct DestinationMatch: Identifiable {
 enum DestinationSearchProvider {
     @MainActor
     static func search(query: String, near origin: GeoCoordinate?) async throws -> [DestinationMatch] {
-        if MapsState.shared.provider == .google, let key = MapsConfiguration.key, let origin, origin.isValid {
+        if MapsState.shared.usesGoogle, let key = MapsConfiguration.key, let origin, origin.isValid {
             let stops = try await GoogleTripClient(key: key).search(query, near: origin, food: false)
             return stops.map {
                 DestinationMatch(title: $0.title, subtitle: nil, coordinate: $0.coordinate)
@@ -35,20 +36,15 @@ enum DestinationSearchProvider {
 
     @MainActor
     static func route(from a: GeoCoordinate, to b: GeoCoordinate) async throws -> TripEngine.Path? {
-        if MapsState.shared.provider == .google, let key = MapsConfiguration.key {
+        if MapsState.shared.usesGoogle, let key = MapsConfiguration.key {
             return try await GoogleTripClient(key: key).path(from: a, to: b, walking: false)
         }
         let req = MKDirections.Request()
         req.source = MKMapItem(location: .init(latitude: a.latitude, longitude: a.longitude), address: nil)
         req.destination = MKMapItem(location: .init(latitude: b.latitude, longitude: b.longitude), address: nil)
         req.transportType = .cycling
-        if let response = try? await MKDirections(request: req).calculate(),
-           let route = response.routes.first, route.distance > 0 {
-            return path(from: route)
-        }
-        req.transportType = .walking
-        let fallback = try await MKDirections(request: req).calculate()
-        guard let route = fallback.routes.first, route.distance > 0 else { return nil }
+        let response = try await MKDirections(request: req).calculate()
+        guard let route = response.routes.first, route.distance > 0 else { return nil }
         return path(from: route)
     }
 
@@ -69,5 +65,22 @@ enum DestinationSearchProvider {
             seconds: route.expectedTravelTime,
             miles: route.distance / EnergyPredictor.metersPerMile
         )
+    }
+}
+
+struct RoutePreviewMap: View {
+    let origin: GeoCoordinate
+    let stages: [TripEngine.Stage]
+
+    var layers: GoogleMapBridgeView.Layers {
+        .init(segments: stages.map {
+            .init(points: $0.ride.points, gradePercent: .unavailable(reason: "No elevation profile"))
+        }, racks: [.init(title: "Start", coordinate: origin, isRack: false)] + stages.map {
+            .init(title: $0.stop.title, coordinate: $0.rack, isRack: $0.rackID != nil)
+        })
+    }
+
+    var body: some View {
+        RideMap(camera: .init(target: origin, tilt: 0), tracking: false, layers: layers, fitPins: true)
     }
 }
