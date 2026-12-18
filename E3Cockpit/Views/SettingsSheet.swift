@@ -27,7 +27,7 @@ struct SettingsSheet: View {
                     VStack(alignment: .leading, spacing: S.lg) {
                         QuickJumpStrip(items: [
                             ("connection", "Connection", "antenna.radiowaves.left.and.right"),
-                            ("maps", "Maps & AI", "map"),
+                            ("maps", "Maps & Copilot", "map"),
                             ("gestures", "Cockpit", "speedometer"),
                             ("layers", "Map Layers", "slider.horizontal.3")
                         ]) { id in
@@ -119,7 +119,7 @@ private struct MapLayerToggles: View {
 
     var body: some View {
         Toggle("Include the ride back", isOn: $includeReturn).tint(DesignSystem.Palette.regen)
-        Toggle("Show Explore Bubble", isOn: $range).tint(DesignSystem.Palette.regen)
+        Toggle("Show riding range", isOn: $range).tint(DesignSystem.Palette.regen)
         if range {
             Picker("Range mode", selection: $mode) {
                 Text("Round trip").tag(ReachMode.roundTrip)
@@ -145,7 +145,7 @@ struct MapPreferences: View {
     var body: some View {
         Section("Navigation") {
             Toggle("Include the ride back", isOn: $includeReturn)
-            Toggle("Show Explore Bubble", isOn: $range)
+            Toggle("Show riding range", isOn: $range)
             if range {
                 Picker("Range estimate", selection: $mode) {
                     Text("One way").tag(ReachMode.oneWay)

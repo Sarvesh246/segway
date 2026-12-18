@@ -64,7 +64,10 @@ struct BatteryHealthView: View {
                     Text(habit).drawerNote()
                 }
             }.drawerRows()
-            Section("Live Charging Guard") {
+            Section("Charging status") {
+                if data.activeCharge == nil {
+                    Text("Charging hasn’t been confirmed. Alerts and smart plug actions are paused.").drawerNote()
+                }
                 if data.activeCharge != nil || ride.chargingGuard.eta80Daily.value != nil || ride.chargingGuard.eta100Trip.value != nil {
                     LabeledContent("80% Daily ETA") {
                         TelemetryReadout(reading: ride.chargingGuard.eta80Daily) {
@@ -82,7 +85,7 @@ struct BatteryHealthView: View {
                         .foregroundStyle(ride.chargingGuard.isAlwaysOnActive ? P.regen : P.textSecondary)
                 }
                 LabeledContent("80–85% Notification") {
-                    Text(ride.chargingGuard.notificationSentThisSession ? "Sent this session" : (guardEnabled ? "Armed" : "Off"))
+                    Text(ride.chargingGuard.notificationSentThisSession ? "Sent this session" : (guardEnabled ? "Waiting" : "Off"))
                         .foregroundStyle(P.textSecondary)
                 }
             }.drawerRows()

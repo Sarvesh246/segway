@@ -35,7 +35,7 @@ struct RegisterLabView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: S.lg) {
                     if appState.ride.data.moving {
-                        Label("Stationary Write-Lock Active (≥ 0.8 mph)", systemImage: "lock.shield")
+                        Label("Stop completely to change settings", systemImage: "lock.shield")
                             .font(F.detail)
                             .foregroundStyle(P.caution)
                             .cockpitCard()

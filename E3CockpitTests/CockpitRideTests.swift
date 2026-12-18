@@ -9,7 +9,7 @@ final class CockpitRideTests: XCTestCase {
             ride.data.connected = true
             for speed in [0.0, 0.1, 0.8, 2, 2.01, 18] {
                 ride.data.telemetry.speedMPH = .measured(speed, at: .now)
-                XCTAssertEqual(ride.data.moving, speed >= ParkedSnapshot.stationaryDeadbandMPH)
+                XCTAssertEqual(ride.data.moving, speed > 0)
                 XCTAssertEqual(ride.autoActivate, speed > 2)
             }
             ride.data.connected = false

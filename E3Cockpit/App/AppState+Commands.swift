@@ -93,10 +93,12 @@ extension AppState {
             activeDrawer = .battery
         case .reviewErrand:
             guard !ride.data.moving else { return }
-            if let plan = ride.data.errandPairing?.updatedPlan {
+            if let pairing = ride.data.errandPairing, let plan = pairing.updatedPlan {
                 ride.planning.result = PlannerResult(
                     plan: plan,
-                    feasibility: FeasibilityResult(status: .feasible, minimumSoCPercent: .estimated(10, confidence: 0.8, sampleCount: 1)),
+                    feasibility: pairing.feasibility ?? FeasibilityResult(
+                        status: .undetermined, minimumSoCPercent: .unavailable(reason: "Recalculate this trip")
+                    ),
                     maximumDwell: [:],
                     returnGains: [:]
                 )
@@ -139,7 +141,7 @@ extension AppState {
         guard let bleActor else { return record(.blockedDisconnected) }
         let paired: AmbientEffect? = gear.riding.flatMap { mode in
             let raw = UserDefaults.standard.object(forKey: "ambient.paired.\(mode.rawValue)") as? Int
-            return raw.flatMap { AmbientEffect(rawValue: UInt16($0)) }
+            return raw.flatMap { UInt16(exactly: $0) }.flatMap { AmbientEffect(rawValue: $0) }
         }
         let outcome = await bleActor.setRideMode(gear, pairedEffect: paired)
         await syncFromActor(bleActor)
@@ -215,7 +217,7 @@ extension AppState {
             } else if ride.data.telemetry.speedMPH.live == nil {
                 controlMessage = "Waiting for scooter…"
             } else {
-                controlMessage = "Stop at 0 mph before changing scooter controls."
+                controlMessage = "Stop completely before changing scooter controls."
             }
             controlMessageIsError = true
         case .blockedDisconnected:

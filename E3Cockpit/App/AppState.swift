@@ -81,6 +81,7 @@ final class AppState {
     }
 
     func markBLEConnected() {
+        releasePauseUntil = nil
         isBLEConnected = true
         lastBLEError = nil
         ride.data.connected = true
@@ -97,8 +98,20 @@ final class AppState {
         if let tx { txCounter = .measured(tx, at: date) }
         if let rx { rxCounter = .measured(rx, at: date) }
         if let rttMs { lastRTTMilliseconds = .measured(rttMs, at: date) }
-        ride.data.connected = true
-        ride.data.telemetry = telemetry
+        var next = ride.data
+        next.connected = true
+        // A missed poll while riding isn't evidence of a stop.
+        next.awaitingStop = telemetry.speedMPH.live.map { $0 != 0 } ?? next.moving
+        next.telemetry = telemetry
+        ride.data = next
+        if next.moving {
+            activeDrawer = nil
+            isPlannerPresented = false
+            isCredentialImportPresented = false
+            isCopilotPresented = false
+            bleManager.showingChoices = false
+        }
+        if ride.autoActivate { presentCockpit() }
     }
 
     func handleBLEDisconnected(at date: Date = .now, reason: String? = nil) {
@@ -110,6 +123,7 @@ final class AppState {
         txCounter = txCounter.displayed(connected: false)
         rxCounter = rxCounter.displayed(connected: false)
         lastRTTMilliseconds = lastRTTMilliseconds.displayed(connected: false)
+        ride.data.awaitingStop = false
         ride.data.connected = false
         ride.planning.maps.removeAll()
         ride.planning.result = nil
@@ -150,10 +164,7 @@ final class AppState {
             Task { await autoConnectIfReady() }
         case .background:
             bleManager.cancelAutoReconnect()
-            if !ride.data.moving {
-                activeDrawer = nil
-                isCopilotPresented = false
-            }
+            // Preserve the current sheet when switching apps to copy a key or pairing link.
         case .inactive:
             break
         @unknown default:

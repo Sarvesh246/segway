@@ -29,6 +29,7 @@ struct CrossDayErrandPairing: Equatable, Identifiable, Sendable {
     let extraMinutes: P3<Double>
     let summaryText: String
     let updatedPlan: MultiStopPlan?
+    var feasibility: FeasibilityResult? = nil
 }
 
 struct CrossDayErrandOptimizer: Sendable {
@@ -145,7 +146,8 @@ struct CrossDayErrandOptimizer: Sendable {
             extraWh: .estimated(extraWh, confidence: 0.8, sampleCount: 1),
             extraMinutes: .estimated(extraMin, confidence: 0.8, sampleCount: 1),
             summaryText: summary,
-            updatedPlan: augEval.plan
+            updatedPlan: augEval.plan,
+            feasibility: augEval.feasibility
         )
     }
 

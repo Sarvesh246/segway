@@ -76,8 +76,12 @@ struct DestinationSearch: View {
     @ViewBuilder private var search: some View {
         TextField("Place or address", text: $query)
             .focused($focused).submitLabel(.search)
-            .onSubmit { retry += 1 }
+            .onSubmit { focused = false; retry += 1 }
             .padding(S.lg).background(P.surface1, in: Capsule())
+        if query.trimmingCharacters(in: .whitespacesAndNewlines).count < 2 {
+            Text("Enter at least two characters. Try a street, campus building or business.")
+                .drawerNote().frame(maxWidth: .infinity, alignment: .leading)
+        }
         ScrollView {
             LazyVStack(alignment: .leading) {
                 ForEach(matches) { match in
@@ -137,13 +141,18 @@ struct DestinationSearch: View {
                     .font(F.pill).foregroundStyle(P.textSecondary)
             }
             Button {
-                guard !ride.data.moving, ride.showPosition, let start = ride.planning.startCycling else { return }
+                guard ride.showPosition else {
+                    message = "Location lost. Wait for GPS, then try again."
+                    return
+                }
+                guard !ride.data.moving, let start = ride.planning.startCycling else { return }
                 message = start(origin, stages)
                 if message == nil { dismiss() }
             } label: {
                 Label("Start ride", systemImage: "location.fill").frame(maxWidth: .infinity).gloveTapTarget()
                     .foregroundStyle(P.canvas).background(P.regen, in: Capsule())
             }.disabled(ride.data.moving || !ride.showPosition || ride.planning.startCycling == nil || ride.guidanceID != nil)
+            if !ride.showPosition { Text("Waiting for a current GPS location…").drawerNote() }
             if ride.guidanceID != nil { Text("End the current route in Cockpit first.").drawerNote() }
         }
     }
@@ -173,7 +182,9 @@ struct DestinationSearch: View {
                 var legs: [TripEngine.Stage] = []
                 for stop in Self.stops(selected, from: here, returning: includeReturn) {
                     try Task.checkCancellation()
-                    guard let routePath = try await DestinationSearchProvider.route(from: point, to: stop.coordinate) else {
+                    let path = try await DestinationSearchProvider.route(from: point, to: stop.coordinate)
+                    try Task.checkCancellation()
+                    guard let routePath = path else {
                         message = "No cycling route here. Choose another stop."
                         return
                     }

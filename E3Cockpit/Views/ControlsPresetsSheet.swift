@@ -44,15 +44,12 @@ struct ControlsPresetsSheet: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: S.lg) {
-                        QuickJumpStrip(items: [
-                            ("modes", "Modes", "speedometer"),
-                            ("lights", "Deck Lights", "sparkles"),
-                            ("tuning", "Tuning", "slider.horizontal.3"),
-                            ("presets", "Presets", "bolt.badge.checkmark")
-                        ]) { id in
-                            withAnimation { proxy.scrollTo(id, anchor: .top) }
+                        if ready {
+                            QuickJumpStrip(items: QuickJumpStrip.controlSections) { id in
+                                withAnimation { proxy.scrollTo(id, anchor: .top) }
+                            }
+                            .padding(.horizontal, -S.lg)
                         }
-                        .padding(.horizontal, -S.lg)
 
                         rideModeCard.id("modes")
 
@@ -76,6 +73,7 @@ struct ControlsPresetsSheet: View {
             .background(P.canvas.ignoresSafeArea()).foregroundStyle(P.textPrimary)
             .font(F.detail).monospacedDigit().buttonStyle(.plain)
             .navigationTitle("Controls & Lights").navigationBarTitleDisplayMode(.inline)
+            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
         }
         .preferredColorScheme(.dark).tint(P.powerDrawAccent)
@@ -95,7 +93,7 @@ struct ControlsPresetsSheet: View {
 
     private var rideModeCard: some View {
         VStack(alignment: .leading, spacing: S.md) {
-            Label("Ride Modes & Light Signatures", systemImage: "speedometer").font(F.reading)
+            Label("Ride mode", systemImage: "speedometer").font(F.reading)
             if ready {
                 HStack(spacing: S.sm) {
                     ForEach([E3Gear.eco, .drive, .sport], id: \.rawValue) { gear in

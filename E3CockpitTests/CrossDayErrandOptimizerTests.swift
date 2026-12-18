@@ -55,5 +55,6 @@ final class CrossDayErrandOptimizerTests: XCTestCase {
         XCTAssertEqual(pairings.count, 1)
         XCTAssertEqual(pairings.first?.anchorLabel, "ENG 216 Lab")
         XCTAssertNotNil(pairings.first?.updatedPlan)
+        XCTAssertEqual(pairings.first?.feasibility?.status, .feasible)
     }
 }

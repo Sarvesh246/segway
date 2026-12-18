@@ -60,8 +60,8 @@ extension ScooterBLEActor {
     var hasFreshZeroSpeed: Bool {
         guard isRiding == false,
               case .measured(let stamp) = latest.speedMPH.provenance,
-              let mph = latest.speedMPH.value, mph < ParkedSnapshot.stationaryDeadbandMPH,
-              Date().timeIntervalSince(stamp) <= 2.5 else { return false }
+              let mph = latest.speedMPH.value, mph == 0,
+              (0...1.5).contains(Date().timeIntervalSince(stamp)) else { return false }
         return true
     }
 

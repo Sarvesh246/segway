@@ -6,6 +6,13 @@ struct QuickJumpStrip: View {
     private typealias F = DesignSystem.Typography
     private typealias M = DesignSystem.Metrics
 
+    static let controlSections: [(id: String, title: String, icon: String)] = [
+        ("modes", "Modes", "speedometer"),
+        ("lights", "Deck lights", "sparkles"),
+        ("tuning", "Tuning", "slider.horizontal.3"),
+        ("presets", "Presets", "bolt.badge.checkmark")
+    ]
+
     let items: [(id: String, title: String, icon: String)]
     let onSelect: (String) -> Void
 
@@ -38,7 +45,6 @@ struct SettingsConnectionCard: View {
     @Bindable var appState: AppState
     @Binding var autoConnect: Bool
     @Binding var showImport: Bool
-    @AppStorage("proximity.rssiThreshold") private var rssiThreshold = -72.0
     let hasPairing: Bool
 
     private var statusText: String {
@@ -65,21 +71,16 @@ struct SettingsConnectionCard: View {
                     if newValue { Task { await appState.autoConnectIfReady() } }
                     else { appState.bleManager.cancelAutoReconnect() }
                 }
-            VStack(alignment: .leading, spacing: S.xs) {
-                HStack {
-                    Text("Proximity Unlock RSSI")
-                    Spacer()
-                    Text("\(Int(rssiThreshold)) dBm").foregroundStyle(P.textSecondary)
-                }
-                Slider(value: $rssiThreshold, in: -90 ... -50, step: 2)
-                    .tint(P.powerDrawAccent)
+            if !hasPairing {
+                Text("Use your pairing link or QR code. You can explore maps without pairing.")
+                    .drawerNote()
             }
             HStack(spacing: S.sm) {
                 if appState.isBLEConnected {
                     Button {
                         Task { await appState.releaseToSegwayApp() }
                     } label: {
-                        Text("Release to Segway App")
+                        Text("Pause for Segway Mobility (5 min)")
                             .frame(maxWidth: .infinity).gloveTapTarget()
                             .foregroundStyle(P.canvas).background(P.powerDrawAccent, in: M.capsule)
                     }
@@ -106,7 +107,7 @@ struct SettingsConnectionCard: View {
                 appState.activeDrawer = .developer
             } label: {
                 HStack {
-                    Label("Register Lab & Diagnostics", systemImage: "wrench.and.screwdriver")
+                    Label("Advanced diagnostics", systemImage: "wrench.and.screwdriver")
                     Spacer()
                     Image(systemName: "chevron.right").foregroundStyle(P.textSecondary)
                 }
@@ -127,35 +128,57 @@ struct SettingsIntegrationsCard: View {
     private typealias M = DesignSystem.Metrics
 
     @State private var maps = MapsState.shared
-    @AppStorage("charge.guard") private var chargeGuard = false
-    @AppStorage("datebook.sync") private var datebookSync = true
-    @State private var geminiKey = (try? KeychainCredentialStore.shared.string(for: .geminiAPIKey)) ?? ""
+    @State private var geminiKey = ""
     @State private var geminiSaved = false
+    @State private var saveFailed = false
+    @State private var hasKey = (try? KeychainCredentialStore.shared.string(for: .geminiAPIKey)) != nil
+    private var trimmed: String { geminiKey.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func saveKey(remove: Bool = false) {
+        guard remove || !trimmed.isEmpty else { return }
+        do {
+            if remove { try KeychainCredentialStore.shared.delete(.geminiAPIKey) }
+            else { try KeychainCredentialStore.shared.setString(trimmed, for: .geminiAPIKey) }
+            hasKey = !remove
+            geminiSaved = true
+            saveFailed = false
+        } catch {
+            geminiSaved = false
+            saveFailed = true
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: S.md) {
-            Label("Maps, AI & Integrations", systemImage: "map").font(F.reading)
+            Label("Maps & Copilot", systemImage: "map").font(F.reading)
             Picker("Map Provider", selection: $maps.provider) {
                 Text("Apple Maps (Default)").tag(MapProvider.apple)
                 Text("Google Maps").tag(MapProvider.google)
             }
             .pickerStyle(.segmented)
 
-            SecureField("Gemini AI Studio API Key", text: $geminiKey)
+            SecureField(hasKey ? "Replace saved Gemini key" : "Optional Gemini API key", text: $geminiKey)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .padding(S.md).background(P.surface2, in: RoundedRectangle(cornerRadius: M.controlRadius))
-                .onSubmit {
-                    let trimmed = geminiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty {
-                        try? KeychainCredentialStore.shared.setString(trimmed, for: .geminiAPIKey)
-                        geminiSaved = true
-                    }
+                .privacySensitive()
+                .onSubmit { saveKey() }
+                .onChange(of: geminiKey) { _, _ in geminiSaved = false; saveFailed = false }
+            HStack {
+                Button("Save key") { saveKey() }
+                    .foregroundStyle(P.powerDrawAccent).gloveTapTarget().disabled(trimmed.isEmpty)
+                Spacer()
+                if hasKey {
+                    Button("Remove key") {
+                        saveKey(remove: true)
+                        if !saveFailed { geminiKey = "" }
+                    }.foregroundStyle(P.caution).gloveTapTarget()
                 }
-            if geminiSaved {
-                Text("Gemini key saved in Keychain.").font(F.pill).foregroundStyle(P.regen)
             }
-            Toggle("Datebook Schedule Sync", isOn: $datebookSync).tint(P.regen)
-            Toggle("80% Charge Guard Webhook", isOn: $chargeGuard).tint(P.regen)
+            if saveFailed {
+                Text("Couldn’t update the key. Unlock your phone and try again.").drawerNote()
+            } else if geminiSaved && hasKey {
+                Text("Gemini key saved in Keychain.").drawerNote()
+            }
         }
         .cockpitCard()
     }

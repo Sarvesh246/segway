@@ -20,7 +20,7 @@ extension ScooterBLEActor {
         latest.speedMPH = speed
         if let mph = speed.live {
             latest.isScooterAwake = .measured(true, at: Date())
-            setRiding(mph >= ParkedSnapshot.stationaryDeadbandMPH)
+            setRiding(mph != 0)
         }
         return hasFreshZeroSpeed
     }

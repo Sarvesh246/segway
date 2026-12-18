@@ -93,8 +93,7 @@ final class CockpitRide {
     var navigate: ((RouteAction) -> Void)?
 
     var autoActivate: Bool {
-        let speed = data.telemetry.speedMPH.displayed(connected: data.connected)
-        return !speed.provenance.isStale && (speed.value ?? 0) > 2
+        data.connected && (data.telemetry.speedMPH.live ?? 0) > 2
     }
 
     var watts: ProvenancedValue<Double> {

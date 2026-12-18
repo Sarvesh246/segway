@@ -139,8 +139,5 @@ struct RootView: View {
                 appState.isCopilotPresented = false
             }
         }
-        .onChange(of: ride.autoActivate, initial: true) { _, fast in
-            if fast { appState.presentCockpit() }
-        }
     }
 }

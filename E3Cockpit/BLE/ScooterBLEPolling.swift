@@ -3,10 +3,15 @@ import Foundation
 extension ScooterBLEActor {
     func snapshot() -> (UUID?, UInt16, UInt16, ScooterTelemetry, Double?) {
         var sample = latest
-        if case .measured(let stamp) = sample.speedMPH.provenance,
-           let value = sample.speedMPH.value, Date().timeIntervalSince(stamp) > 1.5 {
-            sample.speedMPH = .stale(value, lastMeasured: stamp)
-        }
+        let now = Date()
+        sample.speedMPH = sample.speedMPH.expiring(after: 1.5, now: now)
+        // Dashboard reads normally repeat every 2.5 seconds. Allow several retries.
+        sample.stateOfChargePercent = sample.stateOfChargePercent.expiring(after: 15, now: now)
+        sample.isLocked = sample.isLocked.expiring(after: 15, now: now)
+        sample.rideMode = sample.rideMode.expiring(after: 15, now: now)
+        sample.walkMode = sample.walkMode?.expiring(after: 15, now: now)
+        sample.ambient.enabled = sample.ambient.enabled.expiring(after: 15, now: now)
+        sample.batteryVoltage = sample.batteryVoltage.expiring(after: 15, now: now)
         return (session, handshake.lastTX, handshake.lastRX, sample, roundTripMs)
     }
 
@@ -66,8 +71,8 @@ extension ScooterBLEActor {
         latest.speedMPH = speed
         if let mph = speed.live {
             latest.isScooterAwake = .measured(true, at: Date())
-            setRiding(mph >= ParkedSnapshot.stationaryDeadbandMPH)
-        } else { isRiding = nil }
+            setRiding(mph != 0)
+        } else if !fast { isRiding = nil }
     }
 
     private func refreshPowerIfMapped(_ id: UUID) async {

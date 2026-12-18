@@ -29,6 +29,12 @@ struct ProvenancedValue<T: Sendable>: Sendable {
         Self(value: value, provenance: .estimated(confidence: confidence, sampleCount: sampleCount))
     }
 
+    func expiring(after seconds: TimeInterval, now: Date) -> Self {
+        guard case .measured(let stamp) = provenance, let value,
+              !(0...seconds).contains(now.timeIntervalSince(stamp)) else { return self }
+        return .stale(value, lastMeasured: stamp)
+    }
+
     static func stale(_ value: T, lastMeasured: Date) -> Self {
         Self(value: value, provenance: .stale(lastMeasured: lastMeasured))
     }

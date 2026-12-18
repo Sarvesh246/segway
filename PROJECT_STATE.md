@@ -1,15 +1,16 @@
 # E3Cockpit project state
 
-**Updated 2026-12-17 · Segway + 1.2.1 (9)**
+**Updated 2026-12-18 · Segway + 1.2.2 (10)**
 
 ## Release
 - One iOS 26 app, com.e3cockpit.app, Swift 6, existing Keychain services and SwiftData schema.
 - Use python scripts/preflight_check.py and the exact main build-ipa run. Check phone-layouts,
   the arm64 E3Cockpit-unsigned-ipa package, then publish Segway-Plus-unsigned.ipa for personal signing.
-- Intermediate CI 50139834181 passed the BLE changes. 50140534333 passed map and search changes.
-  Run 50143308240 executed 174 tests with zero failures and one missing phase 0 hardware capture skipped.
-  Run 50145082480 rendered campus streets and legible cockpit data. A rack overlapped the rider.
-  Check the release phone-layouts artifact for the independent rider overlay at the simulated campus fix.
+- Local preflight passed. Check the matching main run for UsageDayTests, large text layouts and IPA.
+- Any nonzero live speed locks menus and controls. Missed polls retain the lock until stopped or
+  disconnected. Above 2 mph Cockpit stays open through stops. Dashboard battery ages out after 15s.
+- Settings preserves setup across app switches. Charge automation needs a confirmed plug signal,
+  currently unavailable from live polling. Datebook sync and proximity unlock have no active UI switch.
 
 ## Home and controls
 - Home has an unframed scooter, power state, battery, lock, mode and deck lights.

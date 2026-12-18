@@ -39,6 +39,12 @@ struct ParkedDashboardView: View {
             VStack(spacing: S.md) {
                 ParkedStatus(data: data, send: send, proximity: proximity, onAttachRackPhoto: onAttachRackPhoto,
                              connecting: connecting, connectionMessage: connectionMessage)
+                if size.isAccessibilitySize, soc.value != nil {
+                    Button { openDrawer?(.battery) } label: {
+                        TelemetryReadout(reading: soc) { Text("Battery \($0, format: .number.precision(.fractionLength(0)))%") }
+                            .gloveTapTarget()
+                    }
+                }
                 hero
                 if data.connected {
                     controls
@@ -184,7 +190,7 @@ struct ParkedDashboardView: View {
     private func tile(_ title: String, _ icon: String, _ tint: Color) -> some View {
         VStack(spacing: S.sm) {
             Image(systemName: icon).font(F.reading).foregroundStyle(tint)
-            Text(title).font(F.pill).lineLimit(1).minimumScaleFactor(0.76)
+            Text(title).font(F.pill).lineLimit(size.isAccessibilitySize ? nil : 2).multilineTextAlignment(.center)
         }.frame(maxWidth: .infinity).gloveTapTarget().padding(.vertical, S.sm)
             .background(P.surface1, in: RoundedRectangle(cornerRadius: M.controlRadius))
     }
@@ -216,12 +222,14 @@ struct ParkedDashboardView: View {
                 }.padding(.horizontal, S.lg).gloveTapTarget()
                     .background(P.surface1, in: RoundedRectangle(cornerRadius: M.cardRadius))
             }
-            HStack(spacing: S.md) {
+            let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: S.md)) : AnyLayout(HStackLayout(spacing: S.md))
+            layout {
                 control("Battery & charging", "battery.75percent") { openDrawer?(.battery) }
                 control("Ride history", "chart.xyaxis.line") { openDrawer?(.history) }
             }
-            if let miles = t.odometerMiles.displayed(connected: data.connected).value {
-                Text("Odometer · \(metric ? miles * 1.609344 : miles, format: .number.precision(.fractionLength(1))) \(metric ? "km" : "mi") · \(data.connected ? "Live" : "Last known")")
+            let distance = t.odometerMiles.displayed(connected: data.connected)
+            if let miles = distance.value {
+                Text("Odometer · \(metric ? miles * 1.609344 : miles, format: .number.precision(.fractionLength(1))) \(metric ? "km" : "mi") · \(distance.provenance.label)")
                     .font(F.pill).foregroundStyle(P.textSecondary)
             }
         }.disabled(data.moving)
