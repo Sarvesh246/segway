@@ -81,7 +81,7 @@ final class ComprehensiveFeatureTests: XCTestCase {
 
         let template = TripTemplate(
             name: "Morning Class",
-            stops: [StopNode(name: "Zachry", coordinate: GeoCoordinate(latitude: 30.615, longitude: -96.342), dwellDuration: 600)]
+            stops: [StopNode(title: "Zachry", coordinate: GeoCoordinate(latitude: 30.615, longitude: -96.342), dwellDuration: 600)]
         )
         context.insert(template)
 
