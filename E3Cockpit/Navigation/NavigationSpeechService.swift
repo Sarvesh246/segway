@@ -18,7 +18,7 @@ protocol NavigationSpeaking: AnyObject {
 final class AVNavigationSpeechService: NSObject, NavigationSpeaking, AVSpeechSynthesizerDelegate {
     private let synthesizer = AVSpeechSynthesizer()
     private var audioSessionActive = false
-    private var observers: [NSObjectProtocol] = []
+    nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
 
     var isSpeaking: Bool { synthesizer.isSpeaking }
 
