@@ -52,6 +52,7 @@ struct AppleMapBridgeView: UIViewRepresentable {
         var userPanned = false
         var programmaticChange = false
         var rider: MKPointAnnotation?
+        var rackTier: RideMap.RackTier = .standard
 
         func updateRider(_ point: GeoCoordinate?, on map: MKMapView) {
             guard let point, point.isValid else {
@@ -104,10 +105,23 @@ struct AppleMapBridgeView: UIViewRepresentable {
             return MKOverlayRenderer(overlay: overlay)
         }
 
+        func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
+            let tier = RideMap.RackTier(appleDistance: mapView.camera.centerCoordinateDistance)
+            guard tier != rackTier else { return }
+            rackTier = tier
+            for annotation in mapView.annotations {
+                guard let pin = annotation as? PinAnnotation, pin.isRack,
+                      let view = mapView.view(for: pin) else { continue }
+                view.image = tier.icon
+                view.centerOffset = .zero
+            }
+        }
+
         func mapView(_ mapView: MKMapView, viewFor annotation: any MKAnnotation) -> MKAnnotationView? {
             if let rider, annotation === rider {
                 let view = MKAnnotationView(annotation: rider, reuseIdentifier: nil)
                 view.image = RideMap.riderIcon
+                view.centerOffset = .zero
                 view.isEnabled = false
                 view.displayPriority = .required
                 view.zPriority = .max
@@ -120,7 +134,8 @@ struct AppleMapBridgeView: UIViewRepresentable {
                 ?? MKAnnotationView(annotation: annotation, reuseIdentifier: id)
             view.annotation = annotation
             view.canShowCallout = false
-            view.image = pin.isRack ? RideMap.rackIcon : RideMap.destinationIcon
+            view.centerOffset = .zero
+            view.image = pin.isRack ? rackTier.icon : RideMap.destinationIcon
             view.accessibilityLabel = pin.title
             return view
         }
@@ -197,6 +212,7 @@ struct AppleMapBridgeView: UIViewRepresentable {
             map.addOverlay(line, level: .aboveRoads)
         }
         let pins = layers.racks.filter(\.coordinate.isValid).map { PinAnnotation(rack: $0) }
+        c.rackTier = RideMap.RackTier(appleDistance: map.camera.centerCoordinateDistance)
         map.addAnnotations(pins)
         if fitPins {
             let bounds = layers.fitPoints.reduce(MKMapRect.null) { rect, point in

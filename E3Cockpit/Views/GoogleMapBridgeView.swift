@@ -76,6 +76,8 @@ struct GoogleMapBridgeView: UIViewRepresentable {
         var didFinishTiles = false
         var layers: Layers?
         var overlays: [GMSOverlay] = []
+        var rackMarkers: [GMSMarker] = []
+        var rackTier: RideMap.RackTier = .standard
         var timeout: Task<Void, Never>?
         /// Only full maps report app-wide tile health; thumbnails come and go.
         var reportsStatus = false
@@ -84,6 +86,15 @@ struct GoogleMapBridgeView: UIViewRepresentable {
             guard let id = marker.userData as? UUID, let select else { return false }
             select(id)
             return true
+        }
+
+        func mapView(_ mapView: GMSMapView, didChange position: GMSCameraPosition) {
+            let tier = RideMap.RackTier(googleZoom: position.zoom)
+            guard tier != rackTier else { return }
+            rackTier = tier
+            for marker in rackMarkers {
+                marker.icon = tier.icon
+            }
         }
 
         func mapView(_ mapView: GMSMapView, willMove gesture: Bool) {
@@ -199,6 +210,8 @@ struct GoogleMapBridgeView: UIViewRepresentable {
         // Remove only route overlays so the rider marker doesn't flicker.
         for overlay in state.overlays { overlay.map = nil }
         state.overlays = []
+        state.rackMarkers = []
+        state.rackTier = RideMap.RackTier(googleZoom: map.camera.zoom)
         for envelope in layers.envelopes { state.overlays += draw(envelope, on: map) }
         for segment in layers.segments {
             guard let path = path(segment.points) else { continue }
@@ -214,10 +227,11 @@ struct GoogleMapBridgeView: UIViewRepresentable {
             marker.isTappable = !riding
             marker.title = rack.title
             marker.userData = rack.optionID
-            marker.icon = rack.isRack ? RideMap.rackIcon : RideMap.destinationIcon
+            marker.icon = rack.isRack ? state.rackTier.icon : RideMap.destinationIcon
             marker.groundAnchor = CGPoint(x: 0.5, y: 0.5)
             marker.map = map
             state.overlays.append(marker)
+            if rack.isRack { state.rackMarkers.append(marker) }
         }
         if fitPins, let line = path(layers.fitPoints) {
             let bounds = GMSCoordinateBounds(path: line)

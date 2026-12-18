@@ -4,6 +4,7 @@ import Foundation
 final class RouteGuidance {
     private weak var ride: CockpitRide?
     let location: any TripPositioning
+    let roadControlFetcher: any RoadControlFetching
     var replanHandler: ((GeoCoordinate, TripEngine.Stage) async -> TripEngine.Stage?)?
     private var stages: [TripEngine.Stage] = []
     private var plan: MultiStopPlan?
@@ -16,10 +17,17 @@ final class RouteGuidance {
     private var offRouteCount = 0
     private var lastReplanAt: Date?
     private var replanTask: Task<Void, Never>?
+    private var roadControls: [RoadControlFeature] = []
+    private var roadControlTask: Task<Void, Never>?
 
-    init(ride: CockpitRide, location: any TripPositioning) {
+    init(
+        ride: CockpitRide,
+        location: any TripPositioning,
+        roadControlFetcher: any RoadControlFetching = OverpassRoadControlClient()
+    ) {
         self.ride = ride
         self.location = location
+        self.roadControlFetcher = roadControlFetcher
     }
 
     func start(_ plan: MultiStopPlan, stages: [TripEngine.Stage], native: Bool = false,
@@ -44,7 +52,9 @@ final class RouteGuidance {
             guard let self, let here = self.lastFix else { return }
             self.triggerReplan(from: here, at: .now)
         }
-        progress = nil; lastFix = nil; offRouteCount = 0; lastReplanAt = nil; replanTask?.cancel()
+        progress = nil; lastFix = nil; offRouteCount = 0; lastReplanAt = nil
+        replanTask?.cancel()
+        loadRoadControls(for: stages[0].ride.points, planID: plan.id, legIndex: 0)
         ride.navigate = { [weak self] action in
             switch action { case .end: self?.end(); case .next: self?.next() }
         }
@@ -66,7 +76,7 @@ final class RouteGuidance {
     }
 
     private func end() {
-        replanTask?.cancel()
+        replanTask?.cancel(); roadControlTask?.cancel(); roadControls = []
         ride?.speechCoordinator.endRoute()
         if let tracker = ride?.liveTracker, tracker.isTracking { _ = tracker.stopTracking() }
         stages = []; plan = nil; lastFix = nil; offRouteCount = 0
@@ -91,8 +101,20 @@ final class RouteGuidance {
         } else {
             return
         }
-        ride?.speechCoordinator.beginLeg()
+        let nextStage = stages[index]
+        let nextPath = walking ? (returning ? nextStage.back : nextStage.walk) : nextStage.ride
+        let nextDestination = returning ? nextStage.rackName : nextStage.stop.title
+        ride?.speechCoordinator.handleLegStarted(
+            destination: nextDestination,
+            returningToRack: returning,
+            firstInstruction: nextPath?.steps.first?.instruction
+        )
         progress = nil; lastFix = nil; step = 0; offRouteCount = 0; replanTask?.cancel()
+        if !walking, let planID = plan?.id {
+            loadRoadControls(for: nextStage.ride.points, planID: planID, legIndex: index)
+        } else {
+            roadControlTask?.cancel(); roadControls = []
+        }
         publish()
     }
 
@@ -106,7 +128,11 @@ final class RouteGuidance {
             if !returning && index == stages.count - 1 { ride?.arrivedAtFinalStop = true }
             if !walking && stage.walk != nil {
                 walking = true; step = 0; offRouteCount = 0
-                ride?.speechCoordinator.beginLeg()
+                ride?.speechCoordinator.handleRackReached(
+                    rackName: stage.rackName,
+                    destination: stage.stop.title,
+                    firstWalkInstruction: stage.walk?.steps.first?.instruction
+                )
                 ride?.stop?.reachedRack = .measured(true, at: date)
             }
         }
@@ -142,12 +168,17 @@ final class RouteGuidance {
                     hasNextStop: stages.indices.contains(index + 1)
                 )
             } else {
+                let alongMeters: Double? = (!walking && progress != nil)
+                    ? max(0, (1.0 - (progress?.remainingFraction ?? 1.0)) * path.miles * EnergyPredictor.metersPerMile)
+                    : nil
                 ride?.speechCoordinator.updateProgress(
                     stepIndex: step,
                     steps: path.steps,
                     distanceToStepMeters: distToStep,
                     speedMPH: speedMPH,
-                    offRoute: !walking && offRouteCount >= 2
+                    offRoute: !walking && offRouteCount >= 2,
+                    roadControls: walking ? [] : roadControls,
+                    currentDistanceAlongRouteMeters: alongMeters
                 )
             }
         }
@@ -164,7 +195,12 @@ final class RouteGuidance {
         ride?.speechCoordinator.handleRerouting()
         replanTask?.cancel()
         replanTask = Task { [weak self] in
-            guard let updated = await replanHandler(here, targetStage), !Task.isCancelled else { return }
+            guard let updated = await replanHandler(here, targetStage), !Task.isCancelled else {
+                if !Task.isCancelled {
+                    self?.ride?.speechCoordinator.handleRerouteFailed()
+                }
+                return
+            }
             guard let self, self.plan?.id == planID, self.ride?.guidanceID == planID,
                   self.stages.indices.contains(targetIndex) else { return }
             self.stages[targetIndex] = updated
@@ -172,8 +208,21 @@ final class RouteGuidance {
             if targetIndex == self.index && !self.walking {
                 self.progress = self.lastFix.flatMap { updated.ride.progress(at: $0) }
                 self.step = 0; self.offRouteCount = 0; self.publish()
+                self.loadRoadControls(for: updated.ride.points, planID: planID, legIndex: targetIndex)
                 self.ride?.speechCoordinator.handleRouteUpdated(firstInstruction: updated.ride.steps.first?.instruction)
             }
+        }
+    }
+
+    private func loadRoadControls(for points: [GeoCoordinate], planID: UUID, legIndex: Int) {
+        roadControlTask?.cancel()
+        roadControls = []
+        let fetcher = roadControlFetcher
+        roadControlTask = Task { [weak self] in
+            let fetched = await fetcher.fetchControls(along: points)
+            guard !Task.isCancelled, let self, self.plan?.id == planID,
+                  self.index == legIndex, !self.walking else { return }
+            self.roadControls = fetched
         }
     }
 

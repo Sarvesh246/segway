@@ -29,7 +29,9 @@ final class NavigationAnnouncementCoordinator {
         steps: [TripEngine.Path.Step],
         distanceToStepMeters: Double?,
         speedMPH: Double?,
-        offRoute: Bool
+        offRoute: Bool,
+        roadControls: [RoadControlFeature] = [],
+        currentDistanceAlongRouteMeters: Double? = nil
     ) {
         if offRoute {
             if let prompt = policy.offRoutePrompt() {
@@ -37,8 +39,12 @@ final class NavigationAnnouncementCoordinator {
             }
             return
         }
-        policy.clearOffRoute()
-        policy.gpsRestored()
+        if let back = policy.clearOffRoute() {
+            speak(back, priority: .normal)
+        }
+        if let restored = policy.gpsRestored() {
+            speak(restored, priority: .normal)
+        }
 
         if steps.indices.contains(stepIndex) {
             currentInstructionText = steps[stepIndex].instruction
@@ -49,7 +55,9 @@ final class NavigationAnnouncementCoordinator {
             steps: steps,
             distanceToStepMeters: distanceToStepMeters,
             speedMPH: speedMPH,
-            metric: settings.metric
+            metric: settings.metric,
+            roadControls: roadControls,
+            currentDistanceAlongRouteMeters: currentDistanceAlongRouteMeters
         ) {
             speak(next.text, priority: next.priority)
         }
@@ -57,6 +65,22 @@ final class NavigationAnnouncementCoordinator {
 
     func handleRerouting() {
         speak("Recalculating route.", priority: .alert)
+    }
+
+    func handleRerouteFailed() {
+        speak("Couldn't recalculate the route. Check your connection or stop to review.", priority: .alert)
+    }
+
+    func handleRackReached(rackName: String, destination: String, firstWalkInstruction: String?) {
+        policy.beginLeg()
+        currentInstructionText = firstWalkInstruction
+        speak(policy.rackReachedPrompt(rackName: rackName, destination: destination, firstWalkInstruction: firstWalkInstruction), priority: .immediate)
+    }
+
+    func handleLegStarted(destination: String, returningToRack: Bool, firstInstruction: String?) {
+        policy.beginLeg()
+        currentInstructionText = firstInstruction
+        speak(policy.legStartedPrompt(destination: destination, returningToRack: returningToRack, firstInstruction: firstInstruction), priority: .immediate)
     }
 
     func handleRouteUpdated(firstInstruction: String?) {
@@ -97,7 +121,7 @@ final class NavigationAnnouncementCoordinator {
     }
 
     func previewVoice() {
-        speak("In 300 feet, turn right onto College Avenue.", priority: .immediate)
+        speak("In 300 feet, turn right onto N University Dr, then continue onto College Ave.", priority: .immediate)
     }
 
     func endRoute() {

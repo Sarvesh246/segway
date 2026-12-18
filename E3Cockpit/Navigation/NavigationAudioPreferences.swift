@@ -56,30 +56,58 @@ enum NavigationVoiceCatalog {
         let name: String
         let qualityLabel: String
         let isSiri: Bool
+        let isPersonalVoice: Bool
+    }
+
+    static func personalVoiceStatus() -> AVSpeechSynthesizer.PersonalVoiceAuthorizationStatus {
+        AVSpeechSynthesizer.personalVoiceAuthorizationStatus
+    }
+
+    static func requestPersonalVoiceAuthorization() async -> AVSpeechSynthesizer.PersonalVoiceAuthorizationStatus {
+        await withCheckedContinuation { continuation in
+            AVSpeechSynthesizer.requestPersonalVoiceAuthorization { status in
+                continuation.resume(returning: status)
+            }
+        }
+    }
+
+    static func hasHighQualityVoice(locale: Locale = .current) -> Bool {
+        let lang = locale.language.languageCode?.identifier ?? "en"
+        return AVSpeechSynthesisVoice.speechVoices()
+            .filter { $0.language.hasPrefix(lang) || $0.voiceTraits.contains(.isPersonalVoice) }
+            .contains { voice in
+                voice.voiceTraits.contains(.isPersonalVoice)
+                    || isSiriVoice(voice)
+                    || voice.quality == .enhanced
+                    || voice.quality == .premium
+            }
     }
 
     static func availableOptions(locale: Locale = .current) -> [Option] {
         let lang = locale.language.languageCode?.identifier ?? "en"
         let voices = AVSpeechSynthesisVoice.speechVoices()
-            .filter { $0.language.hasPrefix(lang) }
+            .filter { $0.language.hasPrefix(lang) || $0.voiceTraits.contains(.isPersonalVoice) }
             .sorted { rank($0, locale: locale) > rank($1, locale: locale) }
         return voices.map { v in
-            let siri = isSiriVoice(v)
+            let personal = v.voiceTraits.contains(.isPersonalVoice)
+            let siri = !personal && isSiriVoice(v)
             let quality: String = switch v.quality {
             case .premium: "Premium"
             case .enhanced: "Enhanced"
             default: "Standard"
             }
-            return Option(id: v.identifier, name: v.name, qualityLabel: siri ? "Siri · \(quality)" : quality, isSiri: siri)
+            let label = personal ? "Personal Voice" : (siri ? "Siri · \(quality)" : quality)
+            return Option(id: v.identifier, name: v.name, qualityLabel: label, isSiri: siri, isPersonalVoice: personal)
         }
     }
 
     static func bestVoice(preferredID: String?, locale: Locale = .current) -> AVSpeechSynthesisVoice? {
-        if let preferredID, let exact = AVSpeechSynthesisVoice(identifier: preferredID) {
+        if let preferredID, !preferredID.isEmpty, let exact = AVSpeechSynthesisVoice(identifier: preferredID) {
             return exact
         }
         let lang = locale.language.languageCode?.identifier ?? "en"
-        let candidates = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix(lang) }
+        let candidates = AVSpeechSynthesisVoice.speechVoices()
+            .filter { $0.language.hasPrefix(lang) || $0.voiceTraits.contains(.isPersonalVoice) }
         if let best = candidates.max(by: { rank($0, locale: locale) < rank($1, locale: locale) }) {
             return best
         }
@@ -94,6 +122,7 @@ enum NavigationVoiceCatalog {
 
     private static func rank(_ voice: AVSpeechSynthesisVoice, locale: Locale) -> Int {
         var score = 0
+        if voice.voiceTraits.contains(.isPersonalVoice) { score += 1200 }
         if isSiriVoice(voice) { score += 1000 }
         switch voice.quality {
         case .premium: score += 300

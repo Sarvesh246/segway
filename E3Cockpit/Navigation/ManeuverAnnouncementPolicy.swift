@@ -42,8 +42,10 @@ struct ManeuverAnnouncementPolicy: Sendable {
         return "You're off the route."
     }
 
-    mutating func clearOffRoute() {
+    mutating func clearOffRoute() -> String? {
+        guard announcedOffRoute else { return nil }
         announcedOffRoute = false
+        return "Back on route."
     }
 
     mutating func gpsLostPrompt() -> String? {
@@ -52,8 +54,25 @@ struct ManeuverAnnouncementPolicy: Sendable {
         return "GPS signal lost. Pause or check your route when signal returns."
     }
 
-    mutating func gpsRestored() {
+    mutating func gpsRestored() -> String? {
+        guard announcedGPSLoss else { return nil }
         announcedGPSLoss = false
+        return "GPS signal restored."
+    }
+
+    mutating func rackReachedPrompt(rackName: String, destination: String, firstWalkInstruction: String?) -> String {
+        if let first = firstWalkInstruction?.trimmingCharacters(in: .whitespacesAndNewlines), !first.isEmpty {
+            return "Park at \(rackName), then walk to \(destination). \(first)"
+        }
+        return "Park at \(rackName), then walk to \(destination)."
+    }
+
+    mutating func legStartedPrompt(destination: String, returningToRack: Bool, firstInstruction: String?) -> String {
+        let lead = returningToRack ? "Walking back to \(destination)." : "Next stop: \(destination)."
+        if let first = firstInstruction?.trimmingCharacters(in: .whitespacesAndNewlines), !first.isEmpty {
+            return "\(lead) \(first)"
+        }
+        return lead
     }
 
     mutating func arrivalPrompt(legIndex: Int, destination: String, hasNextStop: Bool) -> String? {
@@ -70,7 +89,9 @@ struct ManeuverAnnouncementPolicy: Sendable {
         steps: [TripEngine.Path.Step],
         distanceToStepMeters: Double,
         speedMPH: Double?,
-        metric: Bool
+        metric: Bool,
+        roadControls: [RoadControlFeature] = [],
+        currentDistanceAlongRouteMeters: Double? = nil
     ) -> (text: String, priority: SpeechPriority)? {
         guard steps.indices.contains(stepIndex), distanceToStepMeters.isFinite, distanceToStepMeters >= 0 else {
             return nil
@@ -85,12 +106,18 @@ struct ManeuverAnnouncementPolicy: Sendable {
         let immediateThreshold = max(18.0, min(45.0, mps * 2.5))
 
         var spoken = spokenStages[stepIndex] ?? []
-        let nextInstruction: String? = {
+        let landmark = landmarkCue(
+            stepEnd: steps[stepIndex].end,
+            distanceToStepMeters: distanceToStepMeters,
+            roadControls: roadControls,
+            currentAlongMeters: currentDistanceAlongRouteMeters
+        )
+        let nextTurn: (text: String, distanceMeters: Double)? = {
             guard steps.indices.contains(stepIndex + 1) else { return nil }
             let d = steps[stepIndex].end.distance(to: steps[stepIndex + 1].end)
-            guard d > 0 && d <= 60 else { return nil }
+            guard d > 0 && d <= 150 else { return nil }
             let nextText = steps[stepIndex + 1].instruction.trimmingCharacters(in: .whitespacesAndNewlines)
-            return nextText.isEmpty ? nil : nextText
+            return nextText.isEmpty ? nil : (nextText, d)
         }()
 
         if distanceToStepMeters <= immediateThreshold && !spoken.contains(.immediate) {
@@ -98,10 +125,15 @@ struct ManeuverAnnouncementPolicy: Sendable {
             spoken.insert(.prepare)
             spoken.insert(.advance)
             spokenStages[stepIndex] = spoken
-            if let nextInstruction {
-                return ("\(instruction), then \(lowercaseLead(nextInstruction)).", .immediate)
+            let lead = applyImmediateLandmark(instruction, landmark: landmark)
+            if let nextTurn {
+                if nextTurn.distanceMeters <= 60 {
+                    return ("\(lead), then \(lowercaseLead(nextTurn.text)).", .immediate)
+                }
+                let nextDist = formatDistance(nextTurn.distanceMeters, metric: metric)
+                return ("\(lead), then in \(nextDist), \(lowercaseLead(nextTurn.text)).", .immediate)
             }
-            return (instruction, .immediate)
+            return (lead, .immediate)
         }
 
         if distanceToStepMeters <= prepareThreshold && !spoken.contains(.prepare) {
@@ -109,17 +141,83 @@ struct ManeuverAnnouncementPolicy: Sendable {
             spoken.insert(.advance)
             spokenStages[stepIndex] = spoken
             let dist = formatDistance(distanceToStepMeters, metric: metric)
-            return ("In \(dist), \(lowercaseLead(instruction)).", .normal)
+            let phrase = applyAdvanceLandmark(instruction, dist: dist, landmark: landmark)
+            if let nextTurn, nextTurn.distanceMeters <= 60 {
+                return ("\(phrase), then \(lowercaseLead(nextTurn.text)).", .normal)
+            }
+            return ("\(phrase).", .normal)
         }
 
         if distanceToStepMeters <= advanceThreshold && distanceToStepMeters > prepareThreshold && !spoken.contains(.advance) {
             spoken.insert(.advance)
             spokenStages[stepIndex] = spoken
             let dist = formatDistance(distanceToStepMeters, metric: metric)
-            return ("In \(dist), \(lowercaseLead(instruction)).", .normal)
+            let phrase = applyAdvanceLandmark(instruction, dist: dist, landmark: landmark)
+            return ("\(phrase).", .normal)
         }
 
         return nil
+    }
+
+    private enum LandmarkCue {
+        case passOneLightThenTurnAtNextLight
+        case turnAtLight
+        case turnAtStopSign
+    }
+
+    private func landmarkCue(
+        stepEnd: GeoCoordinate,
+        distanceToStepMeters: Double,
+        roadControls: [RoadControlFeature],
+        currentAlongMeters: Double?
+    ) -> LandmarkCue? {
+        guard !roadControls.isEmpty else { return nil }
+        let signals = roadControls.filter { $0.kind == .trafficSignal }
+        let stops = roadControls.filter { $0.kind == .stopSign }
+
+        let signalAtTurn = signals.first { $0.coordinate.distance(to: stepEnd) <= 30 }
+        if let signalAtTurn {
+            if let currentAlongMeters, distanceToStepMeters > 45 {
+                let between = signals.filter {
+                    $0.id != signalAtTurn.id
+                        && $0.distanceAlongRouteMeters > currentAlongMeters + 15
+                        && $0.distanceAlongRouteMeters < signalAtTurn.distanceAlongRouteMeters - 25
+                }
+                if between.count == 1 {
+                    return .passOneLightThenTurnAtNextLight
+                }
+            }
+            return .turnAtLight
+        }
+
+        if stops.contains(where: { $0.coordinate.distance(to: stepEnd) <= 25 }) {
+            return .turnAtStopSign
+        }
+        return nil
+    }
+
+    private func applyAdvanceLandmark(_ instruction: String, dist: String, landmark: LandmarkCue?) -> String {
+        switch landmark {
+        case .passOneLightThenTurnAtNextLight:
+            return "Pass this light, then at the next light, \(lowercaseLead(instruction))"
+        case .turnAtLight:
+            return "In \(dist), \(lowercaseLead(instruction)) at the light"
+        case .turnAtStopSign:
+            return "In \(dist), \(lowercaseLead(instruction)) at the stop sign"
+        case .none:
+            return "In \(dist), \(lowercaseLead(instruction))"
+        }
+    }
+
+    private func applyImmediateLandmark(_ instruction: String, landmark: LandmarkCue?) -> String {
+        switch landmark {
+        case .turnAtLight, .passOneLightThenTurnAtNextLight:
+            return "\(instruction) at the light"
+        case .turnAtStopSign:
+            return "\(instruction) at the stop sign"
+        case .none:
+            return instruction
+        }
     }
 
     func formatDistance(_ meters: Double, metric: Bool) -> String {

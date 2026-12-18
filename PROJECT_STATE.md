@@ -39,8 +39,12 @@
 
 ## Maps and history
 - Spoken turn-by-turn navigation (`NavigationAnnouncementCoordinator`, `ManeuverAnnouncementPolicy`,
-  `AVNavigationSpeechService`) integrates into `RouteGuidance` with speed-aware thresholds, audio
-  ducking, Siri/Enhanced voice selection, and background `location` + `audio` support.
+  `AVNavigationSpeechService`, `NavigationSpeechFormatter`, `OverpassRoadControlClient`) integrates into `RouteGuidance`
+  with speed-aware thresholds, audio ducking, Personal Voice authorization & selection, Siri/Enhanced/Premium voice
+  guidance, street-abbreviation expansion (`Dr`, `Ave`, `St`/`Saint`, directionals, routes), non-blocking OpenStreetMap
+  traffic-light/stop-sign/crosswalk cues (graceful offline fallback), and background `location` + `audio` support.
+- Mobility Copilot (`MobilityCopilotService`) defaults to `gemini-3.5-flash-lite` (replacing deprecated
+  `gemini-2.5-flash`) and surfaces Gemini HTTP/API error messages in `CopilotProvider` fallbacks.
 - Google Maps diagnostics surface installed sideloaded Bundle IDs, tile status, and user-initiated
   Places/Routes tests, with non-destructive temporary Apple Maps fallback on tile timeout.
 - The former phase 3 provider restriction is superseded for RideMap and DestinationSearch only.

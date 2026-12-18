@@ -63,4 +63,44 @@ final class MobilityCopilotServiceTests: XCTestCase {
         let exp = try XCTUnwrap(explainer.explain(recommendationID: "rec-1", question: "Why this rack?"))
         XCTAssertTrue(exp.rationale.contains("45s walk"))
     }
+
+    @MainActor
+    func testDefaultModelAndHTTPErrorParsing() async throws {
+        XCTAssertEqual(MobilityCopilotService.defaultModelID, "gemini-3.5-flash-lite")
+
+        let container = try ModelContainer(
+            for: IntelligenceProfile.self, TripTemplate.self, TripRecord.self, ParkingSpot.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let ride = CockpitRide()
+        let handlers = CopilotToolHandlers(ride: ride, modelContext: container.mainContext)
+        let failing = GeminiErrorMockTransport(
+            statusCode: 404,
+            body: #"{"error":{"code":404,"message":"Model not found for key."}}"#
+        )
+        let service = MobilityCopilotService(
+            credentials: KeychainCredentialStore(backend: GeminiMockKeychain()),
+            transport: failing,
+            handlers: handlers,
+            modelContext: container.mainContext
+        )
+
+        do {
+            _ = try await service.ask("Hello?", ride: ride)
+            XCTFail("Expected MobilityCopilotError.httpStatus")
+        } catch let error as MobilityCopilotError {
+            XCTAssertEqual(error, .httpStatus(404, message: "Model not found for key."))
+            XCTAssertEqual(error.localizedDescription, "HTTP 404: Model not found for key.")
+        }
+    }
+}
+
+private struct GeminiErrorMockTransport: GeminiHTTPTransport {
+    let statusCode: Int
+    let body: String
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let res = HTTPURLResponse(url: request.url!, statusCode: statusCode, httpVersion: nil, headerFields: nil)!
+        return (Data(body.utf8), res)
+    }
 }

@@ -52,11 +52,15 @@ final class AVNavigationSpeechService: NSObject, NavigationSpeaking, AVSpeechSyn
 
         releaseTask?.cancel()
         activateAudioSession(duckOtherAudio: settings.duckOtherAudio)
-        let utterance = AVSpeechUtterance(string: trimmed)
+        let spokenText = NavigationSpeechFormatter.format(trimmed)
+        let utterance = AVSpeechUtterance(string: spokenText)
         utterance.voice = NavigationVoiceCatalog.bestVoice(preferredID: settings.voiceIdentifier)
         utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, max(AVSpeechUtteranceMinimumSpeechRate, settings.speechRate))
         utterance.pitchMultiplier = 1.0
         utterance.volume = 1.0
+        // Brief lead-in prevents Bluetooth headphones from clipping the first syllable.
+        utterance.preUtteranceDelay = 0.05
+        utterance.postUtteranceDelay = 0.05
         currentUtteranceID = ObjectIdentifier(utterance)
         synthesizer.speak(utterance)
     }

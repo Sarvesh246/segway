@@ -61,13 +61,41 @@ final class SpokenNavigationTests: XCTestCase {
         var policy = ManeuverAnnouncementPolicy()
         XCTAssertEqual(policy.offRoutePrompt(), "You're off the route.")
         XCTAssertNil(policy.offRoutePrompt())
-        policy.clearOffRoute()
+        XCTAssertEqual(policy.clearOffRoute(), "Back on route.")
+        XCTAssertNil(policy.clearOffRoute())
         XCTAssertEqual(policy.offRoutePrompt(), "You're off the route.")
 
         XCTAssertNotNil(policy.gpsLostPrompt())
         XCTAssertNil(policy.gpsLostPrompt())
-        policy.gpsRestored()
+        XCTAssertEqual(policy.gpsRestored(), "GPS signal restored.")
+        XCTAssertNil(policy.gpsRestored())
         XCTAssertNotNil(policy.gpsLostPrompt())
+    }
+
+    func testBackToBackLookaheadRackAndLegPrompts() {
+        var policy = ManeuverAnnouncementPolicy()
+        let p1 = GeoCoordinate(latitude: 30.6150, longitude: -96.3420)
+        let p2 = p1.offset(meters: 110, bearingDegrees: 90)
+        let steps = [
+            TripEngine.Path.Step(instruction: "Turn right onto Oak St", end: p1),
+            TripEngine.Path.Step(instruction: "Turn left onto Pine St", end: p2)
+        ]
+        let imm = policy.nextAnnouncement(stepIndex: 0, steps: steps, distanceToStepMeters: 12, speedMPH: 10, metric: false)
+        XCTAssertEqual(imm?.text.hasPrefix("Turn right onto Oak St, then in "), true)
+        XCTAssertEqual(imm?.text.hasSuffix(", turn left onto Pine St."), true)
+
+        XCTAssertEqual(
+            policy.rackReachedPrompt(rackName: "North Rack", destination: "Evans Library", firstWalkInstruction: "Walk west"),
+            "Park at North Rack, then walk to Evans Library. Walk west"
+        )
+        XCTAssertEqual(
+            policy.legStartedPrompt(destination: "North Rack", returningToRack: true, firstInstruction: nil),
+            "Walking back to North Rack."
+        )
+        XCTAssertEqual(
+            policy.legStartedPrompt(destination: "Commons", returningToRack: false, firstInstruction: "Head south"),
+            "Next stop: Commons. Head south"
+        )
     }
 
     @MainActor

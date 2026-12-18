@@ -57,7 +57,11 @@ final class CopilotProvider {
             } catch {
                 try Task.checkCancellation()
                 var local = try await self.reply(prompt)
-                local.message.text = "Gemini didn’t respond, so this is the on-phone answer. " + local.message.text
+                let reason = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+                let prefix = reason.isEmpty
+                    ? "Gemini didn’t respond, so this is the on-phone answer. "
+                    : "Gemini didn’t respond (\(reason)), so this is the on-phone answer. "
+                local.message.text = prefix + local.message.text
                 return local
             }
         }

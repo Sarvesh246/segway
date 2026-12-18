@@ -11,17 +11,34 @@ struct URLSessionGeminiTransport: GeminiHTTPTransport {
     }
 }
 
-enum MobilityCopilotError: Error, Equatable, Sendable {
+enum MobilityCopilotError: Error, Equatable, Sendable, LocalizedError {
     case missingAPIKey
     case invalidEndpoint
-    case httpStatus(Int)
+    case httpStatus(Int, message: String? = nil)
     case maxIterationsExceeded
+
+    var errorDescription: String? {
+        switch self {
+        case .missingAPIKey:
+            return "Missing Gemini API key."
+        case .invalidEndpoint:
+            return "Invalid Gemini endpoint."
+        case .httpStatus(let code, let message):
+            let trimmed = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !trimmed.isEmpty {
+                return "HTTP \(code): \(trimmed)"
+            }
+            return code == 0 ? "Invalid HTTP response." : "HTTP \(code)."
+        case .maxIterationsExceeded:
+            return "Gemini returned no text response."
+        }
+    }
 }
 
 @MainActor
 final class MobilityCopilotService {
     static let maxToolIterations = 6
-    static let defaultModelID = "gemini-2.5-flash"
+    static let defaultModelID = "gemini-3.5-flash-lite"
     static let modelIDDefaultsKey = "copilot.geminiModelID"
 
     static let systemInstruction = """
@@ -102,12 +119,18 @@ final class MobilityCopilotService {
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-            req.setValue(Bundle.main.bundleIdentifier, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
+            if let bundleID = Bundle.main.bundleIdentifier, !bundleID.isEmpty {
+                req.setValue(bundleID, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
+            }
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
             let (data, res) = try await transport.data(for: req)
             guard let http = res as? HTTPURLResponse else { throw MobilityCopilotError.httpStatus(0) }
-            guard (200..<300).contains(http.statusCode) else { throw MobilityCopilotError.httpStatus(http.statusCode) }
+            guard (200..<300).contains(http.statusCode) else {
+                let errJSON = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                let errMsg = (errJSON?["error"] as? [String: Any])?["message"] as? String
+                throw MobilityCopilotError.httpStatus(http.statusCode, message: errMsg)
+            }
 
             let json = (try JSONSerialization.jsonObject(with: data)) as? [String: Any]
             let candidates = json?["candidates"] as? [[String: Any]] ?? []
@@ -128,7 +151,9 @@ final class MobilityCopilotService {
                 let argsData = try JSONSerialization.data(withJSONObject: argsDict)
                 let resultData = await registry.execute(toolName: name, argumentsJSON: argsData)
                 let resultObj = (try? JSONSerialization.jsonObject(with: resultData)) ?? [:]
-                responseParts.append(["functionResponse": ["name": name, "response": resultObj]])
+                var functionResponse: [String: Any] = ["name": name, "response": resultObj]
+                if let callID = call["id"] as? String { functionResponse["id"] = callID }
+                responseParts.append(["functionResponse": functionResponse])
             }
             contents.append(["role": "user", "parts": responseParts])
         }
