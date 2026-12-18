@@ -94,7 +94,7 @@ actor ScooterBLEActor {
                 pumpQueue(); return
             }
         }
-        let timeoutMs = signalDegraded ? 3200 : 2000
+        let timeoutMs = signalDegraded ? 3000 : 1500
         let deadline = ContinuousClock.now + .milliseconds(timeoutMs)
         let timer = Task { [weak self] in
             do { try await ContinuousClock().sleep(until: deadline) } catch { return }

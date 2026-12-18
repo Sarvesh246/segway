@@ -106,6 +106,7 @@ final class BLEReliabilityRegressionTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(15))
         }
 
+        link.ignoreNextWriteNR = true
         let outcome = await actor.setRideMode(.sport, readbackDelay: .milliseconds(50))
         guard case .readbackMismatch = outcome else {
             return XCTFail("Expected .readbackMismatch when firmware ignores 0x75 write, got \(outcome)")

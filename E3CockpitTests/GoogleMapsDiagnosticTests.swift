@@ -4,8 +4,15 @@ import XCTest
 
 @MainActor
 final class GoogleMapsDiagnosticTests: XCTestCase {
+    private final class MemoryBackend: KeychainBackend {
+        private let storage = Mutex<[String: Data]>([:])
+        func read(service: String, account: String) throws -> Data? { storage.withLock { $0["\(service)::\(account)"] } }
+        func write(_ data: Data, service: String, account: String) throws { storage.withLock { $0["\(service)::\(account)"] = data } }
+        func delete(service: String, account: String) throws { _ = storage.withLock { $0.removeValue(forKey: "\(service)::\(account)") } }
+    }
+
     func testTemporaryAppleFallbackDoesNotOverwriteSavedProvider() {
-        let suite = KeychainCredentialStore(service: "com.e3cockpit.test.\(UUID().uuidString)")
+        let suite = KeychainCredentialStore(backend: MemoryBackend())
         let state = MapsState(store: suite, isShared: false)
         state.provider = .google
         XCTAssertTrue(state.save("AIzaTestKey12345", provideKey: { _ in true }))

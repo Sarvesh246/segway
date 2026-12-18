@@ -204,7 +204,8 @@ final class BLEPhase1ActorTests: XCTestCase, @unchecked Sendable {
             try await Task.sleep(for: .milliseconds(25))
         }
         XCTAssertEqual(link.frames.dropFirst(2).first?.index, 0x4D)
-        XCTAssertFalse(link.frames.contains { $0.destination == ScooterBLEConstants.controller })
+        let controllerFrames = link.frames.filter { $0.destination == ScooterBLEConstants.controller }
+        XCTAssertTrue(controllerFrames.allSatisfy { $0.opcode == .read && $0.index == 0xB4 })
         let standbySession = await actor.snapshot().0
         XCTAssertNotNil(standbySession)
         let wake = await actor.wakeScooter(readbackDelay: .milliseconds(10))

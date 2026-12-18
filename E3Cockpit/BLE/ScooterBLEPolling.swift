@@ -32,12 +32,20 @@ extension ScooterBLEActor {
 
     func startPolling(session: UUID) {
         latest = .unavailable(reason: "Checking scooter…")
-        pollTasks.append(Task { [weak self] in
-            guard let self else { return }
-            await self.reconcilePowerState(session)
-            await self.sampleSpeed(session)
-            await self.beginTelemetry(session)
-        })
+        if (try? registers.resolve(.socPercent)) != nil {
+            pollTasks.append(Task { [weak self] in
+                guard let self else { return }
+                await self.reconcilePowerState(session)
+                await self.sampleSpeed(session)
+                await self.beginTelemetry(session)
+            })
+        } else {
+            pollTasks.append(Task { [weak self] in
+                guard let self else { return }
+                await self.sampleSpeed(session)
+                await self.beginTelemetry(session)
+            })
+        }
     }
 
     private func beginTelemetry(_ id: UUID) {

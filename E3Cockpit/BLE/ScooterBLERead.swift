@@ -96,7 +96,8 @@ extension ScooterBLEActor {
             var retry = current.pending; retry.retried = true
             queue.insert(retry, at: 0)
             pumpQueue()
-        } else if handshake.state == .ready && (cleanWrite || (op == .read && consecutiveReadTimeouts < 10)) {
+        } else if handshake.state == .ready && cleanWrite &&
+                    (op == .openAcc || op == .write || op == .writeNR || (op == .read && consecutiveReadTimeouts < 10)) {
             if op == .read {
                 consecutiveReadTimeouts += 1
                 if consecutiveReadTimeouts >= 2 { signalDegraded = true }
