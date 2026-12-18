@@ -36,7 +36,8 @@
   advance steps monotonically with accuracy tolerance, support deviation replanning with cooldown,
   preserve 200 m recalibration, compute full-session energy, and distinguish early End from completion.
 - Location expires after 30 seconds. Map settings persist. Nearby rack recommendations come
-  from ParkingRepository. Walk Back opens Apple Maps walking directions.
+  from ParkingRepository. Walk Back opens Apple Maps walking directions. A disconnect while moving
+  or without a fresh fix no longer creates a parking card. Attaching a photo saves the local rack.
 - Exiting a free ride or ending navigation saves qualifying GPS rides of at least 50 m locally.
   Disconnected and unavailable measurements cannot supply live battery estimates.
 

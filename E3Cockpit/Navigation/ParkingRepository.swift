@@ -1,5 +1,4 @@
 import Foundation
-import ImageIO
 import SwiftData
 
 @MainActor
@@ -77,18 +76,26 @@ final class ParkingRepository {
     }
 
     /// Pass nil to remove the local photo. Data is stored with the rack in the app's local store.
-    func attachPhoto(_ data: Data?, filename: String = "rack-photo", to id: String) throws {
-        if let data {
-            guard let image = CGImageSourceCreateWithData(data as CFData, nil),
-                  CGImageSourceGetCount(image) > 0,
-                  CGImageSourceGetStatus(image) == .statusComplete else {
-                throw RepositoryError.invalidPhoto
+    @discardableResult
+    func attachPhoto(_ data: Data?, filename: String = "rack-photo", to id: String,
+                     parkedAt coordinate: GeoCoordinate? = nil) throws -> String {
+        if let data { try Self.validatePhoto(data) }
+        let spot: ParkingSpot
+        if let coordinate, data != nil {
+            try checkCoordinate(coordinate)
+            if let nearby = nearestMatch(to: coordinate, among: try racks()) {
+                spot = nearby
+            } else {
+                spot = ParkingSpot(id: UUID().uuidString, source: .user, coordinate: coordinate, name: "Parked E3 Pro")
+                context.insert(spot)
             }
+        } else {
+            spot = try rack(id: id)
         }
-        let spot = try rack(id: id)
         spot.localPhotoData = data
         spot.localPhotoFilename = data.map { _ in (filename as NSString).lastPathComponent }
         try save()
+        return spot.id
     }
 
     func setBuildingFavorite(_ buildingKey: String?, for id: String) throws {
@@ -224,11 +231,6 @@ final class ParkingRepository {
 
     private func checkCoordinate(_ coordinate: GeoCoordinate) throws {
         guard coordinate.isValid else { throw RepositoryError.invalidCoordinate }
-    }
-
-    private static func buildingKey(_ key: String?) -> String? {
-        guard let key = key?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !key.isEmpty else { return nil }
-        return key
     }
 
     private func storedRacks() throws -> [ParkingSpot] {

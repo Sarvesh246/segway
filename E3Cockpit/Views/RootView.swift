@@ -53,7 +53,7 @@ struct RootView: View {
                     openCopilot: { appState.isCopilotPresented = !ride.data.moving },
                     proximity: ride.proximity,
                     onAttachRackPhoto: { photoData in
-                        guard !ride.data.moving, let rackID = ride.data.parking?.id else { return }
+                        guard !ride.data.connected, let rackID = ride.data.parking?.id else { return }
                         let repo = ParkingRepository(container: context.container)
                         try? ride.proximity.attachRackPhoto(photoData, to: rackID, repository: repo, ride: ride)
                     },

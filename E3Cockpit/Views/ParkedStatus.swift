@@ -13,6 +13,7 @@ struct ParkedStatus: View {
     var onAttachRackPhoto: ((Data) -> Void)?
     let connecting: Bool
     let connectionMessage: String?
+    @State private var photoLoadFailed = false
     @State private var selectedPhoto: PhotosPickerItem?
     private var t: ScooterTelemetry { data.telemetry }
     private var hasPairing: Bool { (try? KeychainCredentialStore.shared.loadBLEPairing()) != nil }
@@ -46,18 +47,20 @@ struct ParkedStatus: View {
             if let connectionMessage { Text(connectionMessage).font(F.pill).foregroundStyle(P.caution) }
             if !data.connected, data.parking != nil, onAttachRackPhoto != nil {
                 PhotosPicker(selection: $selectedPhoto, matching: .images) {
-                    Label("Attach rack photo", systemImage: "camera")
+                    Label(data.photo == nil ? "Attach rack photo" : "Replace rack photo", systemImage: "camera")
                         .foregroundStyle(P.powerDrawAccent)
                 }
                 .gloveTapTarget()
-                .onChange(of: selectedPhoto) { _, item in
-                    guard let item else { return }
-                    Task {
-                        if let data = try? await item.loadTransferable(type: Data.self) {
-                            onAttachRackPhoto?(data)
-                        }
-                        selectedPhoto = nil
-                    }
+                .task(id: selectedPhoto) {
+                    guard let item = selectedPhoto else { return }
+                    let image = try? await item.loadTransferable(type: Data.self)
+                    guard !Task.isCancelled else { return }
+                    photoLoadFailed = image == nil
+                    if let image { onAttachRackPhoto?(image) }
+                    selectedPhoto = nil
+                }
+                if photoLoadFailed || proximity?.lastPhotoError != nil {
+                    Text("Couldn’t save this photo. Try another image.").drawerNote()
                 }
             }
         }.disabled(data.moving || send == nil)

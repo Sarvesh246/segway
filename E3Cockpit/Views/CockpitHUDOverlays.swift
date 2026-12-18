@@ -90,18 +90,23 @@ struct CockpitTelemetryCluster: View {
 
         VStack(alignment: .leading, spacing: S.xs) {
             HStack(alignment: .firstTextBaseline, spacing: S.xs) {
-                Text(displayedSpeed.value.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—")
+                Text(displayedSpeed.live.map { $0.formatted(.number.precision(.fractionLength($0 > 0 && $0 < 1 ? 1 : 0))) } ?? "—")
                     .font(F.instrument).monospacedDigit()
                     .foregroundStyle(speed.provenance.isStale ? P.staleText : P.textPrimary)
                 Text(metric ? "KM/H" : "MPH")
                     .font(F.pill).foregroundStyle(P.textSecondary)
-                if let soc = charge.value {
+                if let soc = charge.live {
                     Text("· \(soc, format: .number.precision(.fractionLength(0)))%")
                         .font(F.detail).monospacedDigit()
                         .foregroundStyle(soc <= (ride.data.reserve.value ?? 20) ? P.critical : P.regen)
                 }
             }
-            if ride.watts.value != nil {
+            if ride.data.connected && speed.live == nil {
+                Text("Waiting for speed…").font(F.pill).foregroundStyle(P.caution)
+            } else if charge.provenance.isStale {
+                Text("Battery offline").font(F.pill).foregroundStyle(P.staleText)
+            }
+            if ride.watts.live != nil {
                 CompactPowerBar(watts: ride.watts)
             }
             if let stop = ride.stop {
@@ -176,11 +181,6 @@ struct CockpitActionCluster: View {
         VStack(spacing: S.sm) {
             floatingButton(icon: "location.fill", tint: ride.cameraController.isAutoFollowing ? P.textPrimary : P.powerDrawAccent,
                            label: "Recenter", enabled: ride.showPosition, action: onRecenter)
-            floatingButton(icon: ride.headlight == true ? "headlight.high.beam.fill" : "headlight.high.beam",
-                           tint: ride.headlight == true ? P.powerDrawAccent : P.textPrimary,
-                           label: "Headlight", enabled: !ride.data.moving && ride.data.connected) {
-                ride.send?(.headlight(!(ride.headlight ?? false)))
-            }
             if route && ride.hasNext {
                 floatingButton(icon: "forward.end.fill", tint: P.textPrimary,
                                label: "Next stop", enabled: !ride.data.moving, action: onNextStop)

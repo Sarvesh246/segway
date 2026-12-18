@@ -41,6 +41,7 @@ extension ScooterBLEActor {
         guard let expectedSession = session, handshake.state == .ready else { return .blockedDisconnected }
         guard await ensureFreshZeroSpeed(expectedSession: expectedSession) else { return .blockedMovingOrStaleSpeed }
         guard !hasPendingWriteNR else { return .skippedDuplicate }
+        guard [UInt8(0x7F), 0x76, 0xF3].contains(index) else { return .writeFailed }
         if let failure = await sendControllerWord(index: index, value: value, expectedSession: expectedSession) {
             return failure
         }

@@ -43,6 +43,45 @@ final class ProximityManagerTests: XCTestCase {
     }
 
     @MainActor
+    func testPhotoAfterRealAppDisconnectAndReconnect() throws {
+        let store = try ModelContainer(for: ParkingSpot.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let repo = ParkingRepository(container: store)
+        let state = AppState()
+        let ride = state.ride
+        let here = GeoCoordinate(latitude: 30.615, longitude: -96.342)
+        ride.camera = .measured(.init(target: here), at: .now)
+        var t = ScooterTelemetry.unavailable(reason: "Fixture")
+        t.speedMPH = .measured(8, at: .now)
+        state.applyLiveTelemetry(t)
+        state.handleBLEDisconnected()
+        XCTAssertNil(ride.data.parking)
+
+        t.speedMPH = .measured(0, at: .now)
+        state.applyLiveTelemetry(t)
+        state.handleBLEDisconnected()
+        let id = try XCTUnwrap(ride.data.parking?.id)
+        XCTAssertThrowsError(try ride.proximity.attachRackPhoto(Data(), to: id, repository: repo, ride: ride))
+        XCTAssertTrue(try repo.racks().isEmpty)
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData { ctx in
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        try ride.proximity.attachRackPhoto(png, to: id, repository: repo, ride: ride)
+        let saved = try XCTUnwrap(ride.data.parking?.id)
+        XCTAssertEqual(try ParkingRepository(container: store).rack(id: saved).localPhotoData, png)
+        XCTAssertNil(ride.proximity.lastPhotoError)
+        XCTAssertNotNil(ride.data.photo)
+        t.speedMPH = .measured(0.1, at: .now)
+        state.applyLiveTelemetry(t)
+        XCTAssertNil(ride.data.photo)
+        XCTAssertNil(ride.data.parking)
+        ride.camera = .measured(.init(target: here), at: .distantPast)
+        t.speedMPH = .measured(0, at: .now)
+        state.applyLiveTelemetry(t)
+        state.handleBLEDisconnected()
+        XCTAssertNil(ride.data.parking)
+    }
+
+    @MainActor
     func testDisconnectAutoParkAndRackPhoto() throws {
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
         let container = try ModelContainer(for: ParkingSpot.self, configurations: config)

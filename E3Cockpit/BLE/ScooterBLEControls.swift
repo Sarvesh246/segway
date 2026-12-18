@@ -43,7 +43,7 @@ extension ScooterBLEActor {
             if check.live == target {
                 updateGearState(check)
                 if let mode = target.riding, let pairedEffect, latest.ambient.enabled.live == true {
-                    _ = await setAmbientEffect(pairedEffect, for: mode, isAutomatic: false, readbackDelay: readbackDelay)
+                    _ = await setAmbientEffect(pairedEffect, for: mode, readbackDelay: readbackDelay)
                 }
                 return .confirmed(target.displayLabel, at: Date())
             }
@@ -68,7 +68,7 @@ extension ScooterBLEActor {
                 updateGearState(readback)
                 if gear == target {
                     if let mode = gear.riding, let pairedEffect, latest.ambient.enabled.live == true {
-                        _ = await setAmbientEffect(pairedEffect, for: mode, isAutomatic: false, readbackDelay: readbackDelay)
+                        _ = await setAmbientEffect(pairedEffect, for: mode, readbackDelay: readbackDelay)
                     }
                     return .confirmed(gear.displayLabel, at: Date())
                 }

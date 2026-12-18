@@ -23,7 +23,7 @@ struct AmbientEffectsSection: View {
     @State private var controlNote: String?
     @State private var outcomeToken = 0
     @State private var debounceTask: Task<Void, Never>?
-    @AppStorage("ambient.underglowMode") private var dynamicMode = VehicleAutomationService.UnderglowMode.customStatic.rawValue
+    @State private var waitSeconds = 0
 
     private var ambient: AmbientLighting { ride.data.telemetry.ambient }
     private var connected: Bool { ride.data.connected && ride.data.telemetry.isScooterAwake.live == true }
@@ -34,7 +34,7 @@ struct AmbientEffectsSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: S.md) {
             HStack {
-                Label("Deck Lights & Lighting", systemImage: "sparkles").font(F.reading)
+                Label("Lighting", systemImage: "sparkles").font(F.reading)
                 Spacer()
                 if connected, let on = ambient.enabled.live {
                     Text(on ? "On" : "Off").font(F.pill).foregroundStyle(on ? P.regen : P.textSecondary)
@@ -69,6 +69,7 @@ struct AmbientEffectsSection: View {
                     .pickerStyle(.segmented)
                     .disabled(isApplying)
                     .onChange(of: selectedMode) {
+                        debounceTask?.cancel()
                         outcome = nil
                         editing = false
                         syncSelectionFromLive()
@@ -80,13 +81,10 @@ struct AmbientEffectsSection: View {
                         }
                     }
 
-                    Picker("Dynamic behavior", selection: $dynamicMode) {
-                        ForEach(VehicleAutomationService.UnderglowMode.allCases, id: \.rawValue) { m in
-                            Text(m.rawValue).tag(m.rawValue)
-                        }
+                    if waitSeconds > 0 {
+                        Text("Next effect available in \(waitSeconds)s").font(F.pill).monospacedDigit()
+                            .foregroundStyle(P.textSecondary)
                     }
-                    .pickerStyle(.menu)
-
                     if let message = outcomeMessage {
                         Text(message.text).font(F.pill).foregroundStyle(message.tint)
                     }
@@ -100,6 +98,17 @@ struct AmbientEffectsSection: View {
         }
         .cockpitCard()
         .cockpitHaptic(trigger: outcomeToken)
+        .onDisappear { if !isApplying { debounceTask?.cancel() } }
+        .task(id: outcomeToken) {
+            guard let cooldownRemaining else { return }
+            repeat {
+                let remaining = await cooldownRemaining()
+                guard !Task.isCancelled else { return }
+                waitSeconds = Int(ceil(remaining))
+                if waitSeconds == 0 { return }
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            } while !Task.isCancelled
+        }
         .onChange(of: ride.data.telemetry.rideMode.live, initial: true) { _, mode in
             if let mode, !editing && !isApplying { selectedMode = mode }
             if !editing { syncSelectionFromLive() }
@@ -108,12 +117,11 @@ struct AmbientEffectsSection: View {
     }
 
     private func effectSwatch(_ effect: AmbientEffect) -> some View {
-        let active = selectedEffect == effect
+        let active = currentModeEffect != nil && selectedEffect == effect
         return Button {
             editing = true
             selectedEffect = effect
             outcome = nil
-            UserDefaults.standard.set(Int(effect.rawValue), forKey: "ambient.paired.\(selectedMode.rawValue)")
             scheduleApply(effect: effect, mode: selectedMode)
         } label: {
             VStack(spacing: S.xs) {
@@ -127,7 +135,7 @@ struct AmbientEffectsSection: View {
             .background(active ? P.surface2 : P.canvas.opacity(0.4), in: RoundedRectangle(cornerRadius: M.controlRadius))
         }
         .buttonStyle(.plain)
-        .disabled(isApplying || currentModeEffect == nil || ride.data.moving)
+        .disabled(isApplying || waitSeconds > 0 || currentModeEffect == nil || ride.data.moving)
     }
 
     private func swatchColor(_ effect: AmbientEffect) -> Color {
@@ -142,7 +150,7 @@ struct AmbientEffectsSection: View {
         switch outcome {
         case .confirmed(let effect, _): ("\(selectedMode.rawValue.capitalized) lights set to \(effect.label).", P.regen)
         case .skippedUnchanged: ("Already set to \(selectedEffect.label).", P.textSecondary)
-        case .skippedCooldown(let seconds): ("Auto-underglow cooling down (\(Int(ceil(seconds)))s).", P.caution)
+        case .skippedCooldown: nil
         case .skippedDuplicate: ("Update already in progress.", P.caution)
         case .blockedMovingOrStaleSpeed: ("Park at 0 mph before changing lights.", P.caution)
         case .blockedDisconnected: ("Connect to your E3 Pro first.", P.textSecondary)
@@ -193,7 +201,7 @@ struct AmbientEffectsSection: View {
         debounceTask?.cancel()
         debounceTask = Task {
             try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, selectedMode == mode, connected, masterOn, !ride.data.moving else { return }
             await apply(effect: effect, mode: mode)
         }
     }
@@ -208,6 +216,11 @@ struct AmbientEffectsSection: View {
             result = await applyDriveEffect(effect)
         } else {
             result = .blockedDisconnected
+        }
+        switch result {
+        case .confirmed, .skippedUnchanged:
+            UserDefaults.standard.set(Int(effect.rawValue), forKey: "ambient.paired.\(mode.rawValue)")
+        default: break
         }
         isApplying = false
         editing = false

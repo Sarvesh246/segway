@@ -105,6 +105,11 @@ final class AmbientEffectsTests: XCTestCase {
         XCTAssertEqual(link.writeNRFrames.count, 1)
         let sample = await actor.snapshot().3
         XCTAssertEqual(sample.ambient.drive.live, .rainbow)
+        let bypass = await actor.writeControllerSetting(index: 0x8B, value: 1)
+        XCTAssertEqual(bypass, .writeFailed)
+        let manual = await actor.setAmbientEffect(.flowing, for: .eco)
+        guard case .skippedCooldown = manual else { return XCTFail("Manual effect bypassed cooldown") }
+        XCTAssertEqual(link.writeNRFrames.count, 1)
 
         let cooldown = await actor.setDriveAmbientEffect(.breathing, readbackDelay: .milliseconds(10))
         if case .skippedCooldown(let remaining) = cooldown {
@@ -137,6 +142,21 @@ final class AmbientEffectsTests: XCTestCase {
         if case .skippedCooldown = cooldown { } else {
             XCTFail("Expected cooldown after mismatch, got \(cooldown)")
         }
+        await actor.releaseToSegwayApp()
+    }
+
+    @MainActor
+    func testCrawlingBlocksManualEffectAtTheActor() async throws {
+        let link = BLETestLink()
+        link.useSharedCounter = true
+        link.boardPayloads = readyBoardPayloads()
+        link.boardPayloads[0x20B5] = Data([1, 0])
+        let actor = ScooterBLEActor(link: link, registers: try .bundled(),
+                                    ambientCooldown: AmbientCooldownStore(suiteName: makeSuite()))
+        try await actor.connect(device: UUID(), pairing: BLETestData.pairing)
+        let result = await actor.setAmbientEffect(.rainbow, for: .drive)
+        XCTAssertEqual(result, .blockedMovingOrStaleSpeed)
+        XCTAssertTrue(link.writeNRFrames.isEmpty)
         await actor.releaseToSegwayApp()
     }
 

@@ -99,7 +99,7 @@ final class ProximityManager {
 
         let lockReading = ride?.data.telemetry.isLocked.displayed(connected: false)
             ?? .unavailable(reason: "Lock state unavailable")
-        var spotID = "autopark-\(Int(date.timeIntervalSince1970))"
+        var spotID = "autopark-\(UUID().uuidString)"
         var title = "Parked E3 Pro"
         var source: ParkingSource = .user
         var zoneRule: ParkingZoneRule = .unknown
@@ -129,6 +129,8 @@ final class ProximityManager {
             localPhotoFilename: nil,
             zoneRule: zoneRule
         )
+        lastPhotoError = nil
+        ride?.data.photo = nil
         lastAutoParkedSpot = item
         ride?.data.parking = item
         return item
@@ -143,12 +145,14 @@ final class ProximityManager {
     ) throws {
         lastPhotoError = nil
         do {
-            try repository.attachPhoto(data, filename: filename, to: rackID)
-            if ride?.data.parking?.id == rackID {
+            let current = ride?.data.parking
+            let coordinate = current?.id == rackID && rackID.hasPrefix("autopark-") ? current?.coordinate : nil
+            let savedID = try repository.attachPhoto(data, filename: filename, to: rackID, parkedAt: coordinate)
+            if current?.id == rackID {
+                ride?.data.parking?.id = savedID
                 ride?.data.parking?.localPhotoFilename = (filename as NSString).lastPathComponent
-            }
-            if let image = UIImage(data: data) {
-                ride?.data.photo = image
+                ride?.data.photo = UIImage(data: data)
+                lastAutoParkedSpot = ride?.data.parking
             }
         } catch {
             lastPhotoError = "Couldn't save rack photo."

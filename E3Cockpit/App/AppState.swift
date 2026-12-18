@@ -105,6 +105,10 @@ final class AppState {
         next.telemetry = telemetry
         ride.data = next
         if next.moving {
+            if next.parking != nil {
+                ride.data.parking = nil
+                ride.data.photo = nil
+            }
             activeDrawer = nil
             isPlannerPresented = false
             isCredentialImportPresented = false
@@ -116,6 +120,8 @@ final class AppState {
 
     func handleBLEDisconnected(at date: Date = .now, reason: String? = nil) {
         let wasConnected = isBLEConnected
+        let parked = ride.data.stopped || ride.data.telemetry.isScooterAwake.live == false
+        let location = parked && ride.showPosition ? ride.camera.live?.target : nil
         isBLEConnected = false
         lastBLEError = reason
         controlMessage = nil
@@ -130,7 +136,7 @@ final class AppState {
         ride.data.telemetry = Self.markStale(ride.data.telemetry, fallbackDate: date)
         ride.proximity.recordDisconnectAutoPark(
             wasConnected: wasConnected,
-            lastCoordinate: ride.camera.live?.target,
+            lastCoordinate: location,
             at: date,
             ride: ride
         )
