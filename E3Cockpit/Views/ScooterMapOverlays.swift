@@ -7,18 +7,29 @@ struct ExploreBubblePill: View {
     private typealias M = DesignSystem.Metrics
 
     @Binding var mode: ReachMode
-    let radiusMiles: Double?
+    let radiusMiles: ProvenancedValue<Double>
+    private var title: String {
+        switch mode {
+        case .roundTrip: "Round trip"
+        case .oneWay: "One way"
+        case .reserve: "Keep reserve"
+        }
+    }
     let metric: Bool
 
     var body: some View {
         Button {
-            mode = (mode == .roundTrip) ? .oneWay : .roundTrip
+            switch mode {
+            case .roundTrip: mode = .oneWay
+            case .oneWay: mode = .reserve
+            case .reserve: mode = .roundTrip
+            }
         } label: {
             HStack(spacing: S.xs) {
                 Image(systemName: mode == .roundTrip ? "arrow.uturn.left.circle.fill" : "arrow.up.right.circle.fill")
                     .foregroundStyle(P.powerDrawAccent)
-                Text(mode == .roundTrip ? "Round trip" : "One-Way")
-                if let radiusMiles, radiusMiles > 0 {
+                Text(title)
+                if let radiusMiles = radiusMiles.value, radiusMiles > 0 {
                     let dist = metric ? radiusMiles * 1.609344 : radiusMiles
                     Text("· ~\(dist, format: .number.precision(.fractionLength(1))) \(metric ? "km" : "mi")")
                         .foregroundStyle(P.textSecondary)
@@ -38,6 +49,7 @@ struct ScooterMapActionsOverlay: View {
     private typealias F = DesignSystem.Typography
     private typealias M = DesignSystem.Metrics
 
+    let compact: Bool
     let showBatteryHint: Bool
     let isAutoFollowing: Bool
     let onRecenter: () -> Void
@@ -46,6 +58,24 @@ struct ScooterMapActionsOverlay: View {
     let onCopilot: () -> Void
 
     var body: some View {
+        if compact {
+            HStack(spacing: S.sm) {
+                compactAction("Where to?", "magnifyingglass", onSearch)
+                compactAction("Trips", "list.number", onPlanner)
+                compactAction("Copilot", "waveform", onCopilot)
+                Spacer()
+                compactAction("Center on my location", "location.fill", onRecenter)
+            }
+        } else { standard }
+    }
+
+    private func compactAction(_ title: String, _ icon: String, _ perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            Image(systemName: icon).font(F.reading).gloveTapTarget().background(P.surface1, in: Circle())
+        }.accessibilityLabel(title)
+    }
+
+    private var standard: some View {
         VStack(alignment: .trailing, spacing: S.sm) {
             Button(action: onRecenter) {
                 HStack(spacing: S.xs) {

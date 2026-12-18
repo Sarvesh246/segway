@@ -31,21 +31,16 @@ struct DestinationSearch: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: S.md) {
-                if selected.isEmpty { search } else { preview }
-                if loading { ProgressView(selected.isEmpty ? "Searching…" : "Finding cycling directions…") }
-                if let message {
-                    Text(message).foregroundStyle(P.caution)
-                    Button("Try again") { retry += 1 }.gloveTapTarget()
-                    if let stop = selected.first {
-                        Button("Cycling directions in Apple Maps") {
-                            let target = item(stop.coordinate)
-                            target.name = stop.title
-                            target.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeCycling])
-                        }.gloveTapTarget().disabled(ride.data.moving)
+                if selected.isEmpty {
+                    search
+                    requestStatus
+                } else {
+                    ScrollView {
+                        VStack(spacing: S.md) { preview; requestStatus }
                     }
                 }
-                Spacer(minLength: 0)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .padding(S.lg).background(P.canvas).monospacedDigit()
             .navigationTitle(selected.first?.title ?? "Where to?")
             .navigationBarTitleDisplayMode(.inline)
@@ -66,7 +61,7 @@ struct DestinationSearch: View {
             focused = selected.isEmpty
         }
         .onChange(of: ride.showPosition) { _, available in
-            if available && !selected.isEmpty && !loading { retry += 1 }
+            if available && !selected.isEmpty && stages.isEmpty && !loading { retry += 1 }
         }
         .task(id: "\(query)|\(selected.first?.id.uuidString ?? "")|\(includeReturn)|\(retry)") {
             await refresh()
@@ -102,17 +97,35 @@ struct DestinationSearch: View {
         }
     }
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    @ViewBuilder private var requestStatus: some View {
+        if loading { ProgressView(selected.isEmpty ? "Searching…" : "Finding cycling directions…") }
+        if let message {
+            Text(message).foregroundStyle(P.caution)
+            Button("Try again") { retry += 1 }.gloveTapTarget()
+            if let stop = selected.first {
+                Button("Cycling directions in Apple Maps") {
+                    let target = item(stop.coordinate)
+                    target.name = stop.title
+                    target.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeCycling])
+                }.gloveTapTarget().disabled(ride.data.moving)
+            }
+        }
+    }
+
     @ViewBuilder private var preview: some View {
         Toggle("Include the ride back", isOn: $includeReturn)
         if !stages.isEmpty, let origin {
             RoutePreviewMap(origin: origin, stages: stages)
-                .frame(minHeight: DesignSystem.Dashboard.mapHeight)
+                .frame(height: DesignSystem.Dashboard.scooterHeight)
                 .clipShape(RoundedRectangle(cornerRadius: DesignSystem.Metrics.cardRadius))
             let miles = TripEngine.estimate(stages.reduce(0) { $0 + $1.ride.miles })
             let minutes = TripEngine.estimate(stages.reduce(0) { $0 + $1.ride.seconds } / 60)
             let solution = previewSolution(origin: origin, stages: stages)
             let arrival = solution.card.plan.visits.last?.remainingSoCPercent ?? .unavailable(reason: "Battery unavailable")
-            HStack {
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: S.sm)) : AnyLayout(HStackLayout())
+            layout {
                 TelemetryReadout(reading: miles) {
                     Text("\(metric ? $0 * 1.609344 : $0, format: .number.precision(.fractionLength(1))) \(metric ? "km" : "mi")")
                 }

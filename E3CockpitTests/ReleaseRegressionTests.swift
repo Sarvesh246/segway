@@ -70,6 +70,8 @@ final class ReleaseRegressionTests: XCTestCase {
         mapPreview.guidanceID = UUID() // Simulate the route owning location updates.
         mapPreview.camera = .measured(.init(target: .init(latitude: 30.6151563, longitude: -96.3428973)), at: .now)
         try await render(ScooterMapView(ride: mapPreview).modelContainer(store), phone, "Campus")
+        try await render(ScooterMapView(ride: mapPreview).modelContainer(store),
+                         CGSize(width: 760, height: 320), "OverviewLandscape")
         try await render(DestinationSearch(ride: mapPreview), phone, "Search")
         let origin = try XCTUnwrap(mapPreview.riderPosition)
         let corner = origin.offset(meters: 350, bearingDegrees: 0)

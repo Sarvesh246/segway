@@ -9,6 +9,8 @@ final class TripLocationTests: XCTestCase {
                        horizontalAccuracy: accuracy, verticalAccuracy: 10, timestamp: .now.addingTimeInterval(-age))
         }
         XCTAssertTrue(TripLocation.valid(fix(8, 2)))
+        XCTAssertTrue(TripLocation.validForTracking(fix(25, 2)))
+        XCTAssertFalse(TripLocation.validForTracking(fix(26, 2)))
         XCTAssertFalse(TripLocation.valid(fix(8, 60)))
         XCTAssertFalse(TripLocation.valid(fix(100, 2)))
         XCTAssertFalse(TripLocation.valid(fix(-1, 2)))

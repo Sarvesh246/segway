@@ -161,7 +161,11 @@ struct MapPreferences: View {
                 Text("Apple Maps").tag(MapProvider.apple)
                 Text("Google Maps").tag(MapProvider.google)
             }
-            if maps.provider == .google && maps.hasSavedKey {
+            if maps.provider == .google && !maps.usesGoogle {
+                Text(maps.needsRestartForNewKey ? "Using Apple Maps until you restart the app." :
+                    "Using Apple Maps until you add a Google Maps key in Settings.").drawerNote()
+            }
+            if maps.usesGoogle {
                 Toggle("Search along route", isOn: $corridor)
             }
         }.drawerRows()

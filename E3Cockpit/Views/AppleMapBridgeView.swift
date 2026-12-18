@@ -167,7 +167,7 @@ struct AppleMapBridgeView: UIViewRepresentable {
             c.userPanned = false
         }
         let autoFollow = cameraController?.isAutoFollowing ?? !c.userPanned
-        if camera.target.isValid, c.camera == nil || recentered || (tracking && autoFollow && c.camera != camera) {
+        if camera.shouldMove(from: c.camera, recentered: recentered, tracking: tracking, following: autoFollow) {
             let mkCam = MKMapCamera(
                 lookingAtCenter: camera.target.mapPoint,
                 fromDistance: camera.appleDistance ?? RideMap.distance(for: camera.zoom),

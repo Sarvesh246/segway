@@ -43,7 +43,9 @@ struct ScooterMapView: View {
         snapshot.options.filter { $0.candidate.stop.coordinate.isValid && ($0.isRack ? racks : corridor && useGoogle) }
     }
     private var exploreBubble: ExploreBubbleBuilder.Bubble? {
-        guard range && ride.showPosition else { return nil }
+        guard range, ride.showPosition, ride.data.connected,
+              ride.data.telemetry.stateOfChargePercent.live != nil,
+              ride.data.telemetry.isScooterAwake.live != false else { return nil }
         return ExploreBubbleBuilder.build(
             origin: ride.camera.live?.target ?? ride.trackingCamera.target,
             bands: snapshot.bands,
@@ -75,7 +77,7 @@ struct ScooterMapView: View {
                 map.id(reload).ignoresSafeArea()
                 if !ride.data.moving {
                     VStack(spacing: S.sm) {
-                        toolbar
+                        toolbar(compact: geometry.size.width > geometry.size.height)
                         if corridor && useGoogle {
                             DetourCategoryBar(selected: $detourCategory, isLoading: searchingDetours,
                                               error: host.lastDetourError) { category in
@@ -100,7 +102,7 @@ struct ScooterMapView: View {
                                 .frame(maxHeight: geometry.size.height * DesignSystem.MapStyle.cardFraction,
                                        alignment: .bottom)
                             } else {
-                                actions
+                                actions(compact: geometry.size.width > geometry.size.height)
                             }
                         }
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { inset = $0 }
@@ -171,26 +173,30 @@ struct ScooterMapView: View {
                             }, useGoogle: useGoogle)
     }
 
-    private var toolbar: some View {
+    private func toolbar(compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: S.xs) {
             HStack {
                 Button { dismiss() } label: {
                     Image(systemName: "xmark").gloveTapTarget().background(P.surface1, in: Circle())
                 }.accessibilityLabel("Close map")
+                if compact, let bubble = exploreBubble {
+                    ExploreBubblePill(mode: $mode, radiusMiles: bubble.radiusMiles, metric: metric)
+                }
                 Spacer()
                 Button { preferences = true } label: {
                     Label("Map settings", systemImage: "slider.horizontal.3")
                         .padding(.horizontal, S.lg).gloveTapTarget().background(P.surface1, in: Capsule())
                 }
             }
-            if let bubble = exploreBubble {
-                ExploreBubblePill(mode: $mode, radiusMiles: bubble.radiusMiles.value, metric: metric)
+            if !compact, let bubble = exploreBubble {
+                ExploreBubblePill(mode: $mode, radiusMiles: bubble.radiusMiles, metric: metric)
             }
         }
     }
 
-    private var actions: some View {
+    private func actions(compact: Bool) -> some View {
         ScooterMapActionsOverlay(
+            compact: compact,
             showBatteryHint: range && ride.data.telemetry.stateOfChargePercent.live == nil,
             isAutoFollowing: liveSession.overview.isAutoFollowing,
             onRecenter: { liveSession.recenter(ride: ride) },

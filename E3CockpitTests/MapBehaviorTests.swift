@@ -1,4 +1,5 @@
 import MapKit
+import UIKit
 import XCTest
 @testable import E3Cockpit
 
@@ -40,6 +41,34 @@ final class MapBehaviorTests: XCTestCase {
         bridge.updateRider(ride.riderPosition, on: map)
         XCTAssertNil(bridge.rider)
         XCTAssertTrue(map.annotations.isEmpty)
+    }
+
+    func testCameraFollowsUntilPanAndRecenterOverridesAnUnchangedFix() {
+        let previous = GoogleMapBridgeView.Camera(target: start)
+        let next = GoogleMapBridgeView.Camera(target: start.offset(meters: 40, bearingDegrees: 180))
+        let controller = NavigationCameraController()
+        XCTAssertTrue(previous.shouldMove(from: nil, recentered: false, tracking: false, following: false))
+        XCTAssertTrue(next.shouldMove(from: previous, recentered: false, tracking: true, following: true))
+        XCTAssertFalse(next.shouldMove(from: previous, recentered: false, tracking: false, following: true))
+
+        let map = MKMapView()
+        let coordinator = AppleMapBridgeView.Coordinator()
+        coordinator.cameraController = controller
+        let content = UIView()
+        map.addSubview(content)
+        content.addGestureRecognizer(ActivePan())
+        coordinator.programmaticChange = true
+        coordinator.mapView(map, regionWillChangeAnimated: true)
+        XCTAssertTrue(controller.isAutoFollowing)
+        coordinator.programmaticChange = false
+        coordinator.mapView(map, regionWillChangeAnimated: false)
+        XCTAssertFalse(controller.isAutoFollowing)
+        XCTAssertFalse(next.shouldMove(from: previous, recentered: false, tracking: true,
+                                       following: controller.isAutoFollowing))
+        controller.recenter()
+        XCTAssertTrue(previous.shouldMove(from: previous, recentered: true, tracking: true,
+                                          following: controller.isAutoFollowing))
+        XCTAssertFalse(previous.shouldMove(from: previous, recentered: false, tracking: true, following: true))
     }
 
     func testHeadingWrapDoesNotSpinAndBadCourseDoesNotMoveCamera() {
@@ -94,5 +123,12 @@ final class MapBehaviorTests: XCTestCase {
         XCTAssertEqual(ride.stop?.leg.distanceMiles.value, 0)
         ride.navigate?(.end)
         XCTAssertNil(fixture.update)
+    }
+}
+
+private final class ActivePan: UIPanGestureRecognizer {
+    override var state: UIGestureRecognizer.State {
+        get { .changed }
+        set {}
     }
 }

@@ -13,6 +13,10 @@ struct GoogleMapBridgeView: UIViewRepresentable {
         var zoom: Float = 17
         var tilt: Double = 50
         var appleDistance: Double? = nil
+
+        func shouldMove(from previous: Self?, recentered: Bool, tracking: Bool, following: Bool) -> Bool {
+            target.isValid && (previous == nil || recentered || (tracking && following && previous != self))
+        }
     }
 
     struct Segment: Equatable {
@@ -161,7 +165,7 @@ struct GoogleMapBridgeView: UIViewRepresentable {
         let recentered = state.recenter != recenter
         if recentered { state.userPanned = false }
         let autoFollow = cameraController?.isAutoFollowing ?? !state.userPanned
-        if camera.target.isValid, state.camera == nil || recentered || (tracking && autoFollow && state.camera != camera) {
+        if camera.shouldMove(from: state.camera, recentered: recentered, tracking: tracking, following: autoFollow) {
             state.recenter = recenter
             let position = GMSCameraPosition(
                 target: camera.target.location, zoom: camera.zoom,

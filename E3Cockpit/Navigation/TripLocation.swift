@@ -48,7 +48,7 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
         switch manager.authorizationStatus {
         case .authorizedAlways, .authorizedWhenInUse:
             if let update {
-                if let fix = manager.location, Self.valid(fix) {
+                if let fix = manager.location, Self.validForTracking(fix) {
                     lastDelivered = fix.timestamp
                     update(point(fix), fix.timestamp, fix.course, fix.horizontalAccuracy)
                     expire(after: fix.timestamp)
@@ -86,6 +86,10 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
         abs(fix.timestamp.timeIntervalSinceNow) < 30 && CLLocationCoordinate2DIsValid(fix.coordinate)
     }
 
+    static func validForTracking(_ fix: CLLocation) -> Bool {
+        valid(fix) && fix.horizontalAccuracy <= LiveTripTracker.maxHorizontalAccuracyMeters
+    }
+
     private func point(_ fix: CLLocation) -> GeoCoordinate {
         .init(latitude: fix.coordinate.latitude, longitude: fix.coordinate.longitude)
     }
@@ -98,6 +102,7 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
         timeout?.cancel()
         pending?.resume(returning: here)
         pending = nil
+        guard Self.validForTracking(fix) else { return }
         update?(here, fix.timestamp, fix.course, fix.horizontalAccuracy)
         expire(after: fix.timestamp)
     }
