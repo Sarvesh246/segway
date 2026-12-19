@@ -32,11 +32,11 @@ struct NavigationAudioSettingsCard: View {
         switch personalVoiceStatus {
         case .authorized:
             let hasVoice = voices.contains { $0.isPersonalVoice }
-            return hasVoice ? "Personal Voice ready" : "Allowed — create one in iOS Settings"
+            return hasVoice ? "Ready to use" : "Create one in iOS Settings → Accessibility"
         case .denied:
-            return "Personal Voice denied in iOS Settings"
+            return "Turned off in iOS Settings"
         case .unsupported:
-            return "Personal Voice unavailable on this device"
+            return "Not available on this iPhone"
         case .notDetermined:
             return "Use your own iOS Personal Voice"
         @unknown default:
@@ -47,99 +47,80 @@ struct NavigationAudioSettingsCard: View {
     private var selectedVoiceLabel: String {
         if voiceID.isEmpty { return "Best available" }
         if let match = voices.first(where: { $0.id == voiceID }) {
-            return "\(match.name) (\(match.qualityLabel))"
+            return match.name.contains(match.qualityLabel) ? match.name : "\(match.name) · \(match.qualityLabel)"
         }
         return "Best available"
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: S.md) {
-            Label("Spoken Navigation", systemImage: mode.icon).font(F.reading)
-            Picker("Voice guidance", selection: $modeRaw) {
-                ForEach(VoiceGuidanceMode.allCases, id: \.rawValue) { item in
-                    Text(item.label).tag(item.rawValue)
+        SettingsSection("Voice", footer: footer) {
+            SettingsChoice {
+                Picker("Voice guidance", selection: $modeRaw) {
+                    ForEach(VoiceGuidanceMode.allCases, id: \.rawValue) { item in
+                        Text(item.label).tag(item.rawValue)
+                    }
                 }
             }
-            .pickerStyle(.segmented)
-
             if mode != .muted {
-                Toggle("Lower music during directions", isOn: $duckOtherAudio).tint(P.regen)
                 if !voices.isEmpty {
                     NavigationLink {
-                        NavigationVoicePickerView(
-                            voices: voices,
-                            selectedVoiceID: $voiceID,
-                            onRefresh: refreshVoices
-                        )
+                        NavigationVoicePickerView(voices: voices, selectedVoiceID: $voiceID, onRefresh: refreshVoices)
                     } label: {
-                        HStack {
-                            Text("Voice")
-                                .foregroundStyle(P.textPrimary)
-                            Spacer()
-                            Text(selectedVoiceLabel)
-                                .foregroundStyle(P.textSecondary)
-                                .lineLimit(1)
+                        SettingsRow("person.wave.2", "Voice", subtitle: selectedVoiceLabel) {
                             Image(systemName: "chevron.right")
-                                .font(F.pill)
-                                .foregroundStyle(P.textTertiary)
+                                .font(SettingsStyle.detail).foregroundStyle(P.textTertiary)
                         }
-                        .gloveTapTarget()
-                        .padding(.horizontal, S.md)
-                        .background(P.surface2.opacity(0.6), in: RoundedRectangle(cornerRadius: M.controlRadius, style: .continuous))
+                        .contentShape(Rectangle())
                     }
-                }
-                if !hasHighQualityVoice {
-                    Label(
-                        "Only robotic Standard voices are installed. Download a Premium voice (like Ava or Zoe) in iOS Settings → Accessibility → Spoken Content → Voices for free, unlimited offline speech.",
-                        systemImage: "waveform.badge.exclamationmark"
-                    )
-                    .font(F.pill)
-                    .foregroundStyle(P.caution)
                 }
                 VStack(alignment: .leading, spacing: S.xs) {
-                    Text("Speech speed").font(F.pill).foregroundStyle(P.textSecondary)
-                    Slider(value: $speechRate, in: 0.38...0.62, step: 0.02)
-                        .tint(P.powerDrawAccent)
-                }
-                HStack {
-                    Label(personalVoiceSummary, systemImage: "person.wave.2")
-                        .font(F.pill)
-                        .foregroundStyle(personalVoiceStatus == .authorized ? P.regen : P.textSecondary)
-                    Spacer()
-                    if personalVoiceStatus == .notDetermined {
-                        Button(requestingPersonalVoice ? "Asking…" : "Enable") {
-                            requestingPersonalVoice = true
-                            Task {
-                                let status = await NavigationVoiceCatalog.requestPersonalVoiceAuthorization()
-                                personalVoiceStatus = status
-                                requestingPersonalVoice = false
-                                refreshVoices()
-                            }
-                        }
-                        .font(F.pill)
-                        .foregroundStyle(P.powerDrawAccent)
-                        .disabled(requestingPersonalVoice)
+                    Text("Speaking speed").font(SettingsStyle.title)
+                    Slider(value: $speechRate, in: 0.38...0.62, step: 0.02) {
+                        Text("Speaking speed")
+                    } minimumValueLabel: {
+                        Image(systemName: "tortoise").foregroundStyle(P.textSecondary)
+                    } maximumValueLabel: {
+                        Image(systemName: "hare").foregroundStyle(P.textSecondary)
                     }
+                    .tint(P.powerDrawAccent)
                 }
-                Button {
-                    onPreview()
-                } label: {
-                    Label("Test voice", systemImage: "play.circle")
-                        .frame(maxWidth: .infinity).gloveTapTarget()
-                        .foregroundStyle(P.powerDrawAccent)
-                        .background(P.surface2, in: M.capsule)
+                SettingsToggle(icon: "music.note", title: "Lower music", subtitle: "While directions play",
+                               isOn: $duckOtherAudio)
+                if personalVoiceStatus == .notDetermined {
+                    SettingsAction(icon: "waveform.and.mic",
+                                   title: requestingPersonalVoice ? "Asking…" : "Use my Personal Voice",
+                                   chevron: false) { enablePersonalVoice() }
+                        .disabled(requestingPersonalVoice)
+                } else {
+                    SettingsRow("waveform.and.mic", "Personal Voice", subtitle: personalVoiceSummary) { EmptyView() }
                 }
-                Text("Best free unlimited option: on-device Premium voices or Personal Voice (no API limits, works offline). Street abbreviations like Dr and Ave are expanded automatically when spoken.")
-                    .font(F.pill).foregroundStyle(P.textSecondary)
+                SettingsAction(icon: "play.circle", title: "Test voice", tint: P.powerDrawAccent,
+                               chevron: false) { onPreview() }
             }
         }
-        .cockpitCard()
         .onAppear {
             if voices.isEmpty { refreshVoices() }
         }
         .onChange(of: phase) { _, value in
             // Voices downloaded in iOS Settings appear on return.
             if value == .active { refreshVoices() }
+        }
+    }
+
+    private var footer: String? {
+        if mode == .muted { return "Directions stay on screen without sound." }
+        if !hasHighQualityVoice {
+            return "Only basic voices are installed. For a natural one, download a Premium voice in iOS Settings → Accessibility → Spoken Content → Voices. It’s free and works offline."
+        }
+        return nil
+    }
+
+    private func enablePersonalVoice() {
+        requestingPersonalVoice = true
+        Task {
+            personalVoiceStatus = await NavigationVoiceCatalog.requestPersonalVoiceAuthorization()
+            requestingPersonalVoice = false
+            refreshVoices()
         }
     }
 }

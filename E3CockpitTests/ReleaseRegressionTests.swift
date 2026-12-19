@@ -65,6 +65,9 @@ final class ReleaseRegressionTests: XCTestCase {
         try await render(ControlsPresetsSheet(ride: ride), phone, "Controls")
         try await render(ControlsPresetsSheet(ride: ride).environment(\.colorScheme, .light), phone, "Controls-Light")
         try await render(SettingsSheet(appState: AppState()), phone, "Settings")
+        try await render(SettingsSheet(appState: AppState()), CGSize(width: 390, height: 2400), "SettingsFull")
+        try await render(RegisterLabView(appState: AppState()), CGSize(width: 390, height: 1100), "Lab")
+        try await render(SettingsSheet(appState: AppState()), CGSize(width: 320, height: 548), "SettingsSmall")
         try await render(ScooterMapView(ride: ride).modelContainer(store), phone, "Map")
         let mapPreview = CockpitRide()
         mapPreview.guidanceID = UUID() // Simulate the route owning location updates.

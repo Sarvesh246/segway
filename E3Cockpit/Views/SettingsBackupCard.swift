@@ -3,10 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SettingsBackupCard: View {
-    private typealias P = DesignSystem.Palette
-    private typealias F = DesignSystem.Typography
     private typealias S = DesignSystem.Spacing
-    private typealias M = DesignSystem.Metrics
 
     var onRestored: () -> Void = {}
 
@@ -21,18 +18,15 @@ struct SettingsBackupCard: View {
     @State private var isError = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: S.md) {
-            Label("Backup & Restore", systemImage: "externaldrive.badge.timemachine")
-                .font(F.reading)
-            Text("Export learned baselines, battery history, rides, and custom racks before re-signing.")
-                .drawerNote()
-            Picker("Import mode", selection: $importMode) {
-                ForEach(BackupImportMode.allCases, id: \.self) { mode in
-                    Text(mode.rawValue).tag(mode)
+        SettingsSection("Data", footer: statusMessage
+            ?? "Back up rides, battery history, learned habits and racks before re-signing the app.") {
+            SettingsChoice("When importing") {
+                Picker("Import mode", selection: $importMode) {
+                    ForEach(BackupImportMode.allCases, id: \.self) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
                 }
             }
-            .pickerStyle(.segmented)
-
             HStack(spacing: S.sm) {
                 Button {
                     do {
@@ -46,31 +40,15 @@ struct SettingsBackupCard: View {
                         isError = true
                     }
                 } label: {
-                    Label("Export JSON", systemImage: "square.and.arrow.up")
-                        .frame(maxWidth: .infinity)
-                        .gloveTapTarget()
-                        .foregroundStyle(P.canvas)
-                        .background(P.powerDraw, in: M.capsule)
+                    SettingsButtonLabel(title: "Export", icon: "square.and.arrow.up", kind: .primary)
                 }
-                Button {
-                    showImporter = true
-                } label: {
-                    Label("Import JSON", systemImage: "square.and.arrow.down")
-                        .frame(maxWidth: .infinity)
-                        .gloveTapTarget()
-                        .foregroundStyle(P.textPrimary)
-                        .background(P.surface2, in: M.capsule)
+                Button { showImporter = true } label: {
+                    SettingsButtonLabel(title: "Import", icon: "square.and.arrow.down")
                 }
                 .disabled(working)
             }
-
-            if let statusMessage {
-                Text(statusMessage)
-                    .font(F.pill)
-                    .foregroundStyle(isError ? P.caution : P.regen)
-            }
+            .padding(.vertical, S.xs)
         }
-        .cockpitCard()
         .fileExporter(
             isPresented: $showExporter,
             document: exportDocument ?? BackupJSONDocument(),

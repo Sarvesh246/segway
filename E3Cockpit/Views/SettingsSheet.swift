@@ -2,87 +2,77 @@ import SwiftUI
 
 struct SettingsSheet: View {
     private typealias P = DesignSystem.Palette
-    private typealias F = DesignSystem.Typography
     private typealias S = DesignSystem.Spacing
-    private typealias M = DesignSystem.Metrics
 
     @Bindable var appState: AppState
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
-    @AppStorage("ble.autoConnect") private var autoConnect = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("controls.metric") private var metric = false
     @AppStorage("home.left") private var left = true
     @AppStorage("home.right") private var right = true
     @AppStorage("cockpit.awake") private var keepAwake = true
     @AppStorage("home.motion") private var motion = true
     @State private var showImport = false
-    @State private var showDeveloper = false
-
     @State private var hasPairing = false
 
     private func refreshPairing() {
         hasPairing = (try? KeychainCredentialStore.shared.loadBLEPairing()) != nil
     }
 
+    private static let jumps: [(id: String, title: String, icon: String)] = [
+        ("connection", "Connection", "antenna.radiowaves.left.and.right"),
+        ("copilot", "Copilot", "waveform"),
+        ("maps", "Maps", "map"),
+        ("voice", "Voice", "speaker.wave.2"),
+        ("riding", "Riding", "speedometer"),
+        ("data", "Data", "externaldrive")
+    ]
+
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: S.lg) {
-                        QuickJumpStrip(items: [
-                            ("connection", "Connection", "antenna.radiowaves.left.and.right"),
-                            ("maps", "Maps", "map"),
-                            ("copilot", "Copilot", "waveform"),
-                            ("voice", "Voice", "speaker.wave.2"),
-                            ("gestures", "Cockpit", "speedometer"),
-                            ("layers", "Map Layers", "slider.horizontal.3")
-                        ]) { id in
-                            withAnimation { proxy.scrollTo(id, anchor: .top) }
-                        }
-                        .padding(.horizontal, -S.lg)
-
-                        SettingsConnectionCard(
-                            appState: appState,
-                            autoConnect: $autoConnect,
-                            showImport: $showImport,
-                            hasPairing: hasPairing
-                        )
-                        .id("connection")
-
-                        MapsSetupCard()
-                            .id("maps")
-
-                        SettingsIntegrationsCard()
-                            .id("copilot")
-
+                    VStack(alignment: .leading, spacing: S.xl) {
+                        SettingsConnectionCard(appState: appState, showImport: $showImport, hasPairing: hasPairing)
+                            .id("connection")
+                        SettingsIntegrationsCard().id("copilot")
+                        MapsSetupCard().id("maps")
                         NavigationAudioSettingsCard {
                             appState.ride.speechCoordinator.previewVoice()
                         }
                         .id("voice")
-
-                        cockpitAndGesturesCard
-                            .id("gestures")
-
-                        mapLayersCard
-                            .id("layers")
-
+                        riding.id("riding")
                         SettingsBackupCard {
                             appState.ride.refreshEnergyProfile(in: context)
                         }
-
-                        developerSection
+                        .id("data")
+                        AdvancedDiagnosticsCard(appState: appState)
                     }
-                    .padding(S.lg)
+                    .padding(.horizontal, S.lg).padding(.top, S.sm).padding(.bottom, S.xxl)
                 }
                 .scrollIndicators(.hidden)
+                .scrollDismissesKeyboard(.interactively)
+                // Pinned, so any section is one tap away from anywhere.
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    QuickJumpStrip(items: Self.jumps) { id in
+                        withAnimation(reduceMotion ? nil : DesignSystem.Motion.navigation) {
+                            proxy.scrollTo(id, anchor: .top)
+                        }
+                    }
+                    .padding(.bottom, S.xs)
+                    .background(P.canvas)
+                }
             }
             .background(P.canvas.ignoresSafeArea())
             .foregroundStyle(P.textPrimary)
-            .font(F.detail)
+            .font(SettingsStyle.title)
             .monospacedDigit()
             .buttonStyle(.cockpitPress)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(P.canvas, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }
@@ -93,7 +83,6 @@ struct SettingsSheet: View {
         .tint(P.powerDrawAccent)
         .onAppear { refreshPairing() }
         .onChange(of: showImport) { _, _ in refreshPairing() }
-        .animation(DesignSystem.Motion.snappy, value: showDeveloper)
         .sheet(isPresented: Binding(
             get: { appState.bleManager.showingChoices }, set: { appState.bleManager.showingChoices = $0 }
         )) {
@@ -107,78 +96,22 @@ struct SettingsSheet: View {
         }
     }
 
-    private var cockpitAndGesturesCard: some View {
-        VStack(alignment: .leading, spacing: S.md) {
-            Label("Cockpit & Gestures", systemImage: "speedometer").font(F.reading)
-            Toggle("Keep screen awake", isOn: $keepAwake).tint(P.regen)
-            Picker("Distance and speed", selection: $metric) {
-                Text("Miles (mph)").tag(false)
-                Text("Kilometers (km/h)").tag(true)
-            }
-            .pickerStyle(.segmented)
-            Toggle("Swipe from left for Cockpit", isOn: $left).tint(P.regen)
-            Toggle("Swipe from right for Maps", isOn: $right).tint(P.regen)
-            Toggle("Animate transitions", isOn: $motion).tint(P.regen)
-        }
-        .cockpitCard()
-    }
-
-    private var mapLayersCard: some View {
-        VStack(alignment: .leading, spacing: S.md) {
-            Label("Map Layers & Range", systemImage: "slider.horizontal.3").font(F.reading)
-            MapLayerToggles()
-        }
-        .cockpitCard()
-    }
-
-    private var developerSection: some View {
-        VStack(alignment: .leading, spacing: S.md) {
-            DisclosureGroup(isExpanded: $showDeveloper) {
-                VStack(alignment: .leading, spacing: S.md) {
-                    Button {
-                        appState.activeDrawer = .developer
-                    } label: {
-                        HStack {
-                            Label("Register Lab", systemImage: "chevron.left.forwardslash.chevron.right")
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(P.textSecondary)
-                        }
-                        .gloveTapTarget()
-                        .padding(.horizontal, S.md)
-                        .background(P.surface2.opacity(0.6), in: RoundedRectangle(cornerRadius: M.controlRadius, style: .continuous))
-                    }
-                    AdvancedDiagnosticsCard(appState: appState)
+    private var riding: some View {
+        SettingsSection("Riding") {
+            SettingsChoice("Units") {
+                Picker("Distance and speed", selection: $metric) {
+                    Text("Miles").tag(false)
+                    Text("Kilometers").tag(true)
                 }
-                .padding(.top, S.sm)
-            } label: {
-                Label("Developer", systemImage: "wrench.and.screwdriver")
-                    .font(F.detail.bold())
-                    .foregroundStyle(P.textSecondary)
             }
-            .tint(P.textSecondary)
+            SettingsToggle(icon: "sun.max", title: "Keep screen awake", subtitle: "While Cockpit is open",
+                           isOn: $keepAwake)
+            SettingsToggle(icon: "arrow.right.to.line", title: "Swipe from left", subtitle: "Opens Cockpit",
+                           isOn: $left)
+            SettingsToggle(icon: "arrow.left.to.line", title: "Swipe from right", subtitle: "Opens Maps",
+                           isOn: $right)
+            SettingsToggle(icon: "wand.and.stars", title: "Animate transitions", isOn: $motion)
         }
-        .cockpitCard()
-    }
-}
-
-private struct MapLayerToggles: View {
-    @AppStorage("maps.mode") private var mode = ReachMode.roundTrip
-    @AppStorage("maps.range") private var range = true
-    @AppStorage("maps.racks") private var racks = true
-    @AppStorage("maps.return") private var includeReturn = false
-
-    var body: some View {
-        Toggle("Include the ride back", isOn: $includeReturn).tint(DesignSystem.Palette.regen)
-        Toggle("Show riding range", isOn: $range).tint(DesignSystem.Palette.regen)
-        if range {
-            Picker("Range mode", selection: $mode) {
-                Text("Round trip").tag(ReachMode.roundTrip)
-                Text("One way").tag(ReachMode.oneWay)
-                Text("Keep reserve").tag(ReachMode.reserve)
-            }
-            .pickerStyle(.segmented)
-        }
-        Toggle("Bike racks", isOn: $racks).tint(DesignSystem.Palette.regen)
     }
 }
 

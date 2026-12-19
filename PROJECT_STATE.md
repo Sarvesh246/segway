@@ -1,6 +1,6 @@
 # E3Cockpit project state
 
-**Updated 2026-12-18 · Segway + 1.4.1 (16)**
+**Updated 2026-12-18 · Segway + 1.5.0 (17)**
 
 ## Release
 - One iOS 26 app, com.e3cockpit.app, Swift 6, existing Keychain services and SwiftData schema.
@@ -58,6 +58,9 @@
 - Unreleased after 1.4.1: Copilot carries an E3 Pro guide (`ScooterKnowledge`, sourced from Segway's manual,
   spec page, the E2 Pro self-test codes and a parts seller's E3 list) and tutor-style rules for faults and
   how-it-works questions. Pushed with [skip ci], so not compile-checked.
+
+- 1.5.0: Settings, Developer and Register Lab rebuilt on `SettingsKit` (grouped rows, pinned jump pills).
+  Proximity unlock sits under Connection; Google Maps setup was removed from Register Lab.
 
 ## Maps and history
 - Spoken turn-by-turn navigation (`NavigationAnnouncementCoordinator`, `ManeuverAnnouncementPolicy`,

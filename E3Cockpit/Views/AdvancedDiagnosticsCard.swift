@@ -1,10 +1,9 @@
 import SwiftUI
 
+/// The developer corner: connection facts on demand and the way into Register Lab.
 struct AdvancedDiagnosticsCard: View {
     private typealias P = DesignSystem.Palette
-    private typealias F = DesignSystem.Typography
     private typealias S = DesignSystem.Spacing
-    private typealias M = DesignSystem.Metrics
 
     let appState: AppState
     @State private var expanded = false
@@ -12,67 +11,60 @@ struct AdvancedDiagnosticsCard: View {
     @State private var exportReport = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: S.md) {
-            Button {
-                withAnimation { expanded.toggle() }
+        SettingsSection("Developer") {
+            SettingsAction(icon: "stethoscope", title: "Connection diagnostics",
+                           value: expanded ? "Hide" : "Show", chevron: false) {
+                expanded.toggle()
                 if expanded { refresh() }
-            } label: {
-                HStack {
-                    Label("Advanced Diagnostics", systemImage: "stethoscope").font(F.reading)
-                    Spacer()
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                        .foregroundStyle(P.textSecondary)
-                }
-                .gloveTapTarget()
             }
-
-            if expanded {
-                VStack(alignment: .leading, spacing: S.xs) {
-                    row("BLE Phase", snapshot.phase.rawValue)
-                    row("Disconnect Origin", snapshot.disconnectOrigin)
-                    row("RSSI", snapshot.rssiDBm.map { "\($0) dBm" } ?? "Unavailable")
-                    row("RTT", snapshot.rttMs.map { String(format: "%.0f ms", $0) } ?? "Unavailable")
-                    row("Consecutive Timeouts", "\(snapshot.consecutiveTimeouts)")
-                    row("Reconnects", "\(snapshot.reconnectCount)")
-                    row("Power State", snapshot.lastPowerState)
-                    row("Last Mode Read", snapshot.lastModeRead)
-                    row("Last Command", "\(snapshot.lastCommandCategory) → \(snapshot.lastCommandOutcome)")
-                    row("Map Tiles", MapsState.shared.tileStatus.rawValue)
-                    row("Bundle ID", MapsState.installedBundleID)
-                }
-                .font(F.pill)
-
-                HStack(spacing: S.sm) {
-                    Button("Refresh") { refresh() }
-                        .foregroundStyle(P.powerDrawAccent).gloveTapTarget()
-                    ShareLink(item: exportReport) {
-                        Label("Export", systemImage: "square.and.arrow.up")
-                            .foregroundStyle(P.powerDrawAccent).gloveTapTarget()
-                    }
-                    Spacer()
-                    Button("Clear") {
-                        BLEDiagnosticStore.shared.clear()
-                        refresh()
-                    }
-                    .foregroundStyle(P.caution).gloveTapTarget()
-                }
+            if expanded { details }
+            SettingsAction(icon: "chevron.left.forwardslash.chevron.right", title: "Register Lab") {
+                appState.activeDrawer = .developer
             }
         }
-        .cockpitCard()
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: S.sm) {
+            row("Phase", snapshot.phase.rawValue)
+            row("Disconnected by", snapshot.disconnectOrigin)
+            row("Signal", snapshot.rssiDBm.map { "\($0) dBm" } ?? "Unavailable")
+            row("Round trip", snapshot.rttMs.map { String(format: "%.0f ms", $0) } ?? "Unavailable")
+            row("Timeouts in a row", "\(snapshot.consecutiveTimeouts)")
+            row("Reconnects", "\(snapshot.reconnectCount)")
+            row("Power state", snapshot.lastPowerState)
+            row("Last mode read", snapshot.lastModeRead)
+            row("Last command", "\(snapshot.lastCommandCategory) → \(snapshot.lastCommandOutcome)")
+            row("Map tiles", MapsState.shared.tileStatus.rawValue)
+            row("Bundle ID", MapsState.installedBundleID)
+            HStack(spacing: S.sm) {
+                Button { refresh() } label: { SettingsButtonLabel(title: "Refresh") }
+                ShareLink(item: exportReport) { SettingsButtonLabel(title: "Export") }
+                Button {
+                    BLEDiagnosticStore.shared.clear()
+                    refresh()
+                } label: {
+                    SettingsButtonLabel(title: "Clear")
+                }
+            }
+            .padding(.top, S.xs)
+        }
+        .padding(.vertical, S.xs)
     }
 
     private func row(_ label: String, _ value: String) -> some View {
-        HStack {
+        HStack(alignment: .firstTextBaseline) {
             Text(label).foregroundStyle(P.textSecondary)
-            Spacer()
-            Text(value).foregroundStyle(P.textPrimary).lineLimit(1)
+            Spacer(minLength: S.sm)
+            Text(value).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
         }
+        .font(SettingsStyle.detail)
     }
 
     private func refresh() {
         snapshot = BLEDiagnosticStore.shared.snapshot()
-        let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2.4"
-        let bld = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "12"
+        let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
+        let bld = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
         let maps = MapsState.shared
         let mapSummary = "provider=\(maps.provider.rawValue), key=\(maps.hasSavedKey), sdk=\(maps.isSDKActive), tiles=\(maps.tileStatus.rawValue)"
         let gpsSummary = appState.ride.showPosition ? "Active fix" : "Unavailable"

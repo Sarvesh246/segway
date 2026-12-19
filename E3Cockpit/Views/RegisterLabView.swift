@@ -5,7 +5,6 @@ struct RegisterLabView: View {
     private typealias P = DesignSystem.Palette
     private typealias F = DesignSystem.Typography
     private typealias S = DesignSystem.Spacing
-    private typealias M = DesignSystem.Metrics
 
     @Bindable var appState: AppState
     @Environment(\.dismiss) private var dismiss
@@ -36,15 +35,15 @@ struct RegisterLabView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: S.lg) {
+                VStack(alignment: .leading, spacing: S.xl) {
                     if appState.ride.data.moving {
-                        Label("Stop completely to change settings", systemImage: "lock.shield")
-                            .font(F.detail)
-                            .foregroundStyle(P.caution)
-                            .cockpitCard()
+                        SettingsSection("Riding") {
+                            SettingsRow("lock.shield", "Stop completely to change settings", tint: P.caution) {
+                                EmptyView()
+                            }
+                        }
                     }
                     linkMetricsCard
-                    MapsSetupCard()
                     snapshotCard
                     zeroStartCard
                     dangerZoneCard
@@ -56,6 +55,9 @@ struct RegisterLabView: View {
             .foregroundStyle(P.textPrimary)
             .navigationTitle("Register Lab")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(P.canvas, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .buttonStyle(.cockpitPress)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .primaryAction) {
@@ -97,122 +99,102 @@ struct RegisterLabView: View {
     }
 
     private var linkMetricsCard: some View {
-        VStack(alignment: .leading, spacing: S.sm) {
-            HStack {
-                Text("BLE Session").font(F.reading)
-                Spacer()
-                Text(appState.isBLEConnected ? "Connected" : "Offline")
-                    .font(F.pill)
-                    .foregroundStyle(appState.isBLEConnected ? P.regen : P.staleText)
-            }
+        SettingsSection("Bluetooth session", footer: sessionNote) {
+            SettingsRow("antenna.radiowaves.left.and.right", appState.isBLEConnected ? "Connected" : "Offline",
+                        tint: appState.isBLEConnected ? P.regen : P.textPrimary) { EmptyView() }
             HStack(spacing: S.lg) {
-                metric("TX", appState.txCounter) { Text("\($0)") }
-                metric("RX", appState.rxCounter) { Text("\($0)") }
-                metric("RTT", appState.lastRTTMilliseconds) { Text(String(format: "%.1f ms", $0)) }
-            }
-            if let until = appState.releasePauseUntil {
-                Text("Segway pause until \(until.formatted(date: .omitted, time: .shortened))")
-                    .font(F.pill).foregroundStyle(P.caution).monospacedDigit()
-            }
-            if let err = appState.lastBLEError {
-                Text(err).font(F.pill).foregroundStyle(P.caution)
+                metric("Sent", appState.txCounter) { Text("\($0)") }
+                metric("Received", appState.rxCounter) { Text("\($0)") }
+                metric("Round trip", appState.lastRTTMilliseconds) { Text(String(format: "%.0f ms", $0)) }
             }
             HStack(spacing: S.sm) {
                 if appState.isBLEConnected {
-                    labButton("Release to Segway App", tint: P.powerDrawAccent) { Task { await appState.releaseToSegwayApp() } }
-                        .disabled(appState.ride.data.moving)
+                    Button { Task { await appState.releaseToSegwayApp() } } label: {
+                        SettingsButtonLabel(title: "Release to Segway app")
+                    }
+                    .disabled(appState.ride.data.moving)
                 } else {
-                    labButton(appState.bleManager.isConnecting ? "Connecting..." : "Connect BLE", tint: P.powerDrawAccent) {
-                        Task { await appState.connectBLE() }
+                    Button { Task { await appState.connectBLE() } } label: {
+                        SettingsButtonLabel(title: appState.bleManager.isConnecting ? "Connecting…" : "Connect",
+                                            kind: .primary)
                     }
                     .disabled(appState.bleManager.isConnecting)
+                    Button { showImportSheet = true } label: { SettingsButtonLabel(title: "Import pairing") }
+                        .disabled(appState.bleManager.isConnecting)
                 }
-                labButton("Import link or QR", tint: P.textPrimary) { showImportSheet = true }
-                    .disabled(appState.bleManager.isConnecting || appState.isBLEConnected)
             }
+            .padding(.vertical, S.xs)
         }
-        .cockpitCard()
+    }
+
+    private var sessionNote: String? {
+        if let error = appState.lastBLEError { return error }
+        return appState.releasePauseUntil.map {
+            "Paused for the Segway app until \($0.formatted(date: .omitted, time: .shortened))."
+        }
     }
 
     private var snapshotCard: some View {
-        VStack(alignment: .leading, spacing: S.sm) {
-            Text("ESC Register Snapshot A vs. B").font(F.reading)
+        SettingsSection("Register snapshots", footer: snapshotNote) {
             HStack(spacing: S.sm) {
-                labButton("Capture A", tint: P.powerDrawAccent) { captureSnapshot(slot: "A") }
+                Button { captureSnapshot(slot: "A") } label: { SettingsButtonLabel(title: "Capture A") }
                     .disabled(!appState.isBLEConnected || busy)
-                labButton("Capture B", tint: P.powerDrawAccent) { captureSnapshot(slot: "B") }
+                Button { captureSnapshot(slot: "B") } label: { SettingsButtonLabel(title: "Capture B") }
                     .disabled(!appState.isBLEConnected || busy)
             }
+            .padding(.vertical, S.xs)
             if let snapshotStatus { statusText(snapshotStatus) }
-            if let count = snapshotB?.failed.count ?? snapshotA?.failed.count, count > 0 {
-                Text("\(count) registers didn’t answer and are left out of the comparison.")
-                    .font(F.pill)
-                    .foregroundStyle(P.textSecondary)
-            }
-            if snapshotA != nil && snapshotB != nil {
-                Toggle("Changed only", isOn: $changedOnly)
-                    .font(F.pill)
-                    .tint(P.regen)
-                if diffRows.isEmpty {
-                    Text("No register differences found.")
-                        .font(F.pill)
-                        .foregroundStyle(P.textSecondary)
-                } else {
-                    VStack(alignment: .leading, spacing: S.xs) {
-                        ForEach(diffRows) { row in
-                            HStack(spacing: S.sm) {
-                                Text(RegisterSnapshot.label(row.address)).foregroundStyle(P.textSecondary)
-                                Text(hex(row.before)).foregroundStyle(P.textSecondary)
-                                Text("→").foregroundStyle(P.textTertiary)
-                                Text(hex(row.after)).foregroundStyle(row.changed ? P.caution : P.textPrimary)
-                                Spacer()
-                            }
-                            .font(F.pill.monospacedDigit())
-                        }
-                    }
-                    .padding(S.sm)
-                    .background(P.surface2, in: RoundedRectangle(cornerRadius: M.controlRadius, style: .continuous))
-                }
-            }
-            labButton("Export Encryption2 Vector JSON", tint: P.regen) {
+            if snapshotA != nil && snapshotB != nil { differences }
+            SettingsAction(icon: "square.and.arrow.up", title: "Export encryption test vector",
+                           subtitle: vectorStatus, chevron: false) {
                 Task { await exportVectorJSON() }
             }
             .disabled(!appState.isBLEConnected)
-            if let vectorStatus {
-                Text(vectorStatus).font(F.pill).foregroundStyle(P.textSecondary)
+        }
+    }
+
+    private var snapshotNote: String? {
+        guard let count = snapshotB?.failed.count ?? snapshotA?.failed.count, count > 0 else { return nil }
+        return "\(count) registers didn’t answer and are left out of the comparison."
+    }
+
+    private var differences: some View {
+        VStack(alignment: .leading, spacing: S.xs) {
+            Toggle("Changed only", isOn: $changedOnly).font(SettingsStyle.title).tint(P.regen)
+            if diffRows.isEmpty {
+                Text("No register differences found.").font(SettingsStyle.detail).foregroundStyle(P.textSecondary)
+            }
+            ForEach(diffRows) { row in
+                HStack(spacing: S.sm) {
+                    Text(RegisterSnapshot.label(row.address)).foregroundStyle(P.textSecondary)
+                    Text(hex(row.before)).foregroundStyle(P.textSecondary)
+                    Text("→").foregroundStyle(P.textTertiary)
+                    Text(hex(row.after)).foregroundStyle(row.changed ? P.caution : P.textPrimary)
+                    Spacer()
+                }
+                .font(SettingsStyle.detail.monospacedDigit())
             }
         }
-        .cockpitCard()
     }
 
     private var zeroStartCard: some View {
-        VStack(alignment: .leading, spacing: S.sm) {
-            Text("Kick-Start & TCS Check").font(F.reading)
-            Text("Reads current kick-start speed (0x7F) and traction control (0xF3) without modifying controller state.")
-                .font(F.pill).foregroundStyle(P.textSecondary)
-            labButton("Check Kick-Start & TCS", tint: P.powerDrawAccent) {
+        SettingsSection("Checks", footer: "Reads kick-start speed (0x7F) and traction control (0xF3). Changes nothing.") {
+            SettingsAction(icon: "gauge.with.needle", title: "Check kick-start and traction", chevron: false) {
                 runZeroStartProbe()
             }
             .disabled(writeLocked || busy)
             if let zeroStartResult { statusText(zeroStartResult) }
         }
-        .cockpitCard()
     }
 
     private var dangerZoneCard: some View {
-        VStack(alignment: .leading, spacing: S.sm) {
-            Text("Danger Zone").font(F.reading).foregroundStyle(P.critical)
-            Text("Force Re-Pair is stationary-only and requires two-step confirmation before emitting SET_PWD.")
-                .font(F.pill).foregroundStyle(P.textSecondary)
-            labButton("Force Re-Pair (SET_PWD)", tint: P.critical) {
+        SettingsSection("Danger zone", footer: repairStatus
+            ?? "Replaces the pairing password with SET_PWD. Stationary only, confirmed twice.") {
+            SettingsAction(icon: "exclamationmark.triangle", title: "Force re-pair", tint: P.critical) {
                 showRepairStep1 = true
             }
             .disabled(writeLocked || busy || appState.controlBusy)
-            if let repairStatus {
-                Text(repairStatus).font(F.pill).foregroundStyle(P.textSecondary)
-            }
         }
-        .cockpitCard()
     }
 
     /// These are lab messages rather than telemetry, so show the reason text itself.
@@ -235,18 +217,6 @@ struct RegisterLabView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func labButton(_ title: String, tint: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(F.pill)
-                .foregroundStyle(tint)
-                .padding(.horizontal, S.md)
-                .gloveTapTarget()
-                .background(P.surface2, in: RoundedRectangle(cornerRadius: M.controlRadius, style: .continuous))
-        }
-        .buttonStyle(.cockpitPress)
     }
 
     private func captureSnapshot(slot: String) {

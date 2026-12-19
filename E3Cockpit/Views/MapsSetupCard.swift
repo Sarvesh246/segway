@@ -1,9 +1,9 @@
 import GoogleMaps
 import SwiftUI
 
+/// Map provider, Google key and what the map draws.
 struct MapsSetupCard: View {
     private typealias P = DesignSystem.Palette
-    private typealias F = DesignSystem.Typography
     private typealias S = DesignSystem.Spacing
 
     @State private var maps = MapsState.shared
@@ -11,130 +11,125 @@ struct MapsSetupCard: View {
     @State private var editing = false
     @State private var saved = false
     @State private var failed = false
-    @State private var showBundleInfo = false
+    @State private var showDiagnostics = false
+    @AppStorage("maps.mode") private var mode = ReachMode.roundTrip
+    @AppStorage("maps.range") private var range = true
+    @AppStorage("maps.racks") private var racks = true
+    @AppStorage("maps.return") private var includeReturn = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: S.md) {
-            HStack {
-                Label("Google Maps", systemImage: "map").font(F.reading)
-                Spacer()
-                if maps.hasSavedKey {
-                    Label(maps.isSDKActive ? "Key saved" : "Saved", systemImage: "checkmark.circle.fill")
-                        .font(F.pill)
-                        .foregroundStyle(maps.isSDKActive ? P.regen : P.textSecondary)
-                } else {
-                    Text("Using Apple Maps")
-                        .font(F.pill)
-                        .foregroundStyle(P.textSecondary)
-                }
-            }
-
-            Picker("Map provider", selection: $maps.provider) {
-                Text("Apple Maps (Default)").tag(MapProvider.apple)
-                Text("Google Maps").tag(MapProvider.google)
-            }
-            .pickerStyle(.segmented)
-
-            if maps.hasSavedKey && !editing {
-                if maps.needsRestartForNewKey {
-                    Text("Restart app once to activate Google Maps.")
-                        .font(F.pill).foregroundStyle(P.caution)
-                } else if !MapsState.bundleIDMatchesCanonical && maps.tileStatus == .timedOut {
-                    Text("Tile loading failed — add \(MapsState.installedBundleID) to your Google API key restrictions.")
-                        .font(F.pill).foregroundStyle(P.caution)
-                }
-                if maps.temporaryAppleFallback {
-                    Button { maps.temporaryAppleFallback = false } label: {
-                        Text("Resume Google Maps").gloveTapTarget()
-                    }
-                        .foregroundStyle(P.powerDrawAccent)
-                }
-                DisclosureGroup("Diagnostics & Bundle Info", isExpanded: $showBundleInfo) {
-                    VStack(alignment: .leading, spacing: S.xs) {
-                        Text("Bundle ID: \(MapsState.installedBundleID)").font(F.pill).foregroundStyle(P.textSecondary)
-                        diagnosticsSection
-                    }
-                    .padding(.top, S.xs)
-                }
-                .font(F.pill)
-                .foregroundStyle(P.textSecondary)
-                HStack(spacing: S.sm) {
-                    Button {
-                        saved = false
-                        failed = false
-                        editing = true
-                    } label: {
-                        Text("Replace key").gloveTapTarget()
-                    }
-                    .foregroundStyle(P.powerDrawAccent)
-                    Spacer()
-                    Button {
-                        maps.remove()
-                        saved = false
-                        editing = true
-                    } label: {
-                        Text("Remove key").gloveTapTarget()
-                    }
-                    .foregroundStyle(P.caution)
-                }
-            } else {
-                Text("Apple Maps works without a key. For Google planning, enable Maps SDK for iOS, Places API (New) and Routes API (Bundle ID: \(MapsState.installedBundleID)).")
-                    .foregroundStyle(P.textSecondary)
-                SecureField("Google Maps API key (AIza…)", text: $key)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .privacySensitive()
-                    .padding(S.md).background(P.surface2, in: RoundedRectangle(cornerRadius: DesignSystem.Metrics.controlRadius))
-                    .onChange(of: key) { _, new in if !new.isEmpty { saved = false; failed = false } }
-                HStack(spacing: S.sm) {
-                    Button {
-                        if maps.save(key, provideKey: { GMSServices.provideAPIKey($0) }) {
-                            key = ""
-                            saved = true
-                            failed = false
-                            editing = false
-                        } else {
-                            failed = true
-                        }
-                    } label: {
-                        Text("Save & activate").frame(maxWidth: .infinity).gloveTapTarget()
-                            .foregroundStyle(P.canvas).background(P.powerDraw, in: DesignSystem.Metrics.capsule)
-                    }
-                    .disabled(MapsConfiguration.resolve(stored: key, bundled: nil) == nil)
-                    if maps.hasSavedKey {
-                        Button("Cancel") {
-                            key = ""
-                            editing = false
-                        }
-                        .foregroundStyle(P.textSecondary)
-                        .gloveTapTarget()
-                    }
-                }
-                if saved && maps.needsRestartForNewKey {
-                    Label("Key saved — restart app once to activate Google Maps.", systemImage: "checkmark.circle")
-                        .foregroundStyle(P.regen)
-                } else if saved {
-                    Label("Key saved. Check access in Maps.", systemImage: "checkmark.circle")
-                        .foregroundStyle(P.regen)
-                } else if failed {
-                    Text("Couldn’t save to Keychain. Try again.").foregroundStyle(P.caution)
-                }
-            }
+        VStack(alignment: .leading, spacing: DesignSystem.Spacing.xl) {
+            provider
+            layers
         }
-        .font(F.detail).cockpitCard()
-        .buttonStyle(.borderless)
         .onAppear { maps.refresh() }
     }
 
-    private var diagnosticsSection: some View {
-        VStack(alignment: .leading, spacing: S.xs) {
-            Text("Map tiles: \(maps.tileStatus.rawValue)").font(F.pill).foregroundStyle(P.textSecondary)
-            Text("Search (Places): \(maps.placesDiagnostic)").font(F.pill).foregroundStyle(P.textSecondary)
-            Text("Directions (Routes): \(maps.routesDiagnostic)").font(F.pill).foregroundStyle(P.textSecondary)
-            Button(maps.isTestingDiagnostics ? "Testing…" : "Test Google services") {
-                Task { await runDiagnostics() }
+    private var provider: some View {
+        SettingsSection("Maps", footer: footer) {
+            SettingsChoice {
+                Picker("Map provider", selection: $maps.provider) {
+                    Text("Apple Maps").tag(MapProvider.apple)
+                    Text("Google Maps").tag(MapProvider.google)
+                }
+            }
+            SettingsRow("key", "Google key",
+                        subtitle: maps.hasSavedKey ? (maps.isSDKActive ? "Saved and active" : "Saved") : "Optional") {
+                Button { editing.toggle(); key = ""; saved = false; failed = false } label: {
+                    SettingsButtonLabel(title: editing ? "Cancel" : (maps.hasSavedKey ? "Change" : "Add"), fill: false)
+                }
+            }
+            if editing { entry }
+            if maps.temporaryAppleFallback {
+                SettingsAction(icon: "arrow.clockwise", title: "Resume Google Maps", chevron: false) {
+                    maps.temporaryAppleFallback = false
+                }
+            }
+            if maps.hasSavedKey {
+                SettingsAction(icon: "stethoscope", title: "Google diagnostics",
+                               value: showDiagnostics ? "Hide" : "Show", chevron: false) {
+                    showDiagnostics.toggle()
+                }
+                if showDiagnostics { diagnostics }
+            }
+        }
+    }
+
+    private var layers: some View {
+        SettingsSection("Map layers") {
+            SettingsToggle(icon: "gauge.with.dots.needle.33percent", title: "Riding range",
+                           subtitle: "How far your battery reaches", isOn: $range)
+            if range {
+                SettingsChoice {
+                    Picker("Range mode", selection: $mode) {
+                        Text("Round trip").tag(ReachMode.roundTrip)
+                        Text("One way").tag(ReachMode.oneWay)
+                        Text("Keep reserve").tag(ReachMode.reserve)
+                    }
+                }
+            }
+            SettingsToggle(icon: "arrow.uturn.backward", title: "Include the ride back", isOn: $includeReturn)
+            SettingsToggle(icon: "bicycle", title: "Bike racks", isOn: $racks)
+        }
+    }
+
+    private var footer: String? {
+        if failed { return "Couldn’t save to Keychain. Try again." }
+        if maps.needsRestartForNewKey { return "Restart the app once to activate Google Maps." }
+        if saved { return "Key saved. Check access in Maps." }
+        if editing {
+            return "Enable Maps SDK for iOS, Places API (New) and Routes API for bundle ID \(MapsState.installedBundleID)."
+        }
+        if !MapsState.bundleIDMatchesCanonical && maps.tileStatus == .timedOut {
+            return "Tiles didn’t load. Add \(MapsState.installedBundleID) to your Google key’s restrictions."
+        }
+        return nil
+    }
+
+    private var entry: some View {
+        VStack(spacing: S.sm) {
+            SettingsSecureField(prompt: "Paste Google Maps key", text: $key)
+            HStack(spacing: S.sm) {
+                Button {
+                    let stored = maps.save(key, provideKey: { GMSServices.provideAPIKey($0) })
+                    saved = stored
+                    failed = !stored
+                    if stored { key = ""; editing = false }
+                } label: {
+                    SettingsButtonLabel(title: "Save and activate", kind: .primary)
+                }
+                .disabled(MapsConfiguration.resolve(stored: key, bundled: nil) == nil)
+                if maps.hasSavedKey {
+                    Button {
+                        maps.remove()
+                        editing = false
+                    } label: {
+                        SettingsButtonLabel(title: "Remove", fill: false)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, S.xs)
+    }
+
+    private var diagnostics: some View {
+        VStack(alignment: .leading, spacing: S.sm) {
+            fact("Bundle ID", MapsState.installedBundleID)
+            fact("Map tiles", maps.tileStatus.rawValue)
+            fact("Places search", maps.placesDiagnostic)
+            fact("Directions", maps.routesDiagnostic)
+            Button { Task { await runDiagnostics() } } label: {
+                SettingsButtonLabel(title: maps.isTestingDiagnostics ? "Testing…" : "Test Google services")
             }
             .disabled(maps.isTestingDiagnostics)
-            .foregroundStyle(P.powerDrawAccent)
+        }
+        .padding(.vertical, S.xs)
+    }
+
+    private func fact(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(SettingsStyle.detail).foregroundStyle(P.textSecondary)
+            Text(value).font(SettingsStyle.detail).textSelection(.enabled)
         }
     }
 
