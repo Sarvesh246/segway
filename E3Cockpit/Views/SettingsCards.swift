@@ -83,8 +83,9 @@ struct SettingsConnectionCard: View {
                                subtitle: "Frees the connection for 5 minutes", chevron: false) {
                     Task { await appState.releaseToSegwayApp() }
                 }
-            } else {
-                SettingsAction(icon: "qrcode.viewfinder", title: "Pair with QR code or link") { showImport = true }
+            } else if hasPairing {
+                // Unpaired, the Pair button above already opens this.
+                SettingsAction(icon: "qrcode.viewfinder", title: "Replace pairing") { showImport = true }
                     .disabled(appState.bleManager.isConnecting)
             }
             SettingsToggle(icon: "bolt.horizontal", title: "Connect automatically", subtitle: "When the app opens",
@@ -95,7 +96,7 @@ struct SettingsConnectionCard: View {
                     else { appState.bleManager.cancelAutoReconnect() }
                 }
             SettingsToggle(icon: "lock.open", title: "Proximity unlock",
-                           subtitle: "Unlocks when your phone is close", isOn: $proximityUnlock)
+                           subtitle: "When your phone is near", isOn: $proximityUnlock)
             if proximityUnlock {
                 VStack(alignment: .leading, spacing: DesignSystem.Spacing.xs) {
                     HStack {
