@@ -108,7 +108,7 @@ extension CopilotToolRegistry {
         .init(name: CopilotToolName.controlScooter.rawValue,
               description: "Do something for the rider: lock, unlock, power, lights, tuning, presets, connection, app preferences or route controls. Only when the rider asked for it.",
               parameters: .init(properties: [
-                "certainty": .init(type: "STRING", enum: ["asked", "inferred"], description: "asked: the rider wants this done now, however they worded it. inferred: you think it would help, or you are unsure."),
+                "certainty": .init(type: "STRING", description: "asked: the rider wants this done now, however they worded it. inferred: you think it would help, or you are unsure.", enum: ["asked", "inferred"]),
                 "action": .init(type: "STRING", enum: ControlScooterArgs.actions),
                 "value": .init(type: "STRING", description: "light_effect: breathing, flowing or rainbow, optionally with eco, drive or sport. tail_light: flashing or solid. kick_start_speed_mph: 1 to 5. traction_control and keep_screen_on: on or off. energy_recovery: low, medium or high. preset: campus or valet. save_place: home or campus (saves where they are now). units: miles or km. voice_guidance: on, alerts or muted.")
               ], required: ["action", "certainty"])),
