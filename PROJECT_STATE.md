@@ -100,6 +100,10 @@
 - Test upgrade and signing, QR acquisition, standby wake/off, physical lock, lights, gear changes,
   nonzero speed scale, reconnection and command readback on a parked paired E3 Pro.
 - Verify precise GPS, cycling coverage, route progress, ride history, Google credentials and quotas,
-  VoiceOver, gestures, charging webhook, Datebook and EventKit on an iPhone.
+  VoiceOver, charging webhook, Datebook and EventKit on an iPhone.
+
+## Confirmed on the owner's phone (2026-12-19)
+- Live Gemini replies, the redesigned Settings screens, scooter commands from Copilot chat and the edge
+  swipe gestures work. This supersedes "not checked on a device" in earlier release notes for these four only.
 - Earlier hardware A/B checks established several register readings, not end-to-end iPhone writes.
   Keep credentials, identifiers, session material and private hardware fixtures out of releases.
