@@ -49,6 +49,7 @@ final class CopilotSuggestionTests: XCTestCase {
         let next = CopilotSuggestionEngine.followUps(
             topic: "range", proposed: ["Is Kroger in range?"], asked: ["Full scooter report"],
             asks: asks, situation: situation(14, 12))
+        XCTAssertEqual(next.count, 3)
         XCTAssertEqual(next.first?.text, "Is Kroger in range?")
         XCTAssertEqual(next.dropFirst().first?.topic, "rides")
         XCTAssertFalse(next.contains { $0.text == "Full scooter report" || $0.topic == "range" })

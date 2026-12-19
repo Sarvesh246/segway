@@ -117,6 +117,20 @@ struct CopilotSheetView: View {
         }.disabled(session.waiting)
     }
 
+    private var nextChips: some View {
+        ForEach(suggestions.prefix(CopilotSuggestionEngine.followUpCount)) { suggestion in
+            Button { submit(suggestion.text) } label: {
+                Label(suggestion.text, systemImage: suggestion.icon)
+                    .font(F.pill).lineLimit(1).truncationMode(.tail)
+                    .padding(.horizontal, S.md)
+                    .frame(minHeight: S.xxl + S.md)
+                    .background(P.surface1, in: M.capsule)
+                    .overlay(M.capsule.strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
+                    .contentShape(M.capsule)
+            }
+        }.disabled(session.waiting)
+    }
+
     private func refresh() {
         suggestions = session.suggestions(ride: ride, here: here)
     }
@@ -136,9 +150,8 @@ struct CopilotSheetView: View {
     private var composer: some View {
         VStack(spacing: S.sm) {
             if !typing && !session.entries.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: S.sm) { chips }
-                }
+                // Three short rows: everything on offer is visible without scrolling.
+                VStack(alignment: .leading, spacing: S.xs) { nextChips }
             }
             HStack(spacing: S.xs) {
                 TextField("Ask Copilot", text: $draft)

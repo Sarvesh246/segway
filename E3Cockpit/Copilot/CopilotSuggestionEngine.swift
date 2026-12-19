@@ -28,6 +28,7 @@ struct CopilotSituation: Sendable {
 /// Ranks questions by the moment (time, place, scooter) and by what this rider actually does.
 enum CopilotSuggestionEngine {
     static let count = 4
+    static let followUpCount = 3
 
     static func openers(_ situation: CopilotSituation, asks: [CopilotAsk]) -> [CopilotSuggestion] {
         var scores: [String: (suggestion: CopilotSuggestion, score: Double)] = [:]
@@ -67,7 +68,7 @@ enum CopilotSuggestionEngine {
         var seen = Set(asked.map(normal))
         return Array(result.filter {
             allowed($0.topic, situation) && $0.topic != topic && seen.insert(normal($0.text)).inserted
-        }.prefix(count))
+        }.prefix(followUpCount))
     }
 
     private static func normal(_ text: String) -> String {
