@@ -31,7 +31,7 @@ enum CopilotCommandParser {
         let words = Set(clean.split(whereSeparator: { !$0.isLetter }).map(String.init))
         func any(_ list: [String]) -> Bool { list.contains(where: words.contains) }
         switch command {
-        case .open, .navigate, .units, .voice, .keepScreenOn, .nextStop, .endRoute: return true
+        case .open, .navigate, .units, .voice, .keepScreenOn, .nextStop, .endRoute, .savePlace: return true
         default: break
         }
         let asksOnly = query.hasSuffix("?")
@@ -144,7 +144,7 @@ enum CopilotCommandParser {
         }
         if match(text, "(?:re)?connect(?: to)?(?: \(thing))?") != nil { return .connect }
         let segway = "(?: (?:to|for) (?:the )?segway(?: mobility)?(?: app)?)?"
-        if match(text, "(?:disconnect|release)(?: from)?(?: \(thing))?" + segway) != nil { return .releaseToSegway }
+        if match(text, "(?:disconnect|release)(?: from)? \(thing)" + segway) != nil { return .releaseToSegway }
         return nil
     }
 
@@ -195,6 +195,12 @@ enum CopilotCommandParser {
     }
 
     private static func navigation(_ text: String) -> CopilotCommand? {
+        if let m = match(text, "(?:navigate|take me|directions|get me|go|ride)(?: back)?(?: to)? (home|campus)") {
+            return .navigate(m[1])
+        }
+        if let m = match(text, "(?:this is|set this as|save this as) (?:my )?(home|campus|school|college)") {
+            return .savePlace(m[1] == "home" ? "home" : "campus")
+        }
         let verbs = "(?:navigate|directions|get(?: me)? directions|route(?: me)?|take me|bring me|go|ride|drive me)"
         guard let m = match(text, verbs + "(?: over)? to (.+)|navigate (.+)") else { return nil }
         var query = m[1] + m[2]

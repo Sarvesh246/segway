@@ -29,6 +29,7 @@ final class CopilotToolRegistry {
         guard let tool = CopilotToolName(rawValue: toolName) else {
             return encodeError(tool: toolName, error: "unknown_tool", detail: "Unsupported tool name '\(toolName)'.")
         }
+        handlers.note(tool: tool)
         do {
             switch tool {
             case .getScooterStatus:

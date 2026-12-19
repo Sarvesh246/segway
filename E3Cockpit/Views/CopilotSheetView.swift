@@ -12,6 +12,8 @@ struct CopilotSheetView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var typing: Bool
     @State private var draft = ""
+    @State private var suggestions: [CopilotSuggestion] = []
+    @State private var here: GeoCoordinate?
     private var session: CopilotSession { ride.copilot }
 
     var body: some View {
@@ -54,6 +56,8 @@ struct CopilotSheetView: View {
         .onChange(of: ride.data.moving, initial: true) { _, moving in
             if moving { typing = false; dismiss() }
         }
+        .onChange(of: session.entries.count, initial: true) { refresh() }
+        .task { await locate() }
         // Closing the sheet ends the session; the next one starts clean.
         .onDisappear { session.reset() }
     }
@@ -79,7 +83,7 @@ struct CopilotSheetView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(P.surface1, in: RoundedRectangle(cornerRadius: M.cardRadius))
                         .overlay(RoundedRectangle(cornerRadius: M.cardRadius).strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
-                        Text("Try asking").font(F.pill).foregroundStyle(P.textSecondary)
+                        Text("Suggested for now").font(F.pill).foregroundStyle(P.textSecondary)
                         VStack(alignment: .leading, spacing: S.sm) { chips }
                     }
                     ForEach(session.entries) { entry in
@@ -103,9 +107,9 @@ struct CopilotSheetView: View {
     }
 
     private var chips: some View {
-        ForEach(CopilotSession.actionPrompts + CopilotSession.prompts, id: \.self) { prompt in
-            Button { submit(prompt) } label: {
-                Label(prompt, systemImage: promptIcon(prompt))
+        ForEach(suggestions) { suggestion in
+            Button { submit(suggestion.text) } label: {
+                Label(suggestion.text, systemImage: suggestion.icon)
                     .multilineTextAlignment(.leading).padding(.horizontal, S.lg)
                     .gloveTapTarget().background(P.surface1, in: M.capsule)
                     .overlay(M.capsule.strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
@@ -113,14 +117,20 @@ struct CopilotSheetView: View {
         }.disabled(session.waiting)
     }
 
-    private func promptIcon(_ prompt: String) -> String {
-        if prompt.contains("report") { return "list.bullet.rectangle" }
-        if prompt.contains("Lock") { return "lock.fill" }
-        if prompt.contains("Navigate") { return "map.fill" }
-        if prompt.contains("eat") { return "fork.knife" }
-        if prompt.contains("class") { return "calendar" }
-        if prompt.contains("park") { return "parkingsign.circle" }
-        return "list.bullet.clipboard"
+    private func refresh() {
+        suggestions = session.suggestions(ride: ride, here: here)
+    }
+
+    /// Where the rider is changes what they're likely to want.
+    private func locate() async {
+        // Only for the running app, which is when habits are being learned.
+        guard let habits = session.habits else { return }
+        var fix = ride.riderPosition
+        if fix == nil { fix = try? await TripLocation().origin() }
+        guard let fix, !Task.isCancelled else { return }
+        habits.observe(fix)
+        here = fix
+        refresh()
     }
 
     private var composer: some View {

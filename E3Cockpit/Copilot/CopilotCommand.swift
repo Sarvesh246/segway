@@ -38,6 +38,7 @@ enum CopilotCommand: Equatable, Sendable {
     case voice(VoiceGuidanceMode)
     case keepScreenOn(Bool)
     case endRoute, nextStop
+    case savePlace(String)
 
     var title: String {
         switch self {
@@ -61,6 +62,7 @@ enum CopilotCommand: Equatable, Sendable {
         case .keepScreenOn(let on): on ? "Keep screen on" : "Let screen sleep"
         case .endRoute: "End route"
         case .nextStop: "Next stop"
+        case .savePlace(let name): "Save \(name)"
         }
     }
 
@@ -83,6 +85,7 @@ enum CopilotCommand: Equatable, Sendable {
         case .keepScreenOn: "sun.max.fill"
         case .endRoute: "xmark.octagon.fill"
         case .nextStop: "forward.end.fill"
+        case .savePlace: "mappin.and.ellipse"
         }
     }
 }

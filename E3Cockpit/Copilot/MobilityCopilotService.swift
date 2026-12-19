@@ -78,6 +78,7 @@ final class MobilityCopilotService {
     func reset() {
         conversation += 1
         history = []
+        handlers.readOutsideText = false
     }
 
     /// Keeps on-phone actions in the conversation, so follow-ups still make sense.
@@ -211,12 +212,14 @@ final class MobilityCopilotService {
             text = interrupted ? "I lost the connection while writing, but here’s what happened." : "Here you go."
         }
 
+        let parsed = CopilotReplyParser.split(text)
+        text = parsed.text.isEmpty ? "Here you go." : parsed.text
         if startedIn == conversation {
-            history = Array((history + [question, ["role": "model", "parts": [["text": text]]]]).suffix(Self.historyLimit))
+            history = Array((history + [question, ["role": "model", "parts": [["text": text + handlers.cards.memoryNote]]]]).suffix(Self.historyLimit))
         }
 
         let scooterSource = ride.data.telemetry.stateOfChargePercent.displayed(connected: ride.data.connected).provenance
-        let wantsWake = handlers.wantsWake || CopilotProvider.Intent(query) == .range
+        let wantsWake = handlers.wantsWake
         var entry = CopilotEntry(
             message: CopilotMessage(
                 role: .assistant,
@@ -228,6 +231,8 @@ final class MobilityCopilotService {
             contextSource: handlers.lastProposedItinerary?.plan.departure.provenance
         )
         entry.cards = handlers.cards
+        entry.followUps = parsed.next
+        entry.topic = handlers.topics.first ?? "ask:" + CopilotCommandParser.normalize(query)
         if wantsWake && ride.canOfferWake {
             entry.action = .wakeScooter
             entry.followUp = query

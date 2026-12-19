@@ -8,12 +8,14 @@ final class CopilotProvider {
 
         init?(_ text: String) {
             let query = text.lowercased()
-            if query.contains("how far") || query.contains("range") || query.contains("miles left")
-                || query.contains("km left") || query.contains("distance left") { self = .range }
-            else if query.contains("park") { self = .parking }
-            else if query.contains("class") || query.contains("lecture") { self = .classes }
-            else if query.contains("errand") || query.contains("reminder") { self = .errands }
-            else if ["eat", "food", "lunch", "dinner", "restaurant"].contains(where: query.contains) { self = .food }
+            func has(_ pattern: String) -> Bool {
+                query.range(of: "\\b(?:" + pattern + ")\\b", options: .regularExpression) != nil
+            }
+            if has("how far|range|miles left|km left|distance left") { self = .range }
+            else if has("park|parked|parking") { self = .parking }
+            else if has("class|classes|lecture|lectures") { self = .classes }
+            else if has("errand|errands|reminder|reminders") { self = .errands }
+            else if has("eat|food|lunch|dinner|restaurant|restaurants") { self = .food }
             else { return nil }
         }
     }
@@ -52,26 +54,26 @@ final class CopilotProvider {
         guard let ride else { return }
         ride.copilot.respond = { [weak self] prompt in
             guard let self, let ride = self.ride else { throw CancellationError() }
-            // Plain commands run on the phone: instant, predictable and free of the network.
-            if let mobility = self.mobility, !ride.data.moving,
-               let intents = CopilotCommandParser.parse(prompt) {
-                return await mobility.handleLocally(intents, query: prompt)
+            // With a key, Gemini reads the whole sentence in context. The on-phone rules only cover
+            // having no key or no connection, and only for unmistakable commands.
+            guard let mobility = self.mobility, mobility.hasKey else {
+                return try await self.offline(prompt)
             }
-            guard let mobility = self.mobility, mobility.hasKey else { return try await self.reply(prompt) }
             do {
                 return try await mobility.ask(prompt, ride: ride)
             } catch {
                 try Task.checkCancellation()
-                var local = try await self.reply(prompt)
+                var local = try await self.offline(prompt)
                 let reason = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
                 let prefix = reason.isEmpty
                     ? "Gemini didn’t respond, so this is the on-phone answer. "
                     : "Gemini didn’t respond (\(reason)), so this is the on-phone answer. "
-                local.message.text = prefix + local.message.text
+                local.message.text = local.message.text.isEmpty ? "" : prefix + local.message.text
                 return local
             }
         }
         ride.copilot.onReset = { [weak self] in self?.mobility?.reset() }
+        ride.copilot.habits = CopilotHabitStore()
         ride.copilot.onDecline = { [weak self] card in
             self?.routes[card.id] = nil
             if let place = card.plan.visits.first?.stop.placeID { self?.declined.insert(place) }
@@ -110,6 +112,13 @@ final class CopilotProvider {
             )
             return true
         }
+    }
+
+    private func offline(_ prompt: String) async throws -> CopilotEntry {
+        if let mobility, let ride, !ride.data.moving, let intents = CopilotCommandParser.parse(prompt) {
+            return await mobility.handleLocally(intents, query: prompt)
+        }
+        return try await reply(prompt)
     }
 
     func battery(_ ride: CockpitRide) throws -> TripEngine.Battery {

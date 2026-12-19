@@ -1,6 +1,11 @@
 import Foundation
 
-struct ControlScooterArgs: Codable, Equatable, Sendable { let action: String; let value: String? }
+struct ControlScooterArgs: Codable, Equatable, Sendable {
+    let action: String
+    var value: String? = nil
+    /// "asked" when the rider meant for this to happen now, "inferred" when it only seems helpful.
+    var certainty: String? = nil
+}
 struct OpenScreenArgs: Codable, Equatable, Sendable { let screen: String }
 struct NavigateArgs: Codable, Equatable, Sendable { let query: String }
 struct RideHistoryArgs: Codable, Equatable, Sendable { let limit: Int? }
@@ -10,7 +15,8 @@ extension ControlScooterArgs {
     static let actions = [
         "lock", "unlock", "power_on", "power_off", "deck_lights_on", "deck_lights_off", "light_effect",
         "tail_light", "kick_start_speed_mph", "traction_control", "energy_recovery", "preset", "connect",
-        "release_to_segway_app", "units", "voice_guidance", "keep_screen_on", "end_route", "next_stop"
+        "release_to_segway_app", "units", "voice_guidance", "keep_screen_on", "end_route", "next_stop",
+        "save_place"
     ]
 
     private var text: String { value?.lowercased().trimmingCharacters(in: .whitespaces) ?? "" }
@@ -56,6 +62,8 @@ extension ControlScooterArgs {
             return .voice(text == "muted" ? .muted : text == "alerts" ? .alertsOnly : .full)
         case "keep_screen_on":
             return .keepScreenOn(text != "off")
+        case "save_place":
+            return text == "home" ? .savePlace("home") : text == "campus" ? .savePlace("campus") : nil
         default:
             return nil
         }
@@ -67,8 +75,10 @@ extension CopilotToolHandlers {
         guard let command = args.command else {
             return .init(success: false, message: "That action or value isn’t supported.")
         }
-        // Calendar titles and place names are read by the model; only the rider's words act directly.
-        guard CopilotCommandParser.riderAsked(command, in: currentQuery) else {
+        // The model judges meaning. Once other people's text is in the chat, the rider's own words
+        // must also back the change, so an event title can never unlock a scooter.
+        let trusted = !readOutsideText || CopilotCommandParser.riderAsked(command, in: currentQuery)
+        guard args.certainty == "asked", trusted else {
             attach(.confirm(command))
             return .init(success: false, message: "Not done yet. A confirm button is shown under your reply.")
         }
@@ -98,9 +108,10 @@ extension CopilotToolRegistry {
         .init(name: CopilotToolName.controlScooter.rawValue,
               description: "Do something for the rider: lock, unlock, power, lights, tuning, presets, connection, app preferences or route controls. Only when the rider asked for it.",
               parameters: .init(properties: [
+                "certainty": .init(type: "STRING", enum: ["asked", "inferred"], description: "asked: the rider wants this done now, however they worded it. inferred: you think it would help, or you are unsure."),
                 "action": .init(type: "STRING", enum: ControlScooterArgs.actions),
-                "value": .init(type: "STRING", description: "light_effect: breathing, flowing or rainbow, optionally with eco, drive or sport. tail_light: flashing or solid. kick_start_speed_mph: 1 to 5. traction_control and keep_screen_on: on or off. energy_recovery: low, medium or high. preset: campus or valet. units: miles or km. voice_guidance: on, alerts or muted.")
-              ], required: ["action"])),
+                "value": .init(type: "STRING", description: "light_effect: breathing, flowing or rainbow, optionally with eco, drive or sport. tail_light: flashing or solid. kick_start_speed_mph: 1 to 5. traction_control and keep_screen_on: on or off. energy_recovery: low, medium or high. preset: campus or valet. save_place: home or campus (saves where they are now). units: miles or km. voice_guidance: on, alerts or muted.")
+              ], required: ["action", "certainty"])),
         .init(name: CopilotToolName.openScreen.rawValue,
               description: "Take the rider to a screen in the app.",
               parameters: .init(properties: [

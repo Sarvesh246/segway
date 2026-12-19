@@ -79,6 +79,7 @@ extension CopilotToolHandlers {
         }
         lines.append("Route guidance running: \(ride.guidanceID != nil)")
         lines.append("Units: \(usesMetric ? "kilometers" : "miles")")
+        lines += situationLines()
         if let spot = ride.data.parking {
             lines.append("Saved parking spot: \(spot.title) at \(spot.coordinate.latitude), \(spot.coordinate.longitude)")
         }

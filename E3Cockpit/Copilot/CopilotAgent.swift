@@ -21,8 +21,16 @@ extension CopilotToolHandlers {
     @discardableResult
     func execute(_ command: CopilotCommand) async -> CopilotCommandResult {
         let result: CopilotCommandResult
+        note(command.topic)
         if ride.data.moving {
             result = .failed("Come to a stop first.")
+        } else if case .savePlace(let name) = command {
+            result = await savePlace(name)
+        } else if case .navigate(let query) = command, let place = savedPlace(for: query), let agent = ride.agent {
+            agent.show(place: place)
+            result = .done("Opening the route to \(place.title.lowercased()).")
+        } else if case .navigate(let query) = command, ["home", "campus"].contains(query.lowercased()) {
+            result = .failed("I don’t know where \(query) is yet. When you’re there, tell me “this is \(query)”.")
         } else if let agent = ride.agent {
             result = await agent.run(command)
         } else {
@@ -78,6 +86,7 @@ extension MobilityCopilotService {
             case .command(let command):
                 lines.append(await handlers.execute(command).message)
             case .scooterReport:
+                handlers.note("report")
                 let report = await handlers.attachScooterReport()
                 lines.append(report.battery.value == nil
                     ? "I don’t have a battery reading yet. Connect your scooter for live numbers."
@@ -85,6 +94,7 @@ extension MobilityCopilotService {
                         ? "Here’s your scooter, using the last readings I have."
                         : "Here’s everything your scooter is reporting.")
             case .recentRides:
+                handlers.note("rides")
                 lines.append(handlers.attachRecentRides().isEmpty
                     ? "No saved rides yet." : "Here are your latest rides.")
             }
@@ -96,6 +106,7 @@ extension MobilityCopilotService {
         remember(query, reply: spoken)
         var entry = CopilotEntry(message: .init(role: .assistant, text: onlyCommands ? "" : spoken, createdAt: .now))
         entry.cards = handlers.cards
+        entry.topic = handlers.topics.first
         if handlers.wantsWake && handlers.ride.canOfferWake {
             entry.action = .wakeScooter
             entry.followUp = query

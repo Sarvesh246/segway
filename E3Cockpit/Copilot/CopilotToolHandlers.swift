@@ -35,6 +35,10 @@ final class CopilotToolHandlers {
     /// Result cards collected for the reply being written.
     var cards: [CopilotAttachment] = []
     var currentQuery = ""
+    /// What this turn was about, and whether other people's text has entered the chat.
+    var topics: [String] = []
+    var readOutsideText = false
+    var habits = CopilotHabitStore()
     let location: (any TripPositioning)?
     private let calendar: (any TripSourcing)?
 
@@ -61,6 +65,7 @@ final class CopilotToolHandlers {
         wantsWake = false
         locationProblem = nil
         cards = []
+        topics = []
         currentQuery = query
     }
 

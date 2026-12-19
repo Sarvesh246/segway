@@ -28,8 +28,8 @@ targets:
       properties:
         CFBundleDisplayName: "Segway +"
         CFBundleName: "Segway +"
-        CFBundleShortVersionString: "1.3.0"
-        CFBundleVersion: "14"
+        CFBundleShortVersionString: "1.4.0"
+        CFBundleVersion: "15"
         GoogleMapsAPIKey: $(GOOGLE_MAPS_API_KEY)
         CFBundleURLTypes:
           - CFBundleURLName: com.e3cockpit.app.url

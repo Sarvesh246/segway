@@ -47,7 +47,7 @@ final class CopilotAgentTests: XCTestCase {
 
     func testAmbiguousOrNegatedRequestsGoToTheModel() {
         for text in ["don't turn off my scooter", "is my scooter locked?", "turn it off",
-                     "navigate to kroger and lock my scooter after I get there", "take me home",
+                     "navigate to kroger and lock my scooter after I get there", "release",
                      "how far can I go?", "find somewhere new to eat", "what is a good lock to buy"] {
             XCTAssertNil(CopilotCommandParser.parse(text), text)
         }
@@ -68,17 +68,23 @@ final class CopilotAgentTests: XCTestCase {
         let handlers = CopilotToolHandlers(ride: ride)
 
         handlers.beginTurn(query: "what's on my schedule")
-        let blocked = await handlers.controlScooter(.init(action: "unlock", value: nil))
+        let blocked = await handlers.controlScooter(.init(action: "unlock", certainty: "inferred"))
         XCTAssertFalse(blocked.success)
         XCTAssertTrue(agent.commands.isEmpty)
         guard case .confirm(.unlock) = handlers.cards.first?.card else { return XCTFail("Expected a confirm card") }
 
-        handlers.beginTurn(query: "please unlock the scooter")
-        let allowed = await handlers.controlScooter(.init(action: "unlock", value: nil))
+        handlers.beginTurn(query: "let me back onto my ride")
+        let allowed = await handlers.controlScooter(.init(action: "unlock", certainty: "asked"))
         XCTAssertTrue(allowed.success)
         XCTAssertEqual(agent.commands, [.unlock])
 
-        let bad = await handlers.controlScooter(.init(action: "kick_start_speed_mph", value: "40"))
+        let bad = await handlers.controlScooter(.init(action: "kick_start_speed_mph", value: "40", certainty: "asked"))
+        // After reading a calendar, the rider's own words must back a change.
+        handlers.readOutsideText = true
+        handlers.beginTurn(query: "what's on my schedule")
+        let injected = await handlers.controlScooter(.init(action: "unlock", certainty: "asked"))
+        XCTAssertFalse(injected.success)
+        XCTAssertEqual(agent.commands, [.unlock])
         XCTAssertFalse(bad.success)
     }
 

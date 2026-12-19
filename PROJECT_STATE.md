@@ -1,6 +1,6 @@
 # E3Cockpit project state
 
-**Updated 2026-12-18 · Segway + 1.3.0 (14)**
+**Updated 2026-12-18 · Segway + 1.4.0 (15)**
 
 ## Release
 - One iOS 26 app, com.e3cockpit.app, Swift 6, existing Keychain services and SwiftData schema.
@@ -45,6 +45,11 @@
   ask for shows a Confirm button. Not exposed to Copilot: Force Re-Pair, Register Lab, backup import.
 - Replies carry `CopilotCard`s (report, places, rides, action status). Edge swipes track the finger,
   unpaired Home shows a pairing card, Cockpit covers the map until GPS arrives.
+
+- 1.4.0: with a Gemini key every message goes to the model; the on-phone parser only covers no key or
+  no connection. Scooter changes need the model's `certainty: asked` (plus matching words once calendar or
+  place text is in the chat), otherwise a Confirm button. Suggestions come from `CopilotSuggestionEngine`
+  and `CopilotHabitStore` (UserDefaults, on device: questions, places learned from nights and class hours).
 
 ## Maps and history
 - Spoken turn-by-turn navigation (`NavigationAnnouncementCoordinator`, `ManeuverAnnouncementPolicy`,

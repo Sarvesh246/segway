@@ -13,6 +13,9 @@ struct CopilotEntry: Identifiable, Sendable {
     /// The question to answer again once the action succeeds.
     var followUp: String?
     var cards: [CopilotAttachment] = []
+    var topic: String?
+    /// The model's guesses at what comes next.
+    var followUps: [String] = []
 }
 
 @MainActor @Observable
@@ -22,8 +25,8 @@ final class CopilotSession {
         "Find somewhere new to eat", "Can I make all my classes?",
         "Where did I park last time?", errandPrompt
     ]
-    /// Things Copilot does itself, offered ahead of the questions.
-    static let actionPrompts = ["Full scooter report", "Lock my scooter", "Navigate to Kroger"]
+    /// Set by the app; previews and tests learn nothing.
+    var habits: CopilotHabitStore?
     var entries: [CopilotEntry] = []
     var respond: ((String) async throws -> CopilotEntry)?
     var onAccept: ((ProposedItineraryCard) -> Void)?
@@ -64,10 +67,10 @@ final class CopilotSession {
             entries.append(.init(message: .init(role: .assistant, text: reply, createdAt: .now)))
             return
         }
-        answer(query)
+        answer(query, learn: ride)
     }
 
-    private func answer(_ query: String) {
+    private func answer(_ query: String, learn ride: CockpitRide? = nil) {
         guard let respond else { return }
         let turn = generation
         waiting = true
@@ -83,7 +86,39 @@ final class CopilotSession {
             guard turn == generation else { return }
             entries.append(reply)
             waiting = false
+            if let ride { record(query, topic: reply.topic, ride: ride) }
         }
+    }
+
+    private func record(_ query: String, topic: String?, ride: CockpitRide) {
+        guard let habits, let topic else { return }
+        let earlier = entries.dropLast(2).last { $0.message.role == .assistant }?.topic
+        habits.record(.init(topic: topic, text: query, date: .now,
+                            place: habits.kind(of: ride.riderPosition ?? ride.camera.value?.target),
+                            previous: earlier, opener: earlier == nil && entries.count <= 2))
+    }
+
+    /// What to offer: four openers for an empty chat, then likely next questions.
+    func suggestions(ride: CockpitRide, here: GeoCoordinate?, now: Date = .now) -> [CopilotSuggestion] {
+        let store = habits ?? CopilotHabitStore()
+        let data = ride.data
+        let t = data.telemetry
+        let situation = CopilotSituation(
+            now: now, place: store.kind(of: here ?? ride.riderPosition), connected: data.connected,
+            awake: data.connected ? t.isScooterAwake.live : nil,
+            locked: t.isLocked.displayed(connected: data.connected).value,
+            battery: t.stateOfChargePercent.displayed(connected: data.connected).value,
+            lightsOn: t.ambient.enabled.displayed(connected: data.connected).value,
+            hasParking: data.parking != nil,
+            knowsHome: store.coordinate(of: .home) != nil, knowsCampus: store.coordinate(of: .campus) != nil
+        )
+        guard let last = entries.last(where: { $0.message.role == .assistant }) else {
+            return CopilotSuggestionEngine.openers(situation, asks: store.asks)
+        }
+        return CopilotSuggestionEngine.followUps(
+            topic: last.topic, proposed: last.followUps,
+            asked: Set(entries.filter { $0.message.role == .rider }.map(\.message.text)),
+            asks: store.asks, situation: situation)
     }
 
     /// The rider's yes or no to an offered action.
