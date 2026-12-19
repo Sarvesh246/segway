@@ -71,6 +71,14 @@ final class CopilotSuggestionTests: XCTestCase {
         XCTAssertTrue(CopilotReplyParser.split("Plain reply").next.isEmpty)
     }
 
+    func testScooterGuideCarriesTheFactsCopilotTeachesFrom() {
+        let guide = ScooterKnowledge.guide
+        for fact in ["42 to 48 psi", "368 Wh", "14 throttle sensor", "STOP AT ONCE", "3 seconds to wake"] {
+            XCTAssertTrue(guide.contains(fact), fact)
+        }
+        XCTAssertLessThan(guide.count, 16_000, "Sent with every question, so keep it tight")
+    }
+
     func testWordsInsideOtherWordsDoNotTrigger() {
         XCTAssertNil(CopilotProvider.Intent("what's the weather"))
         XCTAssertNil(CopilotProvider.Intent("arrange my day"))

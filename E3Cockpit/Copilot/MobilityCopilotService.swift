@@ -144,7 +144,7 @@ final class MobilityCopilotService {
         // A card proposed for an earlier question must not attach to this answer.
         handlers.beginTurn(query: query)
         let startedIn = conversation
-        let instruction = Self.systemInstruction + "\n\nCurrent state:\n" + (await handlers.contextSummary())
+        let instruction = Self.systemInstruction + "\n\n" + ScooterKnowledge.guide + "\n\nCurrent state:\n" + (await handlers.contextSummary())
         let question: [String: Any] = ["role": "user", "parts": [["text": query]]]
         var contents = history + [question]
         var finalText: String?

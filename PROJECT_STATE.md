@@ -55,6 +55,10 @@
   Thinking). 20 s per request, no retry after a timeout, 35 s per reply, 5 s location lookup. Settings has
   Test connection.
 
+- Unreleased after 1.4.1: Copilot carries an E3 Pro guide (`ScooterKnowledge`, sourced from Segway's manual,
+  spec page, the E2 Pro self-test codes and a parts seller's E3 list) and tutor-style rules for faults and
+  how-it-works questions. Pushed with [skip ci], so not compile-checked.
+
 ## Maps and history
 - Spoken turn-by-turn navigation (`NavigationAnnouncementCoordinator`, `ManeuverAnnouncementPolicy`,
   `AVNavigationSpeechService`, `NavigationSpeechFormatter`, `OverpassRoadControlClient`) integrates into `RouteGuidance`
