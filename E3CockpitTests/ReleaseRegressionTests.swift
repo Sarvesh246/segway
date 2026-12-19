@@ -142,10 +142,12 @@ final class ReleaseRegressionTests: XCTestCase {
             .init(card: .places([.init(id: "1", title: "Kroger Marketplace",
                                        coordinate: .init(latitude: 30.62, longitude: -96.34), distance: "1.2 mi")]))
         ]
-        parked.copilot.entries = [
+        // A second ride: the first sheet clears its chat as it goes away.
+        let other = CockpitRide()
+        other.copilot.entries = [
             .init(message: .init(role: .rider, text: "Lock my scooter", createdAt: .now)), done
         ]
-        try await render(CopilotSheetView(ride: parked), phone, "CopilotActions")
+        try await render(CopilotSheetView(ride: other), phone, "CopilotActions")
         let summary = RideSummary(
             id: UUID(), startedAt: .now.addingTimeInterval(-700), endedAt: .now,
             distanceMiles: .measured(1.84, at: .now), startSoCPercent: .measured(78, at: .now),

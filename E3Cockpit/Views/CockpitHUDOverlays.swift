@@ -92,7 +92,8 @@ struct CockpitTelemetryCluster: View {
         VStack(alignment: .leading, spacing: S.xs) {
             HStack(alignment: .firstTextBaseline, spacing: S.xs) {
                 Text(displayedSpeed.live.map { $0.formatted(.number.precision(.fractionLength($0 > 0 && $0 < 1 ? 1 : 0))) } ?? "—")
-                    .font(verticalSize == .compact ? DesignSystem.HUD.compactSpeed : DesignSystem.HUD.speed)
+                    .font(displayedSpeed.live == nil ? F.instrument
+                          : verticalSize == .compact ? DesignSystem.HUD.compactSpeed : DesignSystem.HUD.speed)
                     .minimumScaleFactor(DesignSystem.HUD.fit)
                     .lineLimit(1)
                     .foregroundStyle(speed.provenance.isStale ? P.staleText : P.textPrimary)

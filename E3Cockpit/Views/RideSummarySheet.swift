@@ -58,7 +58,7 @@ struct RideSummarySheet: View {
 
     private var batteryText: String {
         if let start = summary.startSoCPercent.value, let end = summary.endSoCPercent.value {
-            return "\(Int(start.rounded()))% → \(Int(end.rounded()))%"
+            return "\(Int(start.rounded()))→\(Int(end.rounded()))%"
         }
         if let end = summary.endSoCPercent.value {
             return "Ended at \(Int(end.rounded()))%"
@@ -184,7 +184,7 @@ struct RideSummarySheet: View {
                 .font(F.reading)
                 .foregroundStyle(P.textPrimary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .minimumScaleFactor(0.6)
             if let source { ProvenancePill(source: source) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
