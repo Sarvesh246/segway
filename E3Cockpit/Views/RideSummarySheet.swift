@@ -73,9 +73,9 @@ struct RideSummarySheet: View {
         NavigationStack {
             ScrollView {
             VStack(spacing: S.lg) {
-                if route.count > 1 {
-                    RideMap(camera: .init(target: route[0], tilt: 0), tracking: false,
-                            layers: .init(segments: [.init(points: route,
+                if summary.route.count > 1 {
+                    RideMap(camera: .init(target: summary.route[0], tilt: 0), tracking: false,
+                            layers: .init(segments: [.init(points: summary.route,
                                                           gradePercent: .unavailable(reason: "No elevation profile"))]),
                             interactive: false, fitPins: true)
                         .allowsHitTesting(false)
