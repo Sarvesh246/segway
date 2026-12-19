@@ -6,8 +6,15 @@ protocol GeminiHTTPTransport: Sendable {
 }
 
 struct URLSessionGeminiTransport: GeminiHTTPTransport {
+    /// A hard ceiling per request; the request's own timeout only measures silence.
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForResource = 25
+        return URLSession(configuration: configuration)
+    }()
+
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-        try await URLSession.shared.data(for: request)
+        try await Self.session.data(for: request)
     }
 }
 
@@ -38,8 +45,9 @@ enum MobilityCopilotError: Error, Equatable, Sendable, LocalizedError {
 @MainActor
 final class MobilityCopilotService {
     static let maxToolIterations = 8
-    /// Tried first for better tool use; `defaultModelID` covers keys that can't use it.
-    static let primaryModelID = "gemini-3.5-flash"
+    static let requestTimeout: TimeInterval = 20
+    /// The whole answer, tool rounds included. Past this the phone answers instead.
+    static let replyBudget: Duration = .seconds(35)
     static let defaultModelID = "gemini-3.5-flash-lite"
 
     private let credentials: KeychainCredentialStore
@@ -71,7 +79,7 @@ final class MobilityCopilotService {
         self.handlers = handlers
         self.registry = CopilotToolRegistry(handlers: handlers)
         self.modelContext = modelContext
-        self.modelID = modelID ?? Self.primaryModelID
+        self.modelID = modelID ?? Self.defaultModelID
     }
 
     /// Starts a new chat with no memory of the previous one.
@@ -107,7 +115,7 @@ final class MobilityCopilotService {
                     continue
                 }
                 return (data, http)
-            } catch let error as URLError where attempt == 0 && error.code != .cancelled {
+            } catch let error as URLError where attempt == 0 && error.code != .cancelled && error.code != .timedOut {
                 try await Task.sleep(for: .milliseconds(700))
             }
         }
@@ -141,15 +149,16 @@ final class MobilityCopilotService {
         var contents = history + [question]
         var finalText: String?
 
-        var model = modelID
+        let deadline = ContinuousClock.now + Self.replyBudget
         var interrupted = false
         for round in 0..<Self.maxToolIterations {
+            if round > 0, ContinuousClock.now >= deadline { break }
             let body: [String: Any] = [
                 "systemInstruction": ["parts": [["text": instruction]]],
                 "contents": contents,
                 "tools": [["functionDeclarations": declarationsObj]]
             ]
-            var req = URLRequest(url: try endpoint(model), timeoutInterval: 30)
+            var req = URLRequest(url: try endpoint(modelID), timeoutInterval: Self.requestTimeout)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
@@ -160,13 +169,7 @@ final class MobilityCopilotService {
 
             let data: Data
             do {
-                var (body, http) = try await send(req)
-                // Fall back before any tool has run, so nothing is ever done twice.
-                if round == 0, !(200..<300).contains(http.statusCode), model != Self.defaultModelID {
-                    model = Self.defaultModelID
-                    req.url = try endpoint(model)
-                    (body, http) = try await send(req)
-                }
+                let (body, http) = try await send(req)
                 guard (200..<300).contains(http.statusCode) else {
                     let errJSON = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
                     let errMsg = (errJSON?["error"] as? [String: Any])?["message"] as? String

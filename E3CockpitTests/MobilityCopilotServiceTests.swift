@@ -95,6 +95,36 @@ final class MobilityCopilotServiceTests: XCTestCase {
     }
 }
 
+private final class GeminiSlowTransport: GeminiHTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen: [URL] = []
+    var requests: [URL] { lock.withLock { seen } }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        lock.withLock { if let url = request.url { seen.append(url) } }
+        throw URLError(.timedOut)
+    }
+}
+
+extension MobilityCopilotServiceTests {
+    /// A timeout must end the wait at once, on the model that is known to work.
+    @MainActor
+    func testTimeoutIsNotRetriedAndUsesTheDefaultModel() async throws {
+        let transport = GeminiSlowTransport()
+        let service = MobilityCopilotService(
+            credentials: KeychainCredentialStore(backend: GeminiMockKeychain()),
+            transport: transport, handlers: CopilotToolHandlers(ride: CockpitRide()))
+        do {
+            _ = try await service.ask("How far can I go?", ride: CockpitRide())
+            XCTFail("Expected a timeout")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .timedOut)
+        }
+        XCTAssertEqual(transport.requests.count, 1)
+        XCTAssertTrue(transport.requests.first?.absoluteString.contains(MobilityCopilotService.defaultModelID) == true)
+    }
+}
+
 private struct GeminiErrorMockTransport: GeminiHTTPTransport {
     let statusCode: Int
     let body: String

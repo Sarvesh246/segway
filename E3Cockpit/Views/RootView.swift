@@ -176,6 +176,7 @@ struct RootView: View {
                 // Coarse fixes are enough to answer "what's nearby", including indoors.
                 let location = TripLocation()
                 location.requiredAccuracy = 200
+                location.lookupTimeout = .seconds(5)
                 let handlers = CopilotToolHandlers(ride: ride, modelContext: context,
                                                    location: location, calendar: TripSources())
                 provider?.mobility = MobilityCopilotService(handlers: handlers, modelContext: context)

@@ -17,6 +17,7 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
     var backgroundUpdates = true
     /// Metres. Applies to one-off lookups only; live tracking keeps the strict limit.
     var requiredAccuracy: CLLocationAccuracy = 50
+    var lookupTimeout: Duration = .seconds(20)
     private var lastDelivered: Date?
     private var pending: CheckedContinuation<GeoCoordinate, Error>?
     private var expiry: Task<Void, Never>?
@@ -41,7 +42,7 @@ final class TripLocation: NSObject, TripPositioning, @preconcurrency CLLocationM
         return try await withCheckedThrowingContinuation { continuation in
             pending = continuation
             timeout = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(20)) } catch { return }
+                do { try await Task.sleep(for: self?.lookupTimeout ?? .seconds(20)) } catch { return }
                 self?.fail()
             }
             if location.authorizationStatus == .notDetermined { location.requestWhenInUseAuthorization() }

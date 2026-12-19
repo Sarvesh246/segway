@@ -10,6 +10,7 @@ struct CopilotSheetView: View {
     var onStart: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var typing: Bool
     @State private var draft = ""
     @State private var suggestions: [CopilotSuggestion] = []
@@ -120,10 +121,11 @@ struct CopilotSheetView: View {
     private var nextChips: some View {
         ForEach(suggestions.prefix(CopilotSuggestionEngine.followUpCount)) { suggestion in
             Button { submit(suggestion.text) } label: {
-                Label(suggestion.text, systemImage: suggestion.icon)
-                    .font(F.pill).lineLimit(1).truncationMode(.tail)
-                    .padding(.horizontal, S.md)
-                    .frame(minHeight: S.xxl + S.md)
+                Text(suggestion.text)
+                    .font(F.pill).multilineTextAlignment(.center)
+                    .lineLimit(2).minimumScaleFactor(0.85)
+                    .padding(.horizontal, S.sm).padding(.vertical, S.xs)
+                    .frame(maxWidth: .infinity, minHeight: S.xxl + S.md, maxHeight: .infinity)
                     .background(P.surface1, in: M.capsule)
                     .overlay(M.capsule.strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
                     .contentShape(M.capsule)
@@ -150,8 +152,10 @@ struct CopilotSheetView: View {
     private var composer: some View {
         VStack(spacing: S.sm) {
             if !typing && !session.entries.isEmpty {
-                // Three short rows: everything on offer is visible without scrolling.
-                VStack(alignment: .leading, spacing: S.xs) { nextChips }
+                // Side by side and equal, so all three are visible without scrolling.
+                let row = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(spacing: S.xs)) : AnyLayout(HStackLayout(spacing: S.xs))
+                row { nextChips }.fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: S.xs) {
                 TextField("Ask Copilot", text: $draft)

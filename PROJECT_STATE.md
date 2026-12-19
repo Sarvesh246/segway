@@ -1,6 +1,6 @@
 # E3Cockpit project state
 
-**Updated 2026-12-18 · Segway + 1.4.0 (15)**
+**Updated 2026-12-18 · Segway + 1.4.1 (16)**
 
 ## Release
 - One iOS 26 app, com.e3cockpit.app, Swift 6, existing Keychain services and SwiftData schema.
@@ -50,6 +50,10 @@
   no connection. Scooter changes need the model's `certainty: asked` (plus matching words once calendar or
   place text is in the chat), otherwise a Confirm button. Suggestions come from `CopilotSuggestionEngine`
   and `CopilotHabitStore` (UserDefaults, on device: questions, places learned from nights and class hours).
+
+- 1.4.1: Copilot is back on `gemini-3.5-flash-lite` only (the slower `gemini-3.5-flash` left chats stuck on
+  Thinking). 20 s per request, no retry after a timeout, 35 s per reply, 5 s location lookup. Settings has
+  Test connection.
 
 ## Maps and history
 - Spoken turn-by-turn navigation (`NavigationAnnouncementCoordinator`, `ManeuverAnnouncementPolicy`,

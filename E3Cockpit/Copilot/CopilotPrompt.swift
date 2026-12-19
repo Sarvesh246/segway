@@ -45,7 +45,7 @@ extension MobilityCopilotService {
 
     Next questions:
     - End every reply with one last line exactly like: NEXT: first | second | third
-    - Three short things (under 40 characters) this rider is likely to want next in this conversation, \
+    - Three short things (under 28 characters) this rider is likely to want next in this conversation, \
     worded as they would say them, using specific names from your reply. Never suggest unlocking.
     """
 }

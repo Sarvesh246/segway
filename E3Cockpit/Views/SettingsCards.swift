@@ -133,6 +133,8 @@ struct SettingsIntegrationsCard: View {
     @State private var geminiKey = ""
     @State private var geminiSaved = false
     @State private var saveFailed = false
+    @State private var checking = false
+    @State private var checkResult: String?
     @State private var maskedKey: String? = {
         guard let stored = try? KeychainCredentialStore.shared.string(for: .geminiAPIKey), !stored.isEmpty else { return nil }
         return Self.mask(stored)
@@ -145,8 +147,19 @@ struct SettingsIntegrationsCard: View {
         return "\(prefix)••••••"
     }
 
+    private func testConnection() {
+        guard let key = try? KeychainCredentialStore.shared.string(for: .geminiAPIKey), !key.isEmpty else { return }
+        checking = true
+        checkResult = nil
+        Task {
+            checkResult = await GeminiConnectionCheck.run(apiKey: key)
+            checking = false
+        }
+    }
+
     private func saveKey(remove: Bool = false) {
         guard remove || !trimmed.isEmpty else { return }
+        checkResult = nil
         do {
             if remove {
                 try KeychainCredentialStore.shared.delete(.geminiAPIKey)
@@ -199,6 +212,11 @@ struct SettingsIntegrationsCard: View {
                         if !saveFailed { geminiKey = "" }
                     }.foregroundStyle(P.caution).gloveTapTarget()
                 }
+            }
+            if hasKey {
+                Button(checking ? "Testing…" : "Test connection") { testConnection() }
+                    .foregroundStyle(P.powerDrawAccent).gloveTapTarget().disabled(checking)
+                if let checkResult { Text(checkResult).drawerNote().textSelection(.enabled) }
             }
             if saveFailed {
                 Text("Couldn’t update the key. Unlock your phone and try again.").drawerNote()
