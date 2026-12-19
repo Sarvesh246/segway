@@ -205,7 +205,7 @@ struct FloatingCommandToast: View {
             .background(.ultraThinMaterial, in: M.capsule)
             .overlay(M.capsule.strokeBorder(isError ? P.caution.opacity(0.45) : P.hairline, lineWidth: M.hairlineWidth))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cockpitPress)
         .padding(.horizontal, S.lg)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)

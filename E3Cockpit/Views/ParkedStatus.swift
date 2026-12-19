@@ -13,6 +13,7 @@ struct ParkedStatus: View {
     var onAttachRackPhoto: ((Data) -> Void)?
     let connecting: Bool
     let connectionMessage: String?
+    var showsConnect = true
     @State private var photoLoadFailed = false
     @State private var hasPairing = false
     @State private var showCamera = false
@@ -54,7 +55,7 @@ struct ParkedStatus: View {
                     .animation(reduceMotion ? nil : DesignSystem.Motion.snappy, value: data.connected)
                 }
                 Spacer(minLength: S.xs)
-                if !data.connected {
+                if !data.connected && showsConnect {
                     Button { send?(.connectBLE) } label: {
                         Text(connecting ? "Connecting…" : (hasPairing ? "Connect" : "Pair"))
                             .font(F.detail)
@@ -68,6 +69,7 @@ struct ParkedStatus: View {
                 Button { send?(.open(.settings)) } label: {
                     Image(systemName: "gearshape").font(F.reading).gloveTapTarget()
                         .background(P.surface1, in: Circle())
+                        .overlay(Circle().strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
                 }.accessibilityLabel("Settings")
             }
             if let connectionMessage { Text(connectionMessage).font(F.pill).foregroundStyle(P.caution) }

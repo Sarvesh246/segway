@@ -246,7 +246,7 @@ struct RegisterLabView: View {
                 .gloveTapTarget()
                 .background(P.surface2, in: RoundedRectangle(cornerRadius: M.controlRadius, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cockpitPress)
     }
 
     private func captureSnapshot(slot: String) {

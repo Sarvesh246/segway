@@ -59,7 +59,7 @@ struct ParkedRangeDisclosure: View {
             .padding(.horizontal, S.lg)
             .padding(.vertical, S.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(P.surface1, in: RoundedRectangle(cornerRadius: M.cardRadius))
+            .cardSurface()
         } else if let band = data.lastRange.value {
             HStack(spacing: S.sm) {
                 Text("Last known range").font(F.detail)
@@ -70,7 +70,7 @@ struct ParkedRangeDisclosure: View {
             .foregroundStyle(P.staleText)
             .padding(.horizontal, S.lg)
             .frame(maxWidth: .infinity, minHeight: M.minimumTouchTarget)
-            .background(P.surface1, in: RoundedRectangle(cornerRadius: M.cardRadius))
+            .cardSurface()
             .accessibilityElement(children: .combine)
         }
     }

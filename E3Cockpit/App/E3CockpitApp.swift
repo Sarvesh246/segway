@@ -73,6 +73,7 @@ struct E3CockpitApp: App {
                 }
             }
             .preferredColorScheme(.dark)
+            .fontDesign(.rounded)
             .scrollIndicators(.hidden)
             .onOpenURL { url in
                 SegwayPlusDeepLinkCoordinator.shared.handle(url)

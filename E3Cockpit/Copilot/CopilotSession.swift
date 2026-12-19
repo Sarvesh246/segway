@@ -12,14 +12,18 @@ struct CopilotEntry: Identifiable, Sendable {
     var action: CopilotAction?
     /// The question to answer again once the action succeeds.
     var followUp: String?
+    var cards: [CopilotAttachment] = []
 }
 
 @MainActor @Observable
 final class CopilotSession {
+    static let errandPrompt = "Optimize errands this week"
     static let prompts = [
         "Find somewhere new to eat", "Can I make all my classes?",
-        "Where did I park last time?", "Optimize errands this week"
+        "Where did I park last time?", errandPrompt
     ]
+    /// Things Copilot does itself, offered ahead of the questions.
+    static let actionPrompts = ["Full scooter report", "Lock my scooter", "Navigate to Kroger"]
     var entries: [CopilotEntry] = []
     var respond: ((String) async throws -> CopilotEntry)?
     var onAccept: ((ProposedItineraryCard) -> Void)?
@@ -49,7 +53,7 @@ final class CopilotSession {
             if query.lowercased().contains("park") {
                 reply = ride.data.parking.map { "Last saved parking spot · " + $0.title }
                     ?? "There’s no saved parking spot yet."
-            } else if query == Self.prompts[3], let errand = ride.data.errand {
+            } else if query == Self.errandPrompt, let errand = ride.data.errand {
                 entries.append(.init(message: .init(role: .assistant,
                     text: errand.value ?? "No errand estimate available.", createdAt: .now),
                     contextSource: errand.provenance))
@@ -103,6 +107,24 @@ final class CopilotSession {
             } else {
                 answer("My scooter is on now. Please answer my earlier question: " + question)
             }
+        }
+    }
+
+    /// The rider's tap on a proposed command.
+    func confirm(_ attachment: UUID, in entryID: UUID, ride: CockpitRide) {
+        guard !ride.data.moving, !waiting, let agent = ride.agent,
+              let index = entries.firstIndex(where: { $0.id == entryID }),
+              let slot = entries[index].cards.firstIndex(where: { $0.id == attachment }),
+              case .confirm(let command) = entries[index].cards[slot].card else { return }
+        let turn = generation
+        waiting = true
+        Task { @MainActor in
+            let result = await agent.run(command)
+            guard turn == generation else { return }
+            waiting = false
+            guard let index = entries.firstIndex(where: { $0.id == entryID }),
+                  let slot = entries[index].cards.firstIndex(where: { $0.id == attachment }) else { return }
+            entries[index].cards[slot].card = .status(command, result)
         }
     }
 

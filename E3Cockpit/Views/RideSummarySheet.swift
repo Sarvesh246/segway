@@ -9,6 +9,8 @@ struct RideSummary: Identifiable, Sendable {
     let endSoCPercent: ProvenancedValue<Double>
     let energyWh: ProvenancedValue<Double>
     let comparison: RideComparison
+    /// GPS fixes from the ride, for the thumbnail. Not persisted.
+    var route: [GeoCoordinate] = []
 
     var durationSeconds: TimeInterval { max(0, endedAt.timeIntervalSince(startedAt)) }
 
@@ -71,9 +73,20 @@ struct RideSummarySheet: View {
         NavigationStack {
             ScrollView {
             VStack(spacing: S.lg) {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: S.sm), GridItem(.flexible(), spacing: S.sm)],
-                          spacing: S.sm) {
-                    statTile("Distance", icon: "map", value: distanceValue, source: summary.distanceMiles.provenance)
+                if route.count > 1 {
+                    RideMap(camera: .init(target: route[0], tilt: 0), tracking: false,
+                            layers: .init(segments: [.init(points: route,
+                                                          gradePercent: .unavailable(reason: "No elevation profile"))]),
+                            interactive: false, fitPins: true)
+                        .allowsHitTesting(false)
+                        .frame(height: DesignSystem.Dashboard.heroHeight)
+                        .clipShape(RoundedRectangle(cornerRadius: M.cardRadius, style: .continuous))
+                        .accessibilityLabel("Map of this ride")
+                }
+
+                headline
+
+                HStack(alignment: .top, spacing: S.sm) {
                     statTile("Duration", icon: "clock", value: durationText, source: nil)
                     statTile("Battery", icon: "battery.75percent", value: batteryText, source: summary.endSoCPercent.provenance)
                     statTile("Efficiency", icon: "bolt.fill", value: efficiencyValue,
@@ -105,7 +118,7 @@ struct RideSummarySheet: View {
                         .foregroundStyle(P.canvas)
                         .background(P.powerDraw, in: M.capsule)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.cockpitPress)
             }
             .padding(S.lg)
             }
@@ -116,13 +129,25 @@ struct RideSummarySheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(.dark, for: .navigationBar)
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
         .obsidianSheetChrome()
     }
 
-    private var distanceValue: String {
-        guard let miles = summary.distanceMiles.value else { return "—" }
-        return (miles * factor).formatted(.number.precision(.fractionLength(2))) + " " + distanceUnit
+    /// Distance is the number riders look for, so it gets the room.
+    private var headline: some View {
+        VStack(spacing: S.xs) {
+            HStack(alignment: .firstTextBaseline, spacing: S.xs) {
+                Text(summary.distanceMiles.value.map {
+                    ($0 * factor).formatted(.number.precision(.fractionLength(2)))
+                } ?? "—")
+                    .font(DesignSystem.HUD.compactSpeed)
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                Text(distanceUnit).font(F.reading).foregroundStyle(P.textSecondary)
+            }
+            ProvenancePill(source: summary.distanceMiles.provenance)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 
     private var efficiencyValue: String {
@@ -164,11 +189,7 @@ struct RideSummarySheet: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(S.md)
-        .background(P.surface1, in: RoundedRectangle(cornerRadius: M.controlRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: M.controlRadius, style: .continuous)
-                .strokeBorder(P.hairline, lineWidth: M.hairlineWidth)
-        )
+        .cardSurface(M.controlRadius)
         .accessibilityElement(children: .combine)
     }
 }

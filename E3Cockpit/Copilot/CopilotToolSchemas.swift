@@ -17,6 +17,11 @@ enum CopilotToolName: String, CaseIterable, Codable, Sendable {
     case proposeItinerary = "propose_itinerary"
     case getCurrentLocation = "get_current_location"
     case requestScooterWake = "request_scooter_wake"
+    case getScooterReport = "get_scooter_report"
+    case controlScooter = "control_scooter"
+    case openScreen = "open_screen"
+    case navigateTo = "navigate_to"
+    case getRideHistory = "get_ride_history"
 }
 
 struct GeminiSchemaProperty: Codable, Equatable, Sendable {

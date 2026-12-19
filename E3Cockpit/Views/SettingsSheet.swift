@@ -80,7 +80,7 @@ struct SettingsSheet: View {
             .foregroundStyle(P.textPrimary)
             .font(F.detail)
             .monospacedDigit()
-            .buttonStyle(.plain)
+            .buttonStyle(.cockpitPress)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

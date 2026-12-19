@@ -9,7 +9,7 @@ struct CopilotSheetView: View {
     let ride: CockpitRide
     var onStart: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var typing: Bool
     @State private var draft = ""
     private var session: CopilotSession { ride.copilot }
@@ -42,10 +42,15 @@ struct CopilotSheetView: View {
         }
         .padding(.horizontal, S.lg).padding(.bottom, S.sm)
         .font(F.detail).monospacedDigit().foregroundStyle(P.textPrimary)
-        .tint(P.powerDraw).buttonStyle(.plain)
+        .tint(P.powerDraw).buttonStyle(.cockpitPress)
         .background(P.canvas.ignoresSafeArea())
         .obsidianSheetChrome()
+        .animation(DesignSystem.Motion.arrive, value: session.entries.count)
         .animation(DesignSystem.Motion.snappy, value: session.waiting)
+        .sensoryFeedback(DesignSystem.Haptics.confirmation, trigger: session.entries.count) { old, new in
+            new > old && session.entries.last?.message.role == .assistant
+        }
+        .onChange(of: ride.sheetDismissals) { dismiss() }
         .onChange(of: ride.data.moving, initial: true) { _, moving in
             if moving { typing = false; dismiss() }
         }
@@ -60,7 +65,7 @@ struct CopilotSheetView: View {
                     if session.entries.isEmpty {
                         VStack(alignment: .leading, spacing: S.sm) {
                             Text("Your riding assistant").font(F.reading)
-                            Text("Ask about remaining range, places to eat, today's schedule, or where you parked.")
+                            Text("Ask for a full report, lock or power your scooter, navigate anywhere, or plan your day.")
                                 .foregroundStyle(P.textSecondary)
                             if let soc = ride.data.telemetry.stateOfChargePercent.live, ride.data.connected {
                                 Label("\(soc, format: .number.precision(.fractionLength(0)))% live · \(ride.data.telemetry.modeLabel.live ?? "Mode unavailable")",
@@ -78,7 +83,10 @@ struct CopilotSheetView: View {
                         VStack(alignment: .leading, spacing: S.sm) { chips }
                     }
                     ForEach(session.entries) { entry in
-                        row(entry).id(entry.id)
+                        CopilotEntryRow(entry: entry, ride: ride, onStart: onStart)
+                            .id(entry.id)
+                            .transition(reduceMotion ? .opacity : .asymmetric(
+                                insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
                     }
                     if session.waiting {
                         CopilotThinkingPill()
@@ -94,76 +102,8 @@ struct CopilotSheetView: View {
         }
     }
 
-    private func row(_ entry: CopilotEntry) -> some View {
-        let message = entry.message
-        return VStack(alignment: .leading, spacing: S.sm) {
-            Rectangle().fill(P.hairline).frame(height: M.hairlineWidth)
-            Text(message.role == .rider ? "You" : "Copilot").font(F.pill).foregroundStyle(P.textSecondary)
-            if let source = entry.scooterSource, source.shouldDisplayPill {
-                Text("Scooter").font(F.pill).provenancePill(for: source)
-            }
-            if let source = entry.contextSource, source.shouldDisplayPill { ProvenancePill(source: source) }
-            if message.role == .assistant {
-                CopilotMessageText(text: message.text)
-            } else {
-                Text(message.text).fixedSize(horizontal: false, vertical: true)
-            }
-            if let action = entry.action { actionButtons(action, entry: entry) }
-            if let spot = entry.parking, spot.coordinate.isValid {
-                RideMap(
-                    camera: .init(target: spot.coordinate, tilt: 0),
-                    layers: .init(racks: [.init(title: spot.title, coordinate: spot.coordinate)]), interactive: false
-                )
-                .allowsHitTesting(false).frame(height: DesignSystem.Dashboard.heroHeight)
-                .clipShape(RoundedRectangle(cornerRadius: M.controlRadius))
-                Button("Walk back in Apple Maps") { ride.send?(.walkBack(spot)) }
-                    .gloveTapTarget().disabled(ride.data.moving)
-                TelemetryReadout(reading: spot.parkedAt, font: F.detail) {
-                    Text($0.formatted(date: .abbreviated, time: .shortened))
-                }
-            }
-            if message.role == .assistant, let card = message.itinerary {
-                CopilotItineraryCard(card: card, details: entry.details,
-                    canStart: ride.planning.start != nil && entry.details != nil, accepted: ride.data.departure == card) { action in
-                    guard session.perform(action, entry: entry, ride: ride) else { return }
-                    if action == .start { dismiss(); onStart?() }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func actionButtons(_ action: CopilotAction, entry: CopilotEntry) -> some View {
-        HStack(spacing: S.sm) {
-            switch action {
-            case .wakeScooter:
-                pill("Turn on scooter", icon: "power", tint: P.regen) {
-                    session.resolve(entry, approved: true, ride: ride)
-                }
-                pill("Not now", icon: "xmark", tint: P.textSecondary) {
-                    session.resolve(entry, approved: false, ride: ride)
-                }
-            case .openLocationSettings:
-                pill("Open location settings", icon: "location", tint: P.powerDraw) {
-                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                }
-            }
-        }
-        .disabled(session.waiting || ride.data.moving)
-    }
-
-    private func pill(_ title: String, icon: String, tint: Color, run: @escaping () -> Void) -> some View {
-        Button(action: run) {
-            Label(title, systemImage: icon)
-                .padding(.horizontal, S.lg).gloveTapTarget()
-                .foregroundStyle(tint)
-                .background(P.surface1, in: M.capsule)
-                .overlay(M.capsule.strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
-        }
-    }
-
     private var chips: some View {
-        ForEach(CopilotSession.prompts, id: \.self) { prompt in
+        ForEach(CopilotSession.actionPrompts + CopilotSession.prompts, id: \.self) { prompt in
             Button { submit(prompt) } label: {
                 Label(prompt, systemImage: promptIcon(prompt))
                     .multilineTextAlignment(.leading).padding(.horizontal, S.lg)
@@ -174,6 +114,9 @@ struct CopilotSheetView: View {
     }
 
     private func promptIcon(_ prompt: String) -> String {
+        if prompt.contains("report") { return "list.bullet.rectangle" }
+        if prompt.contains("Lock") { return "lock.fill" }
+        if prompt.contains("Navigate") { return "map.fill" }
         if prompt.contains("eat") { return "fork.knife" }
         if prompt.contains("class") { return "calendar" }
         if prompt.contains("park") { return "parkingsign.circle" }

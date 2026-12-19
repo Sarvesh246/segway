@@ -31,18 +31,22 @@ struct ParkedDashboardView: View {
     @State private var taps = 0
     @State private var impactTaps = 0
     @State private var activeControl: String?
+    /// Assumed until the Keychain says otherwise, so paired riders never see the pairing card flash.
+    @State private var hasPairing = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var size
     private var t: ScooterTelemetry { data.telemetry }
     private var soc: ProvenancedValue<Double> { t.stateOfChargePercent.displayed(connected: data.connected) }
     private var awake: Bool? { data.connected ? t.isScooterAwake.live : nil }
     private var animation: Animation? { reduceMotion || !motion ? nil : DesignSystem.Motion.snappy }
+    private var needsPairing: Bool { !data.connected && !hasPairing && !connecting }
 
     var body: some View {
         ScrollView {
             VStack(spacing: S.md) {
                 ParkedStatus(data: data, send: send, proximity: proximity, onAttachRackPhoto: onAttachRackPhoto,
-                             connecting: connecting, connectionMessage: connectionMessage)
+                             connecting: connecting, connectionMessage: connectionMessage,
+                             showsConnect: !needsPairing)
                 if size.isAccessibilitySize, soc.value != nil {
                     Button { openDrawer?(.battery) } label: {
                         TelemetryReadout(reading: soc) { Text("Battery \($0, format: .number.precision(.fractionLength(0)))%") }
@@ -53,6 +57,11 @@ struct ParkedDashboardView: View {
                 if data.connected {
                     controls
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                }
+                if needsPairing {
+                    ParkedPairingCard { send?(.connectBLE) }
+                        .disabled(data.moving || send == nil)
+                        .transition(.opacity)
                 }
                 destinations
                 ForEach(data.cards, id: \.self) {
@@ -71,30 +80,35 @@ struct ParkedDashboardView: View {
         }
         .scrollIndicators(.hidden)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .simultaneousGesture(DragGesture(minimumDistance: S.xl).onEnded { drag in
-            guard !data.moving, !busy, width > 0 else { return }
-            let dx = drag.translation.width
-            guard abs(dx) > M.minimumTouchTarget, abs(dx) > 2 * abs(drag.translation.height) else { return }
-            if swipeCockpit && drag.startLocation.x < DesignSystem.Dashboard.edgeZone && dx > 0 {
-                openCockpit?()
-            } else if swipeMaps && drag.startLocation.x > width - DesignSystem.Dashboard.edgeZone && dx < 0 {
-                showMap()
-            }
-        })
+        .modifier(EdgeSwipePeek(
+            width: width, enabled: !data.moving && !busy,
+            leading: swipeCockpit && openCockpit != nil
+                ? EdgeSwipePeek.Target(title: "Cockpit", icon: "speedometer") { openCockpit?() } : nil,
+            trailing: swipeMaps ? EdgeSwipePeek.Target(title: "Maps", icon: "map.fill") { showMap() } : nil
+        ))
+        .task(id: "\(data.connected)-\(connecting)") {
+            hasPairing = (try? KeychainCredentialStore.shared.loadBLEPairing()) != nil
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack(spacing: S.md) {
                 Button { openCockpit?() } label: {
                     Label(navigating ? "Resume route" : "Cockpit", systemImage: navigating ? "location.fill" : "speedometer")
                         .frame(maxWidth: .infinity).gloveTapTarget()
-                        .foregroundStyle(P.canvas).background(P.powerDraw, in: M.capsule)
+                        .foregroundStyle(needsPairing ? P.textPrimary : P.canvas)
+                        .background(needsPairing ? P.surface2 : P.powerDraw, in: M.capsule)
                 }.disabled(openCockpit == nil)
                 orb
             }
             .padding(.horizontal, S.lg).padding(.vertical, S.sm)
             .background(P.canvas)
+            // Content fades out under the bar instead of being sliced by it.
+            .overlay(alignment: .top) {
+                LinearGradient(colors: [P.canvas.opacity(0), P.canvas], startPoint: .top, endPoint: .bottom)
+                    .frame(height: S.xl).offset(y: -S.xl).allowsHitTesting(false)
+            }
         }
         .font(F.detail).monospacedDigit().foregroundStyle(P.textPrimary)
-        .buttonStyle(.plain).background(P.canvas.ignoresSafeArea())
+        .buttonStyle(.cockpitPress).background(P.canvas.ignoresSafeArea())
         .cockpitHaptic(DesignSystem.Haptics.selection, trigger: taps)
         .cockpitHaptic(DesignSystem.Haptics.impact, trigger: impactTaps)
     }
@@ -106,6 +120,7 @@ struct ParkedDashboardView: View {
             reduceMotion: reduceMotion,
             motionEnabled: motion,
             isAccessibilitySize: size.isAccessibilitySize,
+            compact: data.connected || needsPairing,
             openBattery: { openDrawer?(.battery) }
         )
     }
@@ -160,7 +175,7 @@ struct ParkedDashboardView: View {
             Text(title).font(F.pill).lineLimit(size.isAccessibilitySize ? nil : 2).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity).gloveTapTarget().padding(.vertical, S.sm)
-        .background(active ? P.surface2.opacity(0.6) : P.surface1, in: RoundedRectangle(cornerRadius: M.controlRadius))
+        .cardSurface(M.controlRadius, fill: active ? P.surface2.opacity(0.6) : P.surface1)
         .overlay(
             RoundedRectangle(cornerRadius: M.controlRadius)
                 .strokeBorder(active ? P.powerDrawAccent.opacity(0.45) : .clear, lineWidth: M.hairlineWidth)
@@ -179,29 +194,19 @@ struct ParkedDashboardView: View {
                     Image(systemName: "location.fill").font(F.reading).foregroundStyle(P.powerDrawAccent)
                         .gloveTapTarget()
                         .background(P.surface2, in: RoundedRectangle(cornerRadius: M.controlRadius, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: M.controlRadius, style: .continuous)
-                                .strokeBorder(P.hairline, lineWidth: M.hairlineWidth)
-                        )
                     VStack(alignment: .leading, spacing: S.xs) {
                         Text("Where to?").font(F.reading.bold())
                         Text("Maps & directions").font(F.detail).foregroundStyle(P.textSecondary)
                     }
                     Spacer()
                     Image(systemName: "arrow.up.right").foregroundStyle(P.powerDrawAccent)
-                }.cockpitCard()
+                }.padding(S.md).cardSurface()
             }
             ParkedRangeDisclosure(data: data, metric: metric, animation: animation)
-            Button { openDrawer?(.controls) } label: {
-                HStack {
-                    Label("Controls & lights", systemImage: "slider.horizontal.3")
-                    Spacer()
-                    Image(systemName: "chevron.right").foregroundStyle(P.textSecondary)
-                }.padding(.horizontal, S.lg).gloveTapTarget()
-                    .background(P.surface1, in: RoundedRectangle(cornerRadius: M.cardRadius))
-            }
-            let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: S.md)) : AnyLayout(HStackLayout(spacing: S.md))
+            let layout = size.isAccessibilitySize
+                ? AnyLayout(VStackLayout(spacing: S.sm)) : AnyLayout(HStackLayout(spacing: S.sm))
             layout {
+                control("Controls & lights", "slider.horizontal.3") { openDrawer?(.controls) }
                 control("Battery & charging", "battery.75percent") { openDrawer?(.battery) }
                 control("Ride history", "chart.xyaxis.line") { openDrawer?(.history) }
             }

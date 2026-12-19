@@ -18,7 +18,7 @@ final class CopilotToolRegistry {
     }
 
     var declarations: [GeminiFunctionDeclaration] {
-        Self.allDeclarations
+        Self.allDeclarations + Self.agentDeclarations
     }
 
     func declarationsJSONData() throws -> Data {
@@ -40,7 +40,9 @@ final class CopilotToolRegistry {
                 return try encoder.encode(handlers.getPersonalizedRange(args))
             case .searchDestinations:
                 let args = try decode(SearchDestinationsArgs.self, from: argumentsJSON)
-                return try encoder.encode(try await handlers.searchDestinations(args))
+                let found = try await handlers.searchDestinations(args)
+                handlers.attachPlaces(found.candidates)
+                return try encoder.encode(found)
             case .getDestinationDetails:
                 let args = try decode(DestinationDetailsArgs.self, from: argumentsJSON)
                 return try encoder.encode(handlers.getDestinationDetails(args))
@@ -88,6 +90,25 @@ final class CopilotToolRegistry {
                     buttonShown: offered,
                     note: offered ? "A Turn on scooter button appears under your reply."
                         : "No button: the scooter is already on, or it cannot be turned on right now."))
+            case .getScooterReport:
+                await handlers.attachScooterReport()
+                handlers.wantsWake = true
+                return try encoder.encode(handlers.getScooterStatus())
+            case .controlScooter:
+                let args = try decode(ControlScooterArgs.self, from: argumentsJSON)
+                return try encoder.encode(await handlers.controlScooter(args))
+            case .openScreen:
+                let args = try decode(OpenScreenArgs.self, from: argumentsJSON)
+                return try encoder.encode(await handlers.openScreen(args))
+            case .navigateTo:
+                let args = try decode(NavigateArgs.self, from: argumentsJSON)
+                return try encoder.encode(await handlers.navigate(args))
+            case .getRideHistory:
+                let args = try decode(RideHistoryArgs.self, from: argumentsJSON)
+                let rows = handlers.attachRecentRides(limit: args.limit ?? 5)
+                let list = rows.map { "\($0.date.formatted(date: .abbreviated, time: .shortened)): \($0.distance)" }
+                return try encoder.encode(CommandToolResult(
+                    success: true, message: rows.isEmpty ? "No saved rides." : list.joined(separator: "; ")))
             }
         } catch let error as DecodingError {
             return encodeError(tool: toolName, error: "invalid_arguments", detail: error.localizedDescription)

@@ -146,7 +146,7 @@ struct AmbientEffectsSection: View {
             .frame(maxWidth: .infinity).gloveTapTarget()
             .background(active ? P.surface2 : P.canvas.opacity(0.4), in: RoundedRectangle(cornerRadius: M.controlRadius))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cockpitPress)
         .disabled(isApplying || waitSeconds > 0 || currentModeEffect == nil || !ride.data.stopped)
         .accessibilityAddTraits(active ? .isSelected : [])
     }

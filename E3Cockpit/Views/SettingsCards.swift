@@ -29,7 +29,7 @@ struct QuickJumpStrip: View {
                             .overlay(M.capsule.strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
                             .gloveTapTarget()
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.cockpitPress)
                 }
             }
             .padding(.horizontal, S.lg)

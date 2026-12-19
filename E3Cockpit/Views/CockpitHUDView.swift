@@ -32,11 +32,18 @@ struct CockpitHUDView: View {
             .ignoresSafeArea()
             .allowsHitTesting(!ride.data.moving)
 
+            if !ride.showPosition {
+                CockpitAcquiringView(denied: locationDenied)
+                    .transition(.opacity)
+            }
+
             VStack(spacing: S.sm) {
                 CockpitTopBanner(ride: ride, locationDenied: locationDenied, metric: metric, exit: exit)
                 Spacer(minLength: 0)
                 HStack(alignment: .bottom, spacing: S.sm) {
                     CockpitTelemetryCluster(ride: ride, metric: metric)
+                        // Without this the panel and the spacer split the width and the speed shrinks.
+                        .layoutPriority(1)
                     Spacer(minLength: 0)
                     CockpitActionCluster(
                         ride: ride,
@@ -59,11 +66,12 @@ struct CockpitHUDView: View {
             .padding(.horizontal, S.md)
             .padding(.vertical, S.sm)
         }
+        .animation(DesignSystem.Motion.navigation, value: ride.showPosition)
         .foregroundStyle(P.textPrimary)
         .font(F.detail)
         .monospacedDigit()
         .background(P.canvas.ignoresSafeArea())
-        .buttonStyle(.plain)
+        .buttonStyle(.cockpitPress)
         .onChange(of: ride.data.moving, initial: true) { _, moving in
             if moving { ride.cameraController.recenter(); recenter += 1 }
         }

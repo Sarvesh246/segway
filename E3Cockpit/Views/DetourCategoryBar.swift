@@ -28,7 +28,7 @@ struct DetourCategoryBar: View {
                                 .foregroundStyle(active ? P.canvas : P.textPrimary)
                                 .background(active ? P.powerDraw : P.surface2, in: M.capsule)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.cockpitPress)
                         .disabled(isLoading)
                     }
                 }

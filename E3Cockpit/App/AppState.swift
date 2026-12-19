@@ -126,6 +126,7 @@ final class AppState {
         // Bluetooth restoration can call back before SwiftUI reports a scene phase.
         self.bleManager.lastAppState = self
         self.ride.automation.executor = AppStateCommandBridge(appState: self)
+        self.ride.agent = self
         self.ride.send = { [weak self] action in
             self?.handle(action)
         }

@@ -9,6 +9,7 @@ struct DestinationSearch: View {
     let ride: CockpitRide
     var destination: StopNode?
     var itinerary: [StopNode] = []
+    var initialQuery: String?
     @Environment(\.dismiss) var dismiss
     @Query var profiles: [IntelligenceProfile]
     @Query(sort: \TripRecord.rideStartedAt, order: .reverse) var records: [TripRecord]
@@ -64,9 +65,12 @@ struct DestinationSearch: View {
         .animation(DesignSystem.Motion.snappy, value: selected.isEmpty)
         .onAppear {
             selected = destination.map { [$0] } ?? itinerary
-            focused = selected.isEmpty
+            if let initialQuery, query.isEmpty { query = initialQuery }
+            focused = selected.isEmpty && initialQuery == nil
         }
         .onChange(of: ride.showPosition) { _, available in
+            // A search opened by Copilot can start before the first fix; rank it again near the rider.
+            if available && selected.isEmpty && initialQuery != nil { retry += 1 }
             if available && !selected.isEmpty && stages.isEmpty && !loading { retry += 1 }
         }
         .task(id: "\(query)|\(selected.map(\.id.uuidString).joined())|\(includeReturn)|\(retry)") {
@@ -121,7 +125,7 @@ struct DestinationSearch: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .gloveTapTarget()
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.cockpitPress)
                         Button {
                             pinned = QuickDestinationStore.remove(id: place.id)
                         } label: {
@@ -130,7 +134,7 @@ struct DestinationSearch: View {
                                 .foregroundStyle(P.textTertiary)
                                 .gloveTapTarget()
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.cockpitPress)
                         .accessibilityLabel("Unpin \(place.title)")
                     }
                     .padding(.horizontal, S.md)
@@ -151,11 +155,14 @@ struct DestinationSearch: View {
                         } label: {
                             VStack(alignment: .leading, spacing: S.xs) {
                                 Text(match.title).font(F.detail)
+                                if let distance = distanceText(to: match.coordinate) {
+                                    Text(distance).font(F.pill).foregroundStyle(P.powerDrawAccent)
+                                }
                                 if let subtitle = match.subtitle {
                                     Text(subtitle).font(F.pill).foregroundStyle(P.textSecondary)
                                 }
                             }.frame(maxWidth: .infinity, alignment: .leading).gloveTapTarget()
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(.cockpitPress)
                         let isPinned = QuickDestinationStore.isPinned(match, in: pinned)
                         Button {
                             pinned = QuickDestinationStore.toggle(match)
@@ -165,7 +172,7 @@ struct DestinationSearch: View {
                                 .foregroundStyle(isPinned ? P.powerDrawAccent : P.textSecondary)
                                 .gloveTapTarget()
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.cockpitPress)
                         .accessibilityLabel(isPinned ? "Unpin \(match.title)" : "Pin \(match.title)")
                     }
                     Divider()
@@ -207,6 +214,13 @@ struct DestinationSearch: View {
         }
     }
 
+    private func distanceText(to point: GeoCoordinate) -> String? {
+        guard let here = ride.riderPosition else { return nil }
+        let miles = here.distance(to: point) / EnergyPredictor.metersPerMile
+        let value = (metric ? miles * 1.609344 : miles).formatted(.number.precision(.fractionLength(1)))
+        return value + (metric ? " km away" : " mi away")
+    }
+
     private func item(_ point: GeoCoordinate) -> MKMapItem {
         MKMapItem(location: .init(latitude: point.latitude, longitude: point.longitude), address: nil)
     }
@@ -228,7 +242,10 @@ struct DestinationSearch: View {
                 try await Task.sleep(for: .milliseconds(320))
                 let found = try await DestinationSearchProvider.search(query: text, near: ride.camera.live?.target)
                 try Task.checkCancellation()
-                matches = found
+                let here = ride.riderPosition
+                matches = here.map { origin in
+                    found.sorted { origin.distance(to: $0.coordinate) < origin.distance(to: $1.coordinate) }
+                } ?? found
                 if matches.isEmpty { message = "No matches. Try adding a city." }
             } else {
                 guard let here = ride.camera.live?.target, ride.showPosition else {

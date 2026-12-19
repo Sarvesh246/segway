@@ -120,6 +120,42 @@ final class ReleaseRegressionTests: XCTestCase {
         ride.data.telemetry.stateOfChargePercent = .measured(70, at: .now)
         try await render(CockpitHUDView(ride: ride, exit: {}), CGSize(width: 390, height: 760), "Moving")
         try await render(CockpitHUDView(ride: ride, exit: {}), CGSize(width: 760, height: 320), "Landscape")
+        try await renderCopilot(ride, phone)
+    }
+
+    /// The chat with its result cards, and the ride summary, for visual review.
+    private func renderCopilot(_ parked: CockpitRide, _ phone: CGSize) async throws {
+        parked.data.telemetry.speedMPH = .measured(0, at: .now)
+        parked.data.telemetry.batteryVoltage = .measured(39.4, at: .now)
+        parked.data.telemetry.cellGroupVoltages = .measured([3.94, 3.95, 3.93, 3.96, 3.95], at: .now)
+        let report = CopilotReportBuilder.build(ride: parked, settings: nil, metric: false)
+        var reply = CopilotEntry(message: .init(role: .assistant, text: "Here’s everything your scooter is reporting.", createdAt: .now))
+        reply.cards = [.init(card: .report(report))]
+        parked.copilot.entries = [
+            .init(message: .init(role: .rider, text: "Full scooter report", createdAt: .now)), reply
+        ]
+        try await render(CopilotSheetView(ride: parked), CGSize(width: 390, height: 1400), "CopilotReport")
+        var done = CopilotEntry(message: .init(role: .assistant, text: "", createdAt: .now))
+        done.cards = [
+            .init(card: .status(.lock, .done("Your scooter is locked."))),
+            .init(card: .confirm(.powerOff)),
+            .init(card: .places([.init(id: "1", title: "Kroger Marketplace",
+                                       coordinate: .init(latitude: 30.62, longitude: -96.34), distance: "1.2 mi")]))
+        ]
+        parked.copilot.entries = [
+            .init(message: .init(role: .rider, text: "Lock my scooter", createdAt: .now)), done
+        ]
+        try await render(CopilotSheetView(ride: parked), phone, "CopilotActions")
+        let summary = RideSummary(
+            id: UUID(), startedAt: .now.addingTimeInterval(-700), endedAt: .now,
+            distanceMiles: .measured(1.84, at: .now), startSoCPercent: .measured(78, at: .now),
+            endSoCPercent: .measured(69, at: .now), energyWh: .estimated(31, confidence: 0.6, sampleCount: 3),
+            comparison: RideComparison(TripRecord(
+                rideStartedAt: .now, predicted: .unavailable(reason: "None"), actual: .unavailable(reason: "None"),
+                hashedSegmentIDs: [], rideMode: .unavailable(reason: "None"), context: TripContext(planID: nil)))
+        )
+        try await render(RideSummarySheet(summary: summary), phone, "RideSummary")
+        try await render(ParkedDashboardView(send: { _ in }, openCockpit: {}), phone, "Unpaired")
     }
 
     private func render(_ content: some View, _ size: CGSize, _ title: String) async throws {

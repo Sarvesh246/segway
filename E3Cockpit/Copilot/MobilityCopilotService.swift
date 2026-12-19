@@ -37,13 +37,15 @@ enum MobilityCopilotError: Error, Equatable, Sendable, LocalizedError {
 
 @MainActor
 final class MobilityCopilotService {
-    static let maxToolIterations = 6
+    static let maxToolIterations = 8
+    /// Tried first for better tool use; `defaultModelID` covers keys that can't use it.
+    static let primaryModelID = "gemini-3.5-flash"
     static let defaultModelID = "gemini-3.5-flash-lite"
 
     private let credentials: KeychainCredentialStore
     private let transport: any GeminiHTTPTransport
     private let registry: CopilotToolRegistry
-    private let handlers: CopilotToolHandlers
+    let handlers: CopilotToolHandlers
     private let modelContext: ModelContext?
     private let decisionModel = DecisionAndReserveModel()
     var modelID: String
@@ -69,13 +71,46 @@ final class MobilityCopilotService {
         self.handlers = handlers
         self.registry = CopilotToolRegistry(handlers: handlers)
         self.modelContext = modelContext
-        self.modelID = modelID ?? Self.defaultModelID
+        self.modelID = modelID ?? Self.primaryModelID
     }
 
     /// Starts a new chat with no memory of the previous one.
     func reset() {
         conversation += 1
         history = []
+    }
+
+    /// Keeps on-phone actions in the conversation, so follow-ups still make sense.
+    func remember(_ query: String, reply: String) {
+        let turn: [[String: Any]] = [["role": "user", "parts": [["text": query]]],
+                                     ["role": "model", "parts": [["text": reply]]]]
+        history = Array((history + turn).suffix(Self.historyLimit))
+    }
+
+    private func endpoint(_ model: String) throws -> URL {
+        let base = "https://generativelanguage.googleapis.com/v1beta/models/"
+        guard let url = URL(string: base + model + ":generateContent") else {
+            throw MobilityCopilotError.invalidEndpoint
+        }
+        return url
+    }
+
+    /// One quick retry covers the rate limits and hiccups that otherwise end a chat.
+    private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        for attempt in 0...1 {
+            do {
+                let (data, response) = try await transport.data(for: request)
+                guard let http = response as? HTTPURLResponse else { throw MobilityCopilotError.httpStatus(0) }
+                if attempt == 0, [429, 500, 502, 503].contains(http.statusCode) {
+                    try await Task.sleep(for: .milliseconds(700))
+                    continue
+                }
+                return (data, http)
+            } catch let error as URLError where attempt == 0 && error.code != .cancelled {
+                try await Task.sleep(for: .milliseconds(700))
+            }
+        }
+        throw MobilityCopilotError.httpStatus(0)
     }
 
     func attach(to session: CopilotSession, ride: CockpitRide) {
@@ -96,28 +131,24 @@ final class MobilityCopilotService {
             .trimmingCharacters(in: .whitespacesAndNewlines), !apiKey.isEmpty else {
             throw MobilityCopilotError.missingAPIKey
         }
-        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(modelID):generateContent") else {
-            throw MobilityCopilotError.invalidEndpoint
-        }
-
         let declarationsObj = try JSONSerialization.jsonObject(with: try registry.declarationsJSONData())
         // A card proposed for an earlier question must not attach to this answer.
-        handlers.lastProposedItinerary = nil
-        handlers.wantsWake = false
-        handlers.locationProblem = nil
+        handlers.beginTurn(query: query)
         let startedIn = conversation
         let instruction = Self.systemInstruction + "\n\nCurrent state:\n" + (await handlers.contextSummary())
         let question: [String: Any] = ["role": "user", "parts": [["text": query]]]
         var contents = history + [question]
         var finalText: String?
 
-        for _ in 0..<Self.maxToolIterations {
+        var model = modelID
+        var interrupted = false
+        for round in 0..<Self.maxToolIterations {
             let body: [String: Any] = [
                 "systemInstruction": ["parts": [["text": instruction]]],
                 "contents": contents,
                 "tools": [["functionDeclarations": declarationsObj]]
             ]
-            var req = URLRequest(url: url, timeoutInterval: 30)
+            var req = URLRequest(url: try endpoint(model), timeoutInterval: 30)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
@@ -126,12 +157,26 @@ final class MobilityCopilotService {
             }
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-            let (data, res) = try await transport.data(for: req)
-            guard let http = res as? HTTPURLResponse else { throw MobilityCopilotError.httpStatus(0) }
-            guard (200..<300).contains(http.statusCode) else {
-                let errJSON = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-                let errMsg = (errJSON?["error"] as? [String: Any])?["message"] as? String
-                throw MobilityCopilotError.httpStatus(http.statusCode, message: errMsg)
+            let data: Data
+            do {
+                var (body, http) = try await send(req)
+                // Fall back before any tool has run, so nothing is ever done twice.
+                if round == 0, !(200..<300).contains(http.statusCode), model != Self.defaultModelID {
+                    model = Self.defaultModelID
+                    req.url = try endpoint(model)
+                    (body, http) = try await send(req)
+                }
+                guard (200..<300).contains(http.statusCode) else {
+                    let errJSON = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+                    let errMsg = (errJSON?["error"] as? [String: Any])?["message"] as? String
+                    throw MobilityCopilotError.httpStatus(http.statusCode, message: errMsg)
+                }
+                data = body
+            } catch {
+                // Something may already have happened; show it rather than losing it.
+                guard !handlers.cards.isEmpty else { throw error }
+                interrupted = true
+                break
             }
 
             let json = (try JSONSerialization.jsonObject(with: data)) as? [String: Any]
@@ -160,8 +205,10 @@ final class MobilityCopilotService {
             contents.append(["role": "user", "parts": responseParts])
         }
 
-        guard let text = finalText, !text.isEmpty else {
-            throw MobilityCopilotError.maxIterationsExceeded
+        var text = finalText ?? ""
+        if text.isEmpty {
+            guard !handlers.cards.isEmpty else { throw MobilityCopilotError.maxIterationsExceeded }
+            text = interrupted ? "I lost the connection while writing, but here’s what happened." : "Here you go."
         }
 
         if startedIn == conversation {
@@ -180,6 +227,7 @@ final class MobilityCopilotService {
             scooterSource: scooterSource,
             contextSource: handlers.lastProposedItinerary?.plan.departure.provenance
         )
+        entry.cards = handlers.cards
         if wantsWake && ride.canOfferWake {
             entry.action = .wakeScooter
             entry.followUp = query

@@ -103,6 +103,10 @@ final class CockpitRide {
     var send: ((ParkedAction) -> Void)?
     /// Connects and powers on after the rider approves it in Copilot. Returns a failure message.
     var copilotWake: (@MainActor () async -> String?)?
+    @ObservationIgnored weak var agent: (any CopilotAgentHost)?
+    var mapRequest: MapRequest?
+    /// Bumped when Copilot moves the rider elsewhere, so open sheets close.
+    var sheetDismissals = 0
     var navigate: ((RouteAction) -> Void)?
 
     /// Riding is mostly motor draw, so learn the sign from a clear majority. One downhill regen
@@ -221,7 +225,8 @@ extension CockpitRide {
             startSoCPercent: tracker.baselineSoC,
             endSoCPercent: actual.arrivalSoCPercent,
             energyWh: actual.energyWh,
-            comparison: RideComparison(record)
+            comparison: RideComparison(record),
+            route: tracker.samples.map(\.coordinate).filter(\.isValid)
         )
         guard completed, tracker.observations.mode != nil else { return }
         let learning = IntelligenceCoordinator(modelContext: context, observedSpeeds: tracker.observations.speeds)

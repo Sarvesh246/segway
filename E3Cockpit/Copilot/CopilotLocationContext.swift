@@ -70,6 +70,15 @@ extension CopilotToolHandlers {
         lines.append("Typical range miles: \(Self.describe(range.realisticMiles))")
         lines.append("Cautious range miles: \(Self.describe(range.conservativeMiles))")
         lines.append("Best-case range miles: \(Self.describe(range.optimisticMiles))")
+        let t = ride.data.telemetry
+        if let locked = t.isLocked.displayed(connected: ride.data.connected).value {
+            lines.append("Locked: \(locked)")
+        }
+        if let lights = t.ambient.enabled.displayed(connected: ride.data.connected).value {
+            lines.append("Deck lights on: \(lights)")
+        }
+        lines.append("Route guidance running: \(ride.guidanceID != nil)")
+        lines.append("Units: \(usesMetric ? "kilometers" : "miles")")
         if let spot = ride.data.parking {
             lines.append("Saved parking spot: \(spot.title) at \(spot.coordinate.latitude), \(spot.coordinate.longitude)")
         }

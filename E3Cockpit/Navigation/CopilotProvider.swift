@@ -52,6 +52,11 @@ final class CopilotProvider {
         guard let ride else { return }
         ride.copilot.respond = { [weak self] prompt in
             guard let self, let ride = self.ride else { throw CancellationError() }
+            // Plain commands run on the phone: instant, predictable and free of the network.
+            if let mobility = self.mobility, !ride.data.moving,
+               let intents = CopilotCommandParser.parse(prompt) {
+                return await mobility.handleLocally(intents, query: prompt)
+            }
             guard let mobility = self.mobility, mobility.hasKey else { return try await self.reply(prompt) }
             do {
                 return try await mobility.ask(prompt, ride: ride)
@@ -122,7 +127,7 @@ final class CopilotProvider {
     func reply(_ text: String) async throws -> CopilotEntry {
         guard let ride, !ride.data.moving else { throw CancellationError() }
         guard let intent = Intent(text) else {
-            return answer("I can check your range, look for food, check today’s classes, find your saved rack or plan this week’s errands.")
+            return answer("I can lock or power your scooter, show a full report, navigate somewhere or open any screen. Add a Gemini key in Settings for open-ended questions.")
         }
         do {
             if intent == .range { return try localRange(ride) }

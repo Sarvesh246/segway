@@ -64,7 +64,7 @@ struct CopilotItineraryCard: View {
                         .foregroundStyle(P.textSecondary)
                 }
             }
-        }.font(F.detail).monospacedDigit().buttonStyle(.plain).foregroundStyle(P.textPrimary).cockpitCard()
+        }.font(F.detail).monospacedDigit().buttonStyle(.cockpitPress).foregroundStyle(P.textPrimary).cockpitCard()
     }
 
     private var rule: some View {

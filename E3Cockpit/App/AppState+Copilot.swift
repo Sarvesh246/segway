@@ -29,7 +29,7 @@ extension AppState {
         }
     }
 
-    private func wait(seconds: Double, until ready: () -> Bool) async {
+    func wait(seconds: Double, until ready: () -> Bool) async {
         let deadline = ContinuousClock.now + .seconds(seconds)
         while !ready(), ContinuousClock.now < deadline {
             do { try await Task.sleep(for: .milliseconds(200)) } catch { return }

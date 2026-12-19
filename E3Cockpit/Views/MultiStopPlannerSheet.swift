@@ -127,7 +127,7 @@ struct MultiStopPlannerSheet: View {
                                 .foregroundStyle(selectedTemplate == template.id ? P.canvas : P.textPrimary)
                                 .background(selectedTemplate == template.id ? P.powerDraw : P.surface2,
                                             in: M.capsule)
-                        }.buttonStyle(.plain).disabled(locked)
+                        }.buttonStyle(.cockpitPress).disabled(locked)
                             .accessibilityAddTraits(selectedTemplate == template.id ? .isSelected : [])
                     }
                 }
@@ -176,7 +176,7 @@ struct MultiStopPlannerSheet: View {
             } label: {
                 Text("Apply").foregroundStyle(P.canvas).padding(.horizontal, S.lg)
                     .gloveTapTarget().background(P.powerDraw, in: M.capsule)
-            }.buttonStyle(.plain).disabled(locked)
+            }.buttonStyle(.cockpitPress).disabled(locked)
         }.padding(.vertical, S.sm)
     }
 

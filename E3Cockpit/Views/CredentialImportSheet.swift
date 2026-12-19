@@ -141,7 +141,7 @@ struct CredentialImportSheet: View {
                     .foregroundStyle(P.canvas)
                     .background(P.powerDraw, in: RoundedRectangle(cornerRadius: M.controlRadius, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cockpitPress)
             .disabled(rawPayload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .cockpitCard()

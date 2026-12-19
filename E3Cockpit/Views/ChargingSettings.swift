@@ -46,7 +46,7 @@ struct ChargingSettings: View {
     @State private var failed = false
 
     var body: some View {
-        Section("Charging options") {
+        SheetCard("Charging options", icon: "powerplug") {
             if ride.data.charging == nil {
                 Text("Plug-in detection isn’t available from this scooter yet, so charge alerts and the guard can’t start on their own.")
                     .drawerNote()
@@ -73,7 +73,6 @@ struct ChargingSettings: View {
                 }
             }
         }
-        .drawerRows()
         .onChange(of: enabled) { _, on in
             if on { Task { await ChargingGuardService.requestNotificationPermission() } }
         }

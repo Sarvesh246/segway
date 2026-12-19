@@ -12,14 +12,17 @@ struct BatteryHealthView: View {
     private var log: BatteryLog { ride.batteryLog }
 
     var body: some View {
-        DrawerLayout(title: "Battery & Charging", moving: data.moving) {
+        CardSheet(title: "Battery & Charging", moving: data.moving) {
             if data.connected && data.telemetry.isScooterAwake.live == false {
-                Section("Standby") {
+                SheetCard("Standby", icon: "powersleep") {
                     Text("Turn on your scooter to see its battery level and cell health.").drawerNote()
-                    Button("Turn on scooter") { ride.send?(.wake) }
-                }.drawerRows()
+                    Button { ride.send?(.wake) } label: {
+                        Text("Turn on scooter").frame(maxWidth: .infinity).gloveTapTarget()
+                            .foregroundStyle(P.canvas).background(P.regen, in: DesignSystem.Metrics.capsule)
+                    }
+                }
             } else if data.connected || data.telemetry.batteryVoltage.value != nil || data.telemetry.chargeCycles.value != nil {
-                Section("Pack") {
+                SheetCard("Pack", icon: "battery.75percent") {
                     LabeledContent("Battery level") {
                         TelemetryReadout(reading: data.telemetry.stateOfChargePercent.displayed(connected: data.connected)) {
                             Text("\($0, specifier: "%.0f")%")
@@ -47,30 +50,30 @@ struct BatteryHealthView: View {
                             TelemetryReadout(reading: controller) { Text("\($0, specifier: "%.0f") °C") }
                         }
                     }
-                }.drawerRows()
+                }
             } else {
-                Section("Pack") {
+                SheetCard("Pack", icon: "battery.75percent") {
                     ObsidianEmptyState(
                         icon: "battery.75percent",
                         title: "No live battery reading",
                         subtitle: "Connect while awake for voltage, cycles, and cell balance."
                     )
-                }.drawerRows()
+                }
             }
             let standby = data.connected && data.telemetry.isScooterAwake.live == false
             if !log.samples.isEmpty || (data.connected && !standby) {
-                Section("Voltage sag under load") { sag }.drawerRows()
+                SheetCard("Voltage sag under load", icon: "waveform.path.ecg") { sag }
             }
             if !standby, data.telemetry.cellGroupVoltages.value?.isEmpty == false {
-                Section("Cell balance") { groups }.drawerRows()
+                SheetCard("Cell balance", icon: "square.grid.3x3") { groups }
             }
-            Section("Battery health & habits") {
+            SheetCard("Battery health & habits", icon: "heart") {
                 capacity
                 if let habit = log.habit.value {
                     Text(habit).drawerNote()
                 }
-            }.drawerRows()
-            Section("Charging status") {
+            }
+            SheetCard("Charging status", icon: "bolt") {
                 if data.activeCharge == nil {
                     Text("Charging hasn’t been confirmed. Alerts and smart plug actions are paused.").drawerNote()
                 }
@@ -94,7 +97,7 @@ struct BatteryHealthView: View {
                     Text(ride.chargingGuard.notificationSentThisSession ? "Sent this session" : (guardEnabled ? "Waiting" : "Off"))
                         .foregroundStyle(P.textSecondary)
                 }
-            }.drawerRows()
+            }
             ChargingSettings(ride: ride)
         }
     }

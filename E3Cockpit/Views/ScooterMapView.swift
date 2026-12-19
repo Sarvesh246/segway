@@ -26,6 +26,7 @@ struct ScooterMapView: View {
     @State private var reload = 0
     @State private var preferences = false
     @State private var search = false
+    @State private var searchQuery: String?
     @State private var destination: StopNode?
     @State private var planner = false
     @State private var copilot = false
@@ -119,7 +120,7 @@ struct ScooterMapView: View {
                 }
             }
         }
-        .font(F.detail).monospacedDigit().buttonStyle(.plain)
+        .font(F.detail).monospacedDigit().buttonStyle(.cockpitPress)
         .foregroundStyle(P.textPrimary).preferredColorScheme(.dark)
         .sheet(isPresented: $preferences) {
             DrawerLayout(title: "Map settings", moving: ride.data.moving) {
@@ -136,10 +137,16 @@ struct ScooterMapView: View {
                 }.drawerRows()
             }.presentationDetents([.medium, .large])
         }
-        .sheet(isPresented: $search) { DestinationSearch(ride: ride) }
+        .sheet(isPresented: $search, onDismiss: { searchQuery = nil }) {
+            DestinationSearch(ride: ride, initialQuery: searchQuery)
+        }
         .sheet(item: $destination) { stop in DestinationSearch(ride: ride, destination: stop) }
         .sheet(isPresented: $planner) { MultiStopPlannerSheet(ride: ride) }
         .sheet(isPresented: $copilot) { CopilotSheetView(ride: ride, onStart: { close() }) }
+        .onChange(of: ride.sheetDismissals) {
+            planner = false; copilot = false; preferences = false; search = false; destination = nil
+        }
+        .task(id: ride.mapRequest?.id) { await openRequest() }
         .onChange(of: ride.data.moving) { _, moving in
             if moving {
                 planner = false; selection = nil; copilot = false
@@ -168,6 +175,21 @@ struct ScooterMapView: View {
         .onChange(of: templates) { _, updated in
             ride.planning.templates = updated
         }
+    }
+
+    /// Copilot's "navigate to": show results for the rider to choose from.
+    private func openRequest() async {
+        guard let request = ride.mapRequest else { return }
+        selection = nil
+        try? await Task.sleep(for: .milliseconds(450))
+        guard !Task.isCancelled, !ride.data.moving else { return }
+        if let place = request.destination {
+            destination = place
+        } else {
+            searchQuery = request.query
+            search = true
+        }
+        ride.mapRequest = nil
     }
 
     private var sources: some View {

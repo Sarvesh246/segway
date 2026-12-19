@@ -10,6 +10,7 @@ struct ParkedScooterHero: View {
     let reduceMotion: Bool
     let motionEnabled: Bool
     let isAccessibilitySize: Bool
+    var compact = false
     var openBattery: (() -> Void)?
     @State private var breathe = false
 
@@ -61,7 +62,7 @@ struct ParkedScooterHero: View {
         .compositingGroup()
         .opacity(awake == false ? 0.72 : 1)
         .animation(animate ? DesignSystem.Motion.snappy : nil, value: awake)
-        .frame(height: width > 0 && width < DesignSystem.Dashboard.compactWidth
+        .frame(height: compact || (width > 0 && width < DesignSystem.Dashboard.compactWidth)
             ? DesignSystem.Dashboard.heroHeight : DesignSystem.Dashboard.scooterHeight)
         .featheredEdges()
         .accessibilityHidden(true)

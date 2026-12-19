@@ -1,6 +1,6 @@
 # E3Cockpit project state
 
-**Updated 2026-12-18 · Segway + 1.2.7 (13)**
+**Updated 2026-12-18 · Segway + 1.3.0 (14)**
 
 ## Release
 - One iOS 26 app, com.e3cockpit.app, Swift 6, existing Keychain services and SwiftData schema.
@@ -36,6 +36,15 @@
 - Weather/elevation/routing clients share `NavigationQuotaGate` (refunding 401/403 and transport failures) with
   Open-Meteo fallback, and `IntelligenceCoordinator` persists outlier-gating variances and learns from BMS-derived
   `.estimated` Wh drops (`>= 6 Wh`) when paired with a measured arrival SoC.
+
+## Agentic Copilot and feel (1.3.0)
+- Plain requests (lock, power, lights, navigate, open a screen, full report, rides) are parsed on the phone
+  by `CopilotCommandParser` and run without Gemini. Everything else goes to Gemini (`gemini-3.5-flash`,
+  falling back to `gemini-3.5-flash-lite`) with `control_scooter`, `navigate_to`, `open_screen` and report tools.
+- `AppState+Agent` is the only executor. A model-proposed scooter change that the rider's own words did not
+  ask for shows a Confirm button. Not exposed to Copilot: Force Re-Pair, Register Lab, backup import.
+- Replies carry `CopilotCard`s (report, places, rides, action status). Edge swipes track the finger,
+  unpaired Home shows a pairing card, Cockpit covers the map until GPS arrives.
 
 ## Maps and history
 - Spoken turn-by-turn navigation (`NavigationAnnouncementCoordinator`, `ManeuverAnnouncementPolicy`,

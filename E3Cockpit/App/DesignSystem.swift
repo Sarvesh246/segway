@@ -75,6 +75,8 @@ enum DesignSystem {
         static let navigation = Animation.smooth(duration: 0.30)
         static let snappy = Animation.snappy(duration: 0.25)
         static let numeric = Animation.snappy(duration: 0.2)
+        static let press = Animation.snappy(duration: 0.14)
+        static let arrive = Animation.spring(response: 0.38, dampingFraction: 0.82)
     }
 
     enum HUD {
@@ -145,19 +147,9 @@ extension DataProvenance {
 
 extension View {
     func cockpitCard() -> some View {
-        let shape = RoundedRectangle(
-            cornerRadius: DesignSystem.Metrics.cardRadius,
-            style: .continuous
-        )
-        return padding(DesignSystem.Spacing.lg)
-            .background(DesignSystem.Palette.surface1, in: shape)
-            .overlay {
-                shape.strokeBorder(
-                    DesignSystem.Palette.hairline,
-                    lineWidth: DesignSystem.Metrics.hairlineWidth
-                )
-                .allowsHitTesting(false)
-            }
+        padding(DesignSystem.Spacing.lg)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .cardSurface()
     }
 
     func featheredEdges() -> some View {

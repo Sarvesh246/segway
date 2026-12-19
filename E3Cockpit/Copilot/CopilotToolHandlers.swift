@@ -32,6 +32,9 @@ final class CopilotToolHandlers {
     /// Set when this turn needed a reading the scooter could only give while on.
     var wantsWake = false
     var locationProblem: String?
+    /// Result cards collected for the reply being written.
+    var cards: [CopilotAttachment] = []
+    var currentQuery = ""
     let location: (any TripPositioning)?
     private let calendar: (any TripSourcing)?
 
@@ -51,6 +54,14 @@ final class CopilotToolHandlers {
         self.datebookSync = datebookSync
         self.location = location
         self.calendar = calendar
+    }
+
+    func beginTurn(query: String = "") {
+        lastProposedItinerary = nil
+        wantsWake = false
+        locationProblem = nil
+        cards = []
+        currentQuery = query
     }
 
     /// Falls back to the phone's own Calendar and Reminders when no Datebook service is attached.

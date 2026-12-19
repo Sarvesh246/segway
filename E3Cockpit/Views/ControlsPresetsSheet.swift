@@ -60,7 +60,7 @@ struct ControlsPresetsSheet: View {
                 }.scrollIndicators(.hidden)
             }
             .background(P.canvas.ignoresSafeArea()).foregroundStyle(P.textPrimary)
-            .font(F.detail).monospacedDigit().buttonStyle(.plain)
+            .font(F.detail).monospacedDigit().buttonStyle(.cockpitPress)
             .navigationTitle("Controls & Lights").navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(P.canvas, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
