@@ -62,6 +62,10 @@
 - 1.5.0: Settings, Developer and Register Lab rebuilt on `SettingsKit` (grouped rows, pinned jump pills).
   Proximity unlock sits under Connection; Google Maps setup was removed from Register Lab.
 
+- Releases renumbered 2026-12-19 (patch by default): 1.2.1=1.3.0, 1.2.3=1.3.1, 1.2.4=1.4.0, 1.2.5-1.2.7=1.4.1-1.4.3,
+  1.3.0=1.5.0, 1.4.0=1.5.1, 1.5.0=1.5.2 (old=new). Binaries and older notes here use the old numbers.
+  The next release is 1.5.3.
+
 ## Maps and history
 - Spoken turn-by-turn navigation (`NavigationAnnouncementCoordinator`, `ManeuverAnnouncementPolicy`,
   `AVNavigationSpeechService`, `NavigationSpeechFormatter`, `OverpassRoadControlClient`) integrates into `RouteGuidance`
