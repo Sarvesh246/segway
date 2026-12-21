@@ -146,7 +146,10 @@ struct RootView: View {
                     get: { !ride.data.moving && ride.showMaintenanceSheet },
                     set: { ride.showMaintenanceSheet = $0 }
                 )) {
-                    MaintenanceSheet(odometerMiles: ride.data.telemetry.odometerMiles.value)
+                    MaintenanceSheet(
+                        odometerMiles: ride.data.telemetry.odometerMiles.value,
+                        moving: ride.data.moving
+                    )
                 }
             }
         }

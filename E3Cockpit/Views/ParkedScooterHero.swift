@@ -75,7 +75,7 @@ struct ParkedScooterHero: View {
                             Image(systemName: "battery.\(min(100, max(0, Int((level / 25).rounded()) * 25)))percent")
                             if data.activeCharge != nil { Image(systemName: "bolt.fill") }
                         }
-                        .foregroundStyle(soc.live == nil ? P.stale : P.regen)
+                        .foregroundStyle(soc.live == nil ? P.stale : (level <= 10 ? P.critical : (level <= 20 ? P.caution : P.regen)))
                         Text("\(level, format: .number.precision(.fractionLength(0)))%")
                             .font(F.reading)
                             .foregroundStyle(soc.provenance.tint)

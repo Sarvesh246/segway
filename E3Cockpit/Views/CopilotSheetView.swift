@@ -178,6 +178,7 @@ struct CopilotSheetView: View {
                     ? AnyLayout(VStackLayout(spacing: S.xs)) : AnyLayout(HStackLayout(spacing: S.xs))
                 row { nextChips }.fixedSize(horizontal: false, vertical: true)
             }
+            let canSend = !session.waiting && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             HStack(spacing: S.xs) {
                 Button {
                     voice.toggleListening { spoken in
@@ -194,11 +195,18 @@ struct CopilotSheetView: View {
                 TextField(voice.isListening ? "Listening…" : "Ask Copilot", text: $draft)
                     .gloveTapTarget().focused($typing).submitLabel(.send).onSubmit { submit(draft) }
                 Button { submit(draft) } label: {
-                    Image(systemName: "arrow.up").gloveTapTarget()
+                    Image(systemName: "arrow.up")
+                        .font(F.detail.bold())
+                        .foregroundStyle(canSend ? P.canvas : P.textTertiary)
+                        .frame(width: 36, height: 36)
+                        .background(canSend ? P.powerDraw : P.surface2, in: Circle())
+                        .gloveTapTarget()
                 }
                 .accessibilityLabel("Send")
-                .disabled(session.waiting || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }.background(P.surface1, in: RoundedRectangle(cornerRadius: M.controlRadius))
+                .disabled(!canSend)
+            }
+            .padding(.trailing, S.xs)
+            .cardSurface(M.controlRadius)
             if let voiceErr = voice.errorMessage {
                 Text(voiceErr).font(F.pill).foregroundStyle(P.caution)
             }

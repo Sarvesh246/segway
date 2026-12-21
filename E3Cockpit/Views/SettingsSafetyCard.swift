@@ -51,7 +51,7 @@ struct SettingsSafetyCard: View {
 
             VStack(alignment: .leading, spacing: S.xs) {
                 Text("Emergency Contact Webhook (HTTPS)")
-                    .font(DesignSystem.Typography.pill)
+                    .font(SettingsStyle.detail)
                     .foregroundStyle(P.textSecondary)
                 TextField(
                     "https://hooks.example.com/sos",
@@ -60,31 +60,34 @@ struct SettingsSafetyCard: View {
                         set: { motion.emergencyWebhookURL = $0 }
                     )
                 )
+                .font(SettingsStyle.title)
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .padding(S.sm)
-                .background(P.surface2, in: RoundedRectangle(cornerRadius: DesignSystem.Metrics.controlRadius))
+                .padding(.horizontal, S.md)
+                .frame(minHeight: SettingsStyle.controlHeight)
+                .background(P.canvas, in: RoundedRectangle(cornerRadius: DesignSystem.Metrics.controlRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: DesignSystem.Metrics.controlRadius, style: .continuous)
+                        .strokeBorder(P.hairline, lineWidth: DesignSystem.Metrics.hairlineWidth)
+                )
             }
+            .padding(.vertical, S.xs)
 
-            Button {
+            SettingsAction(
+                icon: "mappin.and.ellipse",
+                title: "Campus Zones",
+                subtitle: "Dismount & construction avoidance",
+                value: "\(appState.ride.geofences.zones.count)"
+            ) {
                 showGeofences = true
-            } label: {
-                HStack {
-                    Label("Campus Dismount & Construction Zones", systemImage: "mappin.and.ellipse")
-                    Spacer()
-                    Text("\(appState.ride.geofences.zones.count)")
-                        .monospacedDigit()
-                        .foregroundStyle(P.textSecondary)
-                    Image(systemName: "chevron.right")
-                        .foregroundStyle(P.textSecondary)
-                }
-                .padding(.vertical, S.xs)
             }
-            .buttonStyle(.plain)
         }
         .sheet(isPresented: $showGeofences) {
-            GeofenceManagerSheet(anchorCoordinate: appState.ride.riderPosition ?? appState.ride.camera.value?.target)
+            GeofenceManagerSheet(
+                anchorCoordinate: appState.ride.riderPosition ?? appState.ride.camera.value?.target,
+                moving: appState.ride.data.moving
+            )
         }
     }
 }

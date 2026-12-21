@@ -25,33 +25,44 @@ struct ImpactCheckInBanner: View {
                 }
                 Button(action: onCancel) {
                     Text("I’m OK — Cancel Alert")
-                        .font(F.detail)
-                        .frame(maxWidth: .infinity, minHeight: M.minimumTouchTarget)
+                        .font(F.detail.bold())
+                        .frame(maxWidth: .infinity)
+                        .gloveTapTarget()
+                        .foregroundStyle(P.canvas)
+                        .background(P.regen, in: M.capsule)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(P.regen)
+                .buttonStyle(.cockpitPress)
             }
             .padding(S.md)
-            .background(P.surface1, in: RoundedRectangle(cornerRadius: M.cardRadius))
+            .background(P.surface1.opacity(0.96), in: RoundedRectangle(cornerRadius: M.cardRadius, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: M.cardRadius)
-                    .stroke(P.critical, lineWidth: 2)
+                RoundedRectangle(cornerRadius: M.cardRadius, style: .continuous)
+                    .strokeBorder(P.critical, lineWidth: 2)
             )
             .padding(.horizontal, S.md)
 
         case .alertSent:
             HStack(spacing: S.sm) {
                 Image(systemName: "sos.circle.fill")
+                    .font(F.reading)
                     .foregroundStyle(P.critical)
                 Text("Emergency alert dispatched with GPS coordinates.")
                     .font(F.pill)
                     .foregroundStyle(P.textPrimary)
-                Spacer()
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: S.xs)
                 Button("Dismiss", action: onCancel)
-                    .font(F.pill)
+                    .font(F.pill.bold())
+                    .foregroundStyle(P.powerDrawAccent)
+                    .padding(.horizontal, S.sm)
+                    .frame(minHeight: 36)
             }
             .padding(S.md)
-            .background(P.surface1, in: RoundedRectangle(cornerRadius: M.cardRadius))
+            .cardSurface(M.cardRadius)
+            .overlay(
+                RoundedRectangle(cornerRadius: M.cardRadius, style: .continuous)
+                    .strokeBorder(P.critical.opacity(0.6), lineWidth: M.hairlineWidth)
+            )
             .padding(.horizontal, S.md)
 
         case .idle, .observingStillness:

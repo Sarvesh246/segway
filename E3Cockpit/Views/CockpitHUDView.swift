@@ -88,40 +88,69 @@ struct CockpitHUDView: View {
         .brightness(ride.weatherAdvice.shouldDimNightHUD ? -0.14 : 0)
     }
 
+    private struct AdvisoryItem: Identifiable {
+        let id: String
+        let text: String
+        let icon: String
+        let tint: Color
+        var isHeadlightNudge: Bool = false
+    }
+
+    private var prioritizedAdvisories: [AdvisoryItem] {
+        var items: [AdvisoryItem] = []
+        if let alert = ride.geofenceAlert {
+            items.append(.init(id: "geo", text: alert.headline, icon: "mappin.and.ellipse",
+                               tint: alert.isInside ? P.critical : P.caution))
+        }
+        if let stress = ride.powerStress, stress.level != .nominal {
+            items.append(.init(id: "stress", text: stress.summary, icon: "bolt.trianglebadge.exclamationmark",
+                               tint: stress.level == .critical ? P.critical : P.caution))
+        }
+        if ride.roughSurfaceAhead {
+            items.append(.init(id: "rough", text: "Rough surface ahead", icon: "exclamationmark.triangle", tint: P.caution))
+        }
+        if let wet = ride.weatherAdvice.wetCautionText {
+            items.append(.init(id: "wet", text: wet, icon: "cloud.rain.fill", tint: P.caution))
+        }
+        if ride.weatherAdvice.shouldNudgeHeadlight && !ride.data.moving {
+            items.append(.init(id: "headlight", text: "After sunset · Turn on headlight",
+                               icon: "headlight.low.beam.fill", tint: P.powerDrawAccent, isHeadlightNudge: true))
+        }
+        return Array(items.prefix(2))
+    }
+
     @ViewBuilder
     private var hudAdvisoryPills: some View {
         VStack(spacing: S.xs) {
-            if let wet = ride.weatherAdvice.wetCautionText {
-                advisoryPill(wet, icon: "cloud.rain.fill", tint: P.caution)
-            }
-            if let stress = ride.powerStress, stress.level != .nominal {
-                advisoryPill(stress.summary, icon: "bolt.trianglebadge.exclamationmark", tint: stress.level == .critical ? P.critical : P.caution)
-            }
-            if ride.roughSurfaceAhead {
-                advisoryPill("Rough surface ahead", icon: "exclamationmark.triangle", tint: P.caution)
-            }
-            if let alert = ride.geofenceAlert {
-                advisoryPill(alert.headline, icon: "mappin.and.ellipse", tint: alert.isInside ? P.critical : P.caution)
-            }
-            if ride.weatherAdvice.shouldNudgeHeadlight {
-                Button {
-                    ride.send?(.headlight(true))
-                } label: {
-                    advisoryPill("After sunset · Turn on headlight", icon: "headlight.low.beam.fill", tint: P.powerDrawAccent)
+            ForEach(prioritizedAdvisories) { item in
+                if item.isHeadlightNudge {
+                    Button {
+                        ride.send?(.headlight(true))
+                    } label: {
+                        advisoryPill(item.text, icon: item.icon, tint: item.tint, interactive: true)
+                    }
+                    .buttonStyle(.cockpitPress)
+                } else {
+                    advisoryPill(item.text, icon: item.icon, tint: item.tint, interactive: false)
                 }
-                .buttonStyle(.plain)
             }
         }
     }
 
-    private func advisoryPill(_ text: String, icon: String, tint: Color) -> some View {
-        Label(text, systemImage: icon)
-            .font(F.pill)
-            .foregroundStyle(P.textPrimary)
-            .padding(.horizontal, S.md)
-            .padding(.vertical, S.xs)
-            .background(P.surface1.opacity(0.92), in: DesignSystem.Metrics.capsule)
-            .overlay(DesignSystem.Metrics.capsule.strokeBorder(tint.opacity(0.7), lineWidth: 1))
+    private func advisoryPill(_ text: String, icon: String, tint: Color, interactive: Bool) -> some View {
+        HStack(spacing: S.xs + 2) {
+            Image(systemName: icon)
+                .font(F.pill.bold())
+                .foregroundStyle(tint)
+            Text(text)
+                .font(F.pill.bold())
+                .foregroundStyle(P.textPrimary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, S.md)
+        .frame(minHeight: interactive ? 44 : 30)
+        .background(P.surface1.opacity(0.94), in: DesignSystem.Metrics.capsule)
+        .overlay(DesignSystem.Metrics.capsule.strokeBorder(tint.opacity(0.65), lineWidth: 1))
     }
 
     private func syncTracker() {

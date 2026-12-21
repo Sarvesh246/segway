@@ -74,27 +74,38 @@ struct ParkedStatus: View {
             }
             if let connectionMessage { Text(connectionMessage).font(F.pill).foregroundStyle(P.caution) }
             if canPhotograph {
-                if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                    Button { showCamera = true } label: {
-                        Label("Take rack photo", systemImage: "camera")
-                            .foregroundStyle(P.powerDrawAccent).gloveTapTarget()
+                HStack(spacing: S.sm) {
+                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                        Button { showCamera = true } label: {
+                            Label("Take rack photo", systemImage: "camera")
+                                .font(F.pill.bold())
+                                .foregroundStyle(P.powerDrawAccent)
+                                .padding(.horizontal, S.md)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .background(P.surface1, in: M.capsule)
+                                .overlay(M.capsule.strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
+                        }
+                        .fullScreenCover(isPresented: $showCamera) {
+                            CameraCapture { image in onAttachRackPhoto?(image) }.ignoresSafeArea()
+                        }
                     }
-                    .fullScreenCover(isPresented: $showCamera) {
-                        CameraCapture { image in onAttachRackPhoto?(image) }.ignoresSafeArea()
+                    PhotosPicker(selection: $selectedPhoto, matching: .images) {
+                        Label(data.photo == nil ? "Rack photo" : "Replace photo", systemImage: "photo")
+                            .font(F.pill.bold())
+                            .foregroundStyle(P.powerDrawAccent)
+                            .padding(.horizontal, S.md)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(P.surface1, in: M.capsule)
+                            .overlay(M.capsule.strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
                     }
-                }
-                PhotosPicker(selection: $selectedPhoto, matching: .images) {
-                    Label(data.photo == nil ? "Choose rack photo" : "Replace rack photo", systemImage: "photo")
-                        .foregroundStyle(P.powerDrawAccent)
-                }
-                .gloveTapTarget()
-                .task(id: selectedPhoto) {
-                    guard let item = selectedPhoto else { return }
-                    let image = try? await item.loadTransferable(type: Data.self)
-                    guard !Task.isCancelled else { return }
-                    photoLoadFailed = image == nil
-                    if let image { onAttachRackPhoto?(image) }
-                    selectedPhoto = nil
+                    .task(id: selectedPhoto) {
+                        guard let item = selectedPhoto else { return }
+                        let image = try? await item.loadTransferable(type: Data.self)
+                        guard !Task.isCancelled else { return }
+                        photoLoadFailed = image == nil
+                        if let image { onAttachRackPhoto?(image) }
+                        selectedPhoto = nil
+                    }
                 }
                 if photoLoadFailed || proximity?.lastPhotoError != nil {
                     Text("Couldn’t save this photo. Try another image.").drawerNote()

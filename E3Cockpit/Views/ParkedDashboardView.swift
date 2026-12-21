@@ -69,46 +69,35 @@ struct ParkedDashboardView: View {
                 }
                 destinations
                 if let rain = rainWindowNudge {
-                    HStack(spacing: S.sm) {
+                    HStack(alignment: .center, spacing: S.md) {
                         Image(systemName: "cloud.rain.fill")
+                            .font(F.reading)
                             .foregroundStyle(P.caution)
+                            .frame(width: 34, height: 34)
+                            .background(P.caution.opacity(0.14), in: RoundedRectangle(cornerRadius: M.controlRadius, style: .continuous))
                         Text(rain)
-                            .font(F.pill)
+                            .font(F.detail)
                             .foregroundStyle(P.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }
                     .padding(S.md)
-                    .background(P.surface1, in: RoundedRectangle(cornerRadius: M.cardRadius))
-                    .overlay(RoundedRectangle(cornerRadius: M.cardRadius).strokeBorder(P.caution.opacity(0.45), lineWidth: M.hairlineWidth))
+                    .cardSurface(M.cardRadius)
+                    .overlay(RoundedRectangle(cornerRadius: M.cardRadius, style: .continuous).strokeBorder(P.caution.opacity(0.5), lineWidth: M.hairlineWidth))
                 }
                 if !data.moving, (openRadar != nil || openMaintenance != nil || openParkAndLock != nil) {
-                    HStack(spacing: S.sm) {
+                    let quickLayout = size.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(spacing: S.sm))
+                        : AnyLayout(HStackLayout(spacing: S.sm))
+                    quickLayout {
                         if let openRadar {
-                            Button(action: openRadar) {
-                                Label("Find", systemImage: "dot.radiowaves.left.and.right")
-                                    .font(F.pill)
-                                    .frame(maxWidth: .infinity, minHeight: 40)
-                                    .background(P.surface1, in: M.capsule)
-                                    .overlay(M.capsule.strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
-                            }
+                            quickActionPill("Find", icon: "dot.radiowaves.left.and.right", action: openRadar)
                         }
                         if let openMaintenance {
-                            Button(action: openMaintenance) {
-                                Label("Tires", systemImage: "wrench.and.screwdriver")
-                                    .font(F.pill)
-                                    .frame(maxWidth: .infinity, minHeight: 40)
-                                    .background(P.surface1, in: M.capsule)
-                                    .overlay(M.capsule.strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
-                            }
+                            quickActionPill("Tires", icon: "wrench.and.screwdriver", action: openMaintenance)
                         }
                         if let openParkAndLock {
-                            Button(action: openParkAndLock) {
-                                Label("Park & Lock", systemImage: "lock.fill")
-                                    .font(F.pill)
-                                    .frame(maxWidth: .infinity, minHeight: 40)
-                                    .background(P.surface1, in: M.capsule)
-                                    .overlay(M.capsule.strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
-                            }
+                            quickActionPill("Park & Lock", icon: "lock.fill", action: openParkAndLock)
                         }
                     }
                 }
@@ -178,6 +167,7 @@ struct ParkedDashboardView: View {
                                  count: size.isAccessibilitySize ? 2 : 3), spacing: S.sm) {
             control(t.isLocked.live.map { $0 ? "Unlock" : "Lock" } ?? "Checking",
                     t.isLocked.live == true ? "lock.fill" : "lock.open",
+                    t.isLocked.live == true ? P.powerDrawAccent : P.textPrimary,
                     id: "lock", heavyHaptic: true) {
                 if let locked = t.isLocked.live { send?(.lock(!locked)) }
             }.disabled(t.isLocked.live == nil)
@@ -229,6 +219,29 @@ struct ParkedDashboardView: View {
                 .strokeBorder(active ? P.powerDrawAccent.opacity(0.45) : .clear, lineWidth: M.hairlineWidth)
         )
         .animation(animation, value: active)
+    }
+
+    private func quickActionPill(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button {
+            taps += 1
+            action()
+        } label: {
+            HStack(spacing: S.xs + 2) {
+                Image(systemName: icon)
+                    .font(F.pill)
+                    .foregroundStyle(P.powerDrawAccent)
+                Text(title)
+                    .font(F.pill.bold())
+                    .foregroundStyle(P.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .padding(.horizontal, S.sm)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .background(P.surface1, in: M.capsule)
+            .overlay(M.capsule.strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
+            .contentShape(M.capsule)
+        }
     }
 
     private func showMap() {

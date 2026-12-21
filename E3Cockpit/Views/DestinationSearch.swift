@@ -80,6 +80,9 @@ struct DestinationSearch: View {
 
     @ViewBuilder private var search: some View {
         HStack(spacing: S.sm) {
+            Image(systemName: "magnifyingglass")
+                .font(F.detail)
+                .foregroundStyle(P.textSecondary)
             TextField("Place or address", text: $query)
                 .focused($focused).submitLabel(.search)
                 .onSubmit { focused = false; retry += 1 }
@@ -98,6 +101,7 @@ struct DestinationSearch: View {
         .padding(.leading, S.lg).padding(.trailing, S.sm)
         .frame(minHeight: DesignSystem.Metrics.controlRadius * 4)
         .background(P.surface1, in: Capsule())
+        .overlay(Capsule().strokeBorder(P.hairline, lineWidth: DesignSystem.Metrics.hairlineWidth))
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedQuery.isEmpty && !pinned.isEmpty {
             VStack(alignment: .leading, spacing: S.sm) {
@@ -138,7 +142,7 @@ struct DestinationSearch: View {
                         .accessibilityLabel("Unpin \(place.title)")
                     }
                     .padding(.horizontal, S.md)
-                    .background(P.surface1, in: RoundedRectangle(cornerRadius: DesignSystem.Metrics.controlRadius))
+                    .cardSurface(DesignSystem.Metrics.controlRadius)
                 }
             }
         } else if trimmedQuery.count < 2 {

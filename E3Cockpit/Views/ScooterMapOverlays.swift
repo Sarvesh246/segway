@@ -74,7 +74,11 @@ struct ScooterMapActionsOverlay: View {
 
     private func compactAction(_ title: String, _ icon: String, _ perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
-            Image(systemName: icon).font(F.reading).gloveTapTarget().background(P.surface1, in: Circle())
+            Image(systemName: icon)
+                .font(F.reading)
+                .gloveTapTarget()
+                .background(P.surface1.opacity(0.95), in: Circle())
+                .overlay(Circle().strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
         }.accessibilityLabel(title)
     }
 
@@ -83,13 +87,15 @@ struct ScooterMapActionsOverlay: View {
             Button(action: onRecenter) {
                 HStack(spacing: S.xs) {
                     Image(systemName: "location.fill")
+                        .foregroundStyle(isAutoFollowing ? P.textPrimary : P.powerDrawAccent)
                     if !isAutoFollowing {
-                        Text("Recenter").font(F.pill)
+                        Text("Recenter").font(F.pill.bold())
                     }
                 }
                 .padding(.horizontal, isAutoFollowing ? 0 : S.md)
                 .font(F.reading).gloveTapTarget()
-                .background(P.surface1, in: Capsule())
+                .background(P.surface1.opacity(0.95), in: Capsule())
+                .overlay(Capsule().strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
             }
             .accessibilityLabel("Center on my location")
 
@@ -97,29 +103,40 @@ struct ScooterMapActionsOverlay: View {
                 if showBatteryHint {
                     Text("Turn on and connect the scooter for battery range.")
                         .font(F.pill).foregroundStyle(P.textSecondary)
+                        .padding(.top, S.xs)
                 }
                 Button(action: onSearch) {
                     HStack {
-                        Label("Where to?", systemImage: "magnifyingglass")
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(P.powerDrawAccent)
+                        Text("Where to?")
+                            .font(F.detail.bold())
                         Spacer()
                         Image(systemName: "arrow.up.right")
+                            .foregroundStyle(P.powerDrawAccent)
                     }
                     .padding(.horizontal, S.lg).gloveTapTarget()
                     .background(P.surface2, in: Capsule())
+                    .overlay(Capsule().strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
                 }
-                HStack {
+                HStack(spacing: 0) {
                     Button(action: onPlanner) {
-                        Label("Trips", systemImage: "list.number").gloveTapTarget()
+                        Label("Trips", systemImage: "list.number")
+                            .frame(maxWidth: .infinity)
+                            .gloveTapTarget()
                     }
-                    Spacer()
+                    Rectangle()
+                        .fill(P.hairline.opacity(0.6))
+                        .frame(width: M.hairlineWidth, height: 24)
                     Button(action: onCopilot) {
-                        Label("Copilot", systemImage: "waveform").gloveTapTarget()
+                        Label("Copilot", systemImage: "waveform")
+                            .frame(maxWidth: .infinity)
+                            .gloveTapTarget()
                     }
                 }
-                .padding(.horizontal, S.md)
             }
             .padding(S.sm)
-            .background(P.surface1, in: RoundedRectangle(cornerRadius: M.cardRadius))
+            .cardSurface(M.cardRadius, fill: P.surface1.opacity(0.95))
         }
     }
 }

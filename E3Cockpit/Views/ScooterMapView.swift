@@ -214,7 +214,10 @@ struct ScooterMapView: View {
         VStack(alignment: .leading, spacing: S.xs) {
             HStack {
                 Button { close() } label: {
-                    Image(systemName: "xmark").gloveTapTarget().background(P.surface1, in: Circle())
+                    Image(systemName: "xmark")
+                        .gloveTapTarget()
+                        .background(P.surface1.opacity(0.95), in: Circle())
+                        .overlay(Circle().strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
                 }.accessibilityLabel("Close map")
                 if compact { sources }
                 if compact, let bubble = exploreBubble {
@@ -223,7 +226,9 @@ struct ScooterMapView: View {
                 Spacer()
                 Button { preferences = true } label: {
                     Label("Map settings", systemImage: "slider.horizontal.3")
-                        .padding(.horizontal, S.lg).gloveTapTarget().background(P.surface1, in: Capsule())
+                        .padding(.horizontal, S.lg).gloveTapTarget()
+                        .background(P.surface1.opacity(0.95), in: Capsule())
+                        .overlay(Capsule().strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
                 }
             }
             if !compact, let bubble = exploreBubble {
