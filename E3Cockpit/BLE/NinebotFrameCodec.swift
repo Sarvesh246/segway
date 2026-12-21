@@ -45,8 +45,14 @@ struct Frame: Sendable, Equatable {
         if opcode == .openAcc {
             return destination == ScooterBLEConstants.ble && index == 0x01 && payload.isEmpty
         }
+        if opcode == .bmsSysTime {
+            return destination == ScooterBLEConstants.bms && index == 0x10 && payload.count == 4
+        }
         guard opcode == .writeNR || opcode == .write else { return false }
         if destination == ScooterBLEConstants.ble {
+            if index == 0x26, opcode == .writeNR {
+                return payload.count == 4
+            }
             return index == 0x1C && payload.count == 2 &&
                 payload[payload.startIndex + 1] == 0x00 && payload[payload.startIndex] <= 1
         }

@@ -174,7 +174,7 @@ struct HandshakeManager: Sendable {
             guard frame.destination == ScooterBLEConstants.controller,
                   frame.index == 0x75 || frame.index == 0x79,
                   frame.isAllowedControlWrite else { throw HandshakeError.invalidState }
-        case (.ready, .writeNR), (.ready, .openAcc):
+        case (.ready, .writeNR), (.ready, .openAcc), (.ready, .bmsSysTime):
             guard frame.isAllowedControlWrite else { throw HandshakeError.invalidState }
         default: throw HandshakeError.invalidState
         }
