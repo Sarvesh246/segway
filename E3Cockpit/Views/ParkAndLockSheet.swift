@@ -65,8 +65,14 @@ struct ParkAndLockSheet: View {
 
                         PhotosPicker(selection: $selectedPhoto, matching: .images) {
                             HStack(spacing: S.md) {
-                                iconBadge(photoDone ? "checkmark.circle.fill" : "camera.fill",
-                                          tint: photoDone ? P.regen : P.powerDrawAccent)
+                                Image(systemName: photoDone ? "checkmark.circle.fill" : "camera.fill")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(photoDone ? P.regen : P.powerDrawAccent)
+                                    .frame(width: 36, height: 36)
+                                    .background(
+                                        (photoDone ? P.regen : P.powerDrawAccent).opacity(0.14),
+                                        in: RoundedRectangle(cornerRadius: M.controlRadius, style: .continuous)
+                                    )
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(photoDone ? "Rack Photo Saved" : "Attach Rack Photo")
                                         .font(F.detail.bold())
@@ -83,7 +89,11 @@ struct ParkAndLockSheet: View {
                             }
                             .padding(S.md)
                             .frame(maxWidth: .infinity, minHeight: M.minimumTouchTarget, alignment: .leading)
-                            .cardSurface(M.cardRadius)
+                            .background(P.surface1, in: RoundedRectangle(cornerRadius: M.cardRadius, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: M.cardRadius, style: .continuous)
+                                    .strokeBorder(photoDone ? P.regen.opacity(0.45) : P.hairline, lineWidth: M.hairlineWidth)
+                            )
                         }
                         .onChange(of: selectedPhoto) { _, item in
                             guard let item else { return }
