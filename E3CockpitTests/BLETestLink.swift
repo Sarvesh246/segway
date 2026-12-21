@@ -127,6 +127,8 @@ import Foundation
             pendingReply = Frame(source: request.destination, destination: request.source, opcode: .readACK,
                                  index: request.index, payload: replyPayload)
             if !holdReplies { try flushReply() }
+        case .bmsSysTime:
+            writeNRFrames.append(request)
         case .writeNR:
             writeNRFrames.append(request)
             if ignoreNextWriteNR {
