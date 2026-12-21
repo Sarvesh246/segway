@@ -5,6 +5,7 @@ import Observation
 @Observable
 final class NavigationAnnouncementCoordinator {
     private let speaker: any NavigationSpeaking
+    let haptics = HapticNavigationEngine()
     private var policy = ManeuverAnnouncementPolicy()
     private(set) var lastSpokenText: String?
     private var currentInstructionText: String?
@@ -35,6 +36,7 @@ final class NavigationAnnouncementCoordinator {
     ) {
         if offRoute {
             if let prompt = policy.offRoutePrompt() {
+                haptics.play(.warningOrArrival)
                 speak(prompt, priority: .alert)
             }
             return
@@ -59,21 +61,27 @@ final class NavigationAnnouncementCoordinator {
             roadControls: roadControls,
             currentDistanceAlongRouteMeters: currentDistanceAlongRouteMeters
         ) {
+            if let cue = HapticNavigationEngine.cue(forInstruction: next.text) {
+                haptics.play(cue)
+            }
             speak(next.text, priority: next.priority)
         }
     }
 
     func handleRerouting() {
+        haptics.play(.warningOrArrival)
         speak("Recalculating route.", priority: .alert)
     }
 
     func handleRerouteFailed() {
+        haptics.play(.warningOrArrival)
         speak("Couldn't recalculate the route. Check your connection or stop to review.", priority: .alert)
     }
 
     func handleRackReached(rackName: String, destination: String, firstWalkInstruction: String?) {
         policy.beginLeg()
         currentInstructionText = firstWalkInstruction
+        haptics.play(.warningOrArrival)
         speak(policy.rackReachedPrompt(rackName: rackName, destination: destination, firstWalkInstruction: firstWalkInstruction), priority: .immediate)
     }
 

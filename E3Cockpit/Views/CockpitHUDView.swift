@@ -39,6 +39,7 @@ struct CockpitHUDView: View {
 
             VStack(spacing: S.sm) {
                 CockpitTopBanner(ride: ride, locationDenied: locationDenied, metric: metric, exit: exit)
+                hudAdvisoryPills
                 Spacer(minLength: 0)
                 HStack(alignment: .bottom, spacing: S.sm) {
                     CockpitTelemetryCluster(ride: ride, metric: metric)
@@ -84,6 +85,43 @@ struct CockpitHUDView: View {
         .onDisappear {
             if ride.stop == nil { ride.finishRecording(in: context.container) }
         }
+        .brightness(ride.weatherAdvice.shouldDimNightHUD ? -0.14 : 0)
+    }
+
+    @ViewBuilder
+    private var hudAdvisoryPills: some View {
+        VStack(spacing: S.xs) {
+            if let wet = ride.weatherAdvice.wetCautionText {
+                advisoryPill(wet, icon: "cloud.rain.fill", tint: P.caution)
+            }
+            if let stress = ride.powerStress, stress.level != .nominal {
+                advisoryPill(stress.summary, icon: "bolt.trianglebadge.exclamationmark", tint: stress.level == .critical ? P.critical : P.caution)
+            }
+            if ride.roughSurfaceAhead {
+                advisoryPill("Rough surface ahead", icon: "exclamationmark.triangle", tint: P.caution)
+            }
+            if let alert = ride.geofenceAlert {
+                advisoryPill(alert.headline, icon: "mappin.and.ellipse", tint: alert.isInside ? P.critical : P.caution)
+            }
+            if ride.weatherAdvice.shouldNudgeHeadlight {
+                Button {
+                    ride.send?(.headlight(true))
+                } label: {
+                    advisoryPill("After sunset · Turn on headlight", icon: "headlight.low.beam.fill", tint: P.powerDrawAccent)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func advisoryPill(_ text: String, icon: String, tint: Color) -> some View {
+        Label(text, systemImage: icon)
+            .font(F.pill)
+            .foregroundStyle(P.textPrimary)
+            .padding(.horizontal, S.md)
+            .padding(.vertical, S.xs)
+            .background(P.surface1.opacity(0.92), in: DesignSystem.Metrics.capsule)
+            .overlay(DesignSystem.Metrics.capsule.strokeBorder(tint.opacity(0.7), lineWidth: 1))
     }
 
     private func syncTracker() {

@@ -17,7 +17,22 @@ extension AppState {
         updateCharging(&next, telemetry: telemetry, at: date)
         ride.data = next
         if next.stopped { evaluateProximityUnlock(telemetry, moving: next.moving, at: date) }
+        if let alert = ride.antiTheft.evaluateTelemetry(telemetry, now: date) {
+            emitCommandMessage(alert.message, isError: true, feedback: .error)
+        }
+        ride.powerStress = PowerWatchdog.evaluate(telemetry: telemetry)
         if next.moving {
+            if !ride.motionMonitor.isMonitoring { ride.motionMonitor.start() }
+            ride.motionMonitor.updateRideState(speedMPH: telemetry.speedMPH.live, coordinate: ride.riderPosition, now: date)
+            if let pos = ride.riderPosition {
+                let prevZoneID = ride.geofenceAlert?.zone.id
+                let approach = ride.geofences.nearestApproach(to: pos)
+                ride.geofenceAlert = approach
+                if let approach, approach.zone.id != prevZoneID {
+                    ride.speechCoordinator.haptics.play(.warningOrArrival)
+                }
+            }
+            ride.roughSurfaceAhead = ride.motionMonitor.liveRoughnessScore >= 0.55
             if next.parking != nil {
                 ride.data.parking = nil
                 ride.data.photo = nil
@@ -29,7 +44,24 @@ extension AppState {
             isCopilotPresented = false
             pendingLinkRoute = nil
             bleManager.showingChoices = false
+        } else {
+            if ride.motionMonitor.isMonitoring, ride.motionMonitor.impactPhase == .idle {
+                ride.motionMonitor.stop()
+            }
+            ride.geofenceAlert = nil
+            ride.roughSurfaceAhead = false
+            if next.stopped, let actor = bleActor {
+                Task { _ = await actor.syncScooterClocksIfNeeded() }
+            }
         }
+        ride.weatherAdvice = CommuteWeatherAdvisor.evaluate(
+            window: ride.weatherWindow,
+            nextDeparture: ride.data.departure?.plan.departure.value,
+            coordinate: ride.riderPosition ?? ride.camera.value?.target,
+            isHeadlightOn: telemetry.isHeadlightOn.live,
+            isStationary: next.stopped,
+            now: date
+        )
         if ride.autoActivate { presentCockpit() }
     }
 
@@ -72,11 +104,20 @@ extension AppState {
 
     func handleBLEDisconnected(at date: Date = .now, reason: String? = nil) {
         let wasConnected = isBLEConnected
+        let wasLocked = ride.data.telemetry.isLocked.live == true
         let parked = ride.data.stopped || ride.data.telemetry.isScooterAwake.live == false
         let location = parked && ride.showPosition ? ride.camera.live?.target : nil
         isBLEConnected = false
         controlBusy = false
         setBLEError(reason)
+        if wasConnected,
+           let tetherAlert = ride.antiTheft.handleUnexpectedDisconnect(
+               wasLocked: wasLocked,
+               wasExpectedPowerOff: bleManager.isExpectingPowerOff,
+               now: date
+           ) {
+            emitCommandMessage(tetherAlert.message, isError: true, feedback: .error)
+        }
         if controlMessage?.contains("Power off sent") != true {
             controlMessage = nil
             controlMessageIsError = false

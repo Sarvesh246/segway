@@ -15,6 +15,7 @@ struct CopilotSheetView: View {
     @State private var draft = ""
     @State private var suggestions: [CopilotSuggestion] = []
     @State private var here: GeoCoordinate?
+    @State private var voice = VoiceCopilotEngine()
     private var session: CopilotSession { ride.copilot }
 
     var body: some View {
@@ -27,6 +28,14 @@ struct CopilotSheetView: View {
                     Button { session.reset() } label: { Image(systemName: "square.and.pencil").gloveTapTarget() }
                         .accessibilityLabel("New chat")
                 }
+                Button {
+                    voice.spokenReadbackEnabled.toggle()
+                    if !voice.spokenReadbackEnabled { voice.stopSpeaking() }
+                } label: {
+                    Image(systemName: voice.spokenReadbackEnabled ? "speaker.wave.2.fill" : "speaker.slash")
+                        .gloveTapTarget()
+                }
+                .accessibilityLabel(voice.spokenReadbackEnabled ? "Mute voice readback" : "Enable voice readback")
                 Button { dismiss() } label: { Image(systemName: "xmark").gloveTapTarget() }
                     .accessibilityLabel("Close Copilot")
             }
@@ -57,10 +66,22 @@ struct CopilotSheetView: View {
         .onChange(of: ride.data.moving, initial: true) { _, moving in
             if moving { typing = false; dismiss() }
         }
-        .onChange(of: session.entries.count, initial: true) { refresh() }
+        .onChange(of: session.entries.count, initial: true) {
+            refresh()
+            if let last = session.entries.last, last.message.role == .assistant {
+                voice.speakIfEnabled(last.message.text)
+            }
+        }
+        .onChange(of: voice.transcript) { _, text in
+            if voice.isListening, !text.isEmpty { draft = text }
+        }
         .task { await locate() }
         // Closing the sheet ends the session; the next one starts clean.
-        .onDisappear { session.reset() }
+        .onDisappear {
+            voice.stopListening()
+            voice.stopSpeaking()
+            session.reset()
+        }
     }
 
     private var transcript: some View {
@@ -158,15 +179,29 @@ struct CopilotSheetView: View {
                 row { nextChips }.fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: S.xs) {
-                TextField("Ask Copilot", text: $draft)
+                Button {
+                    voice.toggleListening { spoken in
+                        draft = spoken
+                        submit(spoken)
+                    }
+                } label: {
+                    Image(systemName: voice.isListening ? "mic.fill" : "mic")
+                        .foregroundStyle(voice.isListening ? P.critical : P.textPrimary)
+                        .gloveTapTarget()
+                }
+                .accessibilityLabel(voice.isListening ? "Stop listening" : "Voice Copilot")
+                .disabled(session.waiting)
+                TextField(voice.isListening ? "Listening…" : "Ask Copilot", text: $draft)
                     .gloveTapTarget().focused($typing).submitLabel(.send).onSubmit { submit(draft) }
-                    .padding(.leading, S.lg)
                 Button { submit(draft) } label: {
                     Image(systemName: "arrow.up").gloveTapTarget()
                 }
                 .accessibilityLabel("Send")
                 .disabled(session.waiting || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.background(P.surface1, in: RoundedRectangle(cornerRadius: M.controlRadius))
+            if let voiceErr = voice.errorMessage {
+                Text(voiceErr).font(F.pill).foregroundStyle(P.caution)
+            }
         }
     }
 

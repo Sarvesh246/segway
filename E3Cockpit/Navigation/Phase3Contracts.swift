@@ -10,6 +10,9 @@ struct WeatherSample: Codable, Equatable, Sendable {
     let start, end, fetchedAt: Date
     let source: ContextSource
     let fahrenheit, windMPH, windFromDegrees: Double
+    var precipitationProbability: Double? = nil
+    var precipitationMM: Double? = nil
+    var sunset: Date? = nil
 }
 
 struct WeatherWindow: Sendable {

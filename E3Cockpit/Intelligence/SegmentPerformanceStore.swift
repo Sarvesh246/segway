@@ -27,6 +27,7 @@ struct SegmentEstimate: Sendable {
     let whPerMile: P3<Double>
     let preferenceMultiplier: Double
     let requiresDismount: Bool
+    var roughnessScore: Double? = nil
     var confidenceTier: SegmentConfidenceTier {
         SegmentConfidenceTier(sampleCount: min(speedMPH.sampleCountValue, whPerMile.sampleCountValue))
     }
@@ -72,11 +73,14 @@ final class SegmentPerformanceStore: SegmentPerformanceProviding {
         let dismount = matching.contains { $0.preferenceFlags.requiresDismount }
         let pref = matching.first(where: { $0.weekday == wd && $0.timeOfDay == tod })?.preferenceFlags.preference
             ?? matching.first(where: { $0.preferenceFlags.preference != .neutral })?.preferenceFlags.preference ?? .neutral
-        let mult = Self.multiplier(for: pref)
+        let roughnessValues = matching.compactMap(\.roughnessScore)
+        let avgRoughness: Double? = roughnessValues.isEmpty ? nil : roughnessValues.reduce(0, +) / Double(roughnessValues.count)
+        let roughnessBias = (avgRoughness ?? 0) >= 0.55 ? 1.25 : 1.0
+        let mult = Self.multiplier(for: pref) * roughnessBias
         let key = BucketKey(hash: segmentHash, weekday: wd.rawValue, tod: tod.rawValue)
 
         if let exact = statsByKey[key], exact.sampleCount >= Self.exactBucketThreshold {
-            return makeEstimate(speed: exact.emaSpeedMPH, wh: exact.emaWhPerMile, multiplier: mult, dismount: dismount)
+            return makeEstimate(speed: exact.emaSpeedMPH, wh: exact.emaWhPerMile, multiplier: mult, dismount: dismount, roughness: exact.roughnessScore ?? avgRoughness)
         }
         let targetRegime = TimeRegime.classify(date: date, timeZone: timeZone)
         let similar = matching.filter { stat in
@@ -86,15 +90,28 @@ final class SegmentPerformanceStore: SegmentPerformanceProviding {
             return targetRegime == .weekend ? weekend : (!weekend && stat.timeOfDay == tod)
         }
         if let pooled = Self.pool(similar) {
-            return makeEstimate(speed: pooled.speed, wh: pooled.wh, multiplier: mult, dismount: dismount)
+            return makeEstimate(speed: pooled.speed, wh: pooled.wh, multiplier: mult, dismount: dismount, roughness: avgRoughness)
         }
         if let pooled = Self.pool(matching.filter { $0.sampleCount > 0 }) {
-            return makeEstimate(speed: pooled.speed, wh: pooled.wh, multiplier: mult, dismount: dismount)
+            return makeEstimate(speed: pooled.speed, wh: pooled.wh, multiplier: mult, dismount: dismount, roughness: avgRoughness)
         }
         let capped = dismount ? min(fallbackSpeedMPH, Self.walkingSpeedMPH) : fallbackSpeedMPH
         return SegmentEstimate(speedMPH: .estimated(capped, confidence: 0, sampleCount: 0),
                                whPerMile: .estimated(fallbackWhPerMile, confidence: 0, sampleCount: 0),
-                               preferenceMultiplier: mult, requiresDismount: dismount)
+                               preferenceMultiplier: mult, requiresDismount: dismount, roughnessScore: avgRoughness)
+    }
+
+    func observeRoughness(segmentHash: String, at date: Date, timeZone: TimeZone, score: Double) {
+        guard score.isFinite else { return }
+        let clamped = min(1.0, max(0.0, score))
+        let (wd, tod) = Self.bucket(at: date, timeZone: timeZone)
+        let key = BucketKey(hash: segmentHash, weekday: wd.rawValue, tod: tod.rawValue)
+        let stat = statsByKey[key] ?? createStat(hash: segmentHash, weekday: wd, timeOfDay: tod, key: key)
+        if let prev = stat.roughnessScore {
+            stat.roughnessScore = (1 - Self.emaAlpha) * prev + Self.emaAlpha * clamped
+        } else {
+            stat.roughnessScore = clamped
+        }
     }
 
     @discardableResult
@@ -180,8 +197,8 @@ final class SegmentPerformanceStore: SegmentPerformanceProviding {
         statsByKey[key] = stat; modelContext?.insert(stat); return stat
     }
 
-    private func makeEstimate(speed: P3<Double>, wh: P3<Double>, multiplier: Double, dismount: Bool) -> SegmentEstimate {
-        SegmentEstimate(speedMPH: speed.map { dismount ? min($0, Self.walkingSpeedMPH) : $0 }, whPerMile: wh, preferenceMultiplier: multiplier, requiresDismount: dismount)
+    private func makeEstimate(speed: P3<Double>, wh: P3<Double>, multiplier: Double, dismount: Bool, roughness: Double? = nil) -> SegmentEstimate {
+        SegmentEstimate(speedMPH: speed.map { dismount ? min($0, Self.walkingSpeedMPH) : $0 }, whPerMile: wh, preferenceMultiplier: multiplier, requiresDismount: dismount, roughnessScore: roughness)
     }
 
     private static func bucket(at date: Date, timeZone: TimeZone) -> (TripWeekday, SegmentTimeOfDay) {

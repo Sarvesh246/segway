@@ -2,22 +2,27 @@ import Foundation
 
 enum WeatherCodecs {
     static let currentFieldMask =
-        "currentTime,temperature.degrees,temperature.unit,wind.speed.value,wind.speed.unit,wind.direction.degrees"
+        "currentTime,temperature.degrees,temperature.unit,wind.speed.value,wind.speed.unit,wind.direction.degrees,precipitation.probability.percent,precipitation.qpf.quantity"
     static let hourlyFieldMask =
-        "nextPageToken,forecastHours.interval,forecastHours.temperature.degrees,forecastHours.temperature.unit,forecastHours.wind.speed.value,forecastHours.wind.speed.unit,forecastHours.wind.direction.degrees"
+        "nextPageToken,forecastHours.interval,forecastHours.temperature.degrees,forecastHours.temperature.unit,forecastHours.wind.speed.value,forecastHours.wind.speed.unit,forecastHours.wind.direction.degrees,forecastHours.precipitation.probability.percent,forecastHours.precipitation.qpf.quantity"
 
     private struct GoogleValue: Decodable { let degrees: Double?; let value: Double?; let unit: String? }
     private struct GoogleWind: Decodable { let speed: GoogleValue?; let direction: GoogleValue? }
+    private struct GooglePrecipProb: Decodable { let percent: Double? }
+    private struct GoogleQPF: Decodable { let quantity: Double?; let unit: String? }
+    private struct GooglePrecipitation: Decodable { let probability: GooglePrecipProb?; let qpf: GoogleQPF? }
     private struct GoogleInterval: Decodable { let startTime: String?; let endTime: String? }
     private struct GoogleCurrent: Decodable {
         let currentTime: String?
         let temperature: GoogleValue?
         let wind: GoogleWind?
+        let precipitation: GooglePrecipitation?
     }
     private struct GoogleHour: Decodable {
         let interval: GoogleInterval?
         let temperature: GoogleValue?
         let wind: GoogleWind?
+        let precipitation: GooglePrecipitation?
     }
     private struct GoogleHourlyPage: Decodable {
         let nextPageToken: String?
@@ -26,8 +31,22 @@ enum WeatherCodecs {
 
     private struct OpenMeteoResponse: Decodable {
         struct CurrentUnits: Decodable { let temperature_2m: String?; let wind_speed_10m: String? }
-        struct Current: Decodable { let time: Double?; let temperature_2m: Double?; let wind_speed_10m: Double?; let wind_direction_10m: Double? }
-        struct Hourly: Decodable { let time: [Double]?; let temperature_2m: [Double?]?; let wind_speed_10m: [Double?]?; let wind_direction_10m: [Double?]? }
+        struct Current: Decodable {
+            let time: Double?
+            let temperature_2m: Double?
+            let wind_speed_10m: Double?
+            let wind_direction_10m: Double?
+            let precipitation: Double?
+            let precipitation_probability: Double?
+        }
+        struct Hourly: Decodable {
+            let time: [Double]?
+            let temperature_2m: [Double?]?
+            let wind_speed_10m: [Double?]?
+            let wind_direction_10m: [Double?]?
+            let precipitation: [Double?]?
+            let precipitation_probability: [Double?]?
+        }
         let current_units: CurrentUnits?
         let hourly_units: CurrentUnits?
         let current: Current?
@@ -43,8 +62,11 @@ enum WeatherCodecs {
               temp.isFinite, wind.isFinite, wind >= 0 else {
             throw NavigationFailure.malformed
         }
+        let prob = dec.precipitation?.probability?.percent
+        let mm = normalizePrecipMM(dec.precipitation?.qpf)
         return WeatherSample(start: start, end: start.addingTimeInterval(900), fetchedAt: fetchedAt,
-                             source: .google, fahrenheit: temp, windMPH: wind, windFromDegrees: bearing)
+                             source: .google, fahrenheit: temp, windMPH: wind, windFromDegrees: bearing,
+                             precipitationProbability: prob, precipitationMM: mm)
     }
 
     static func parseGoogleHourlyPage(_ data: Data, fetchedAt: Date) throws -> (samples: [WeatherSample], nextPageToken: String?) {
@@ -61,8 +83,11 @@ enum WeatherCodecs {
                   temp.isFinite, wind.isFinite, wind >= 0 else {
                 throw NavigationFailure.malformed
             }
+            let prob = item.precipitation?.probability?.percent
+            let mm = normalizePrecipMM(item.precipitation?.qpf)
             out.append(WeatherSample(start: start, end: end, fetchedAt: fetchedAt, source: .google,
-                                     fahrenheit: temp, windMPH: wind, windFromDegrees: bearing))
+                                     fahrenheit: temp, windMPH: wind, windFromDegrees: bearing,
+                                     precipitationProbability: prob, precipitationMM: mm))
         }
         let token = dec.nextPageToken?.trimmingCharacters(in: .whitespacesAndNewlines)
         return (out, (token?.isEmpty == false) ? token : nil)
@@ -87,7 +112,9 @@ enum WeatherCodecs {
            let bearing = normalizeBearing(cur.wind_direction_10m, windMPH: wind) {
             let start = Date(timeIntervalSince1970: ts)
             curSample = WeatherSample(start: start, end: start.addingTimeInterval(900), fetchedAt: fetchedAt,
-                                      source: .openMeteo, fahrenheit: temp, windMPH: wind, windFromDegrees: bearing)
+                                      source: .openMeteo, fahrenheit: temp, windMPH: wind, windFromDegrees: bearing,
+                                      precipitationProbability: cur.precipitation_probability,
+                                      precipitationMM: cur.precipitation)
         }
         guard let h = dec.hourly, let times = h.time, let temps = h.temperature_2m,
               let winds = h.wind_speed_10m, let dirs = h.wind_direction_10m,
@@ -100,8 +127,11 @@ enum WeatherCodecs {
                   temp.isFinite, wind.isFinite, wind >= 0,
                   let bearing = normalizeBearing(dirs[i], windMPH: wind) else { continue }
             let start = Date(timeIntervalSince1970: times[i])
+            let prob = (h.precipitation_probability?.indices.contains(i) == true) ? h.precipitation_probability?[i] : nil
+            let mm = (h.precipitation?.indices.contains(i) == true) ? h.precipitation?[i] : nil
             hourly.append(WeatherSample(start: start, end: start.addingTimeInterval(3600), fetchedAt: fetchedAt,
-                                        source: .openMeteo, fahrenheit: temp, windMPH: wind, windFromDegrees: bearing))
+                                        source: .openMeteo, fahrenheit: temp, windMPH: wind, windFromDegrees: bearing,
+                                        precipitationProbability: prob, precipitationMM: mm))
         }
         return (curSample, hourly)
     }
@@ -135,5 +165,11 @@ enum WeatherCodecs {
         if windMPH == 0, raw == nil { return 0 }
         guard let raw, raw.isFinite, (0...360).contains(raw) else { return nil }
         return raw == 360 ? 0 : raw
+    }
+
+    private static func normalizePrecipMM(_ qpf: GoogleQPF?) -> Double? {
+        guard let q = qpf?.quantity, q.isFinite, q >= 0 else { return nil }
+        if qpf?.unit == "INCHES" { return q * 25.4 }
+        return q
     }
 }

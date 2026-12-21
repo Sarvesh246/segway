@@ -69,6 +69,18 @@ final class CockpitRide {
     let proximity = ProximityManager()
     let chargingGuard = ChargingGuardService()
     let automation = VehicleAutomationService()
+    let radar = ScooterRadarService()
+    let antiTheft = AntiTheftWatchService()
+    let motionMonitor = RideMotionMonitor()
+    let geofences = CampusGeofenceStore.shared
+    var weatherWindow: WeatherWindow? = nil
+    var weatherAdvice = CommuteWeatherAdvice()
+    var powerStress: PowerStressAssessment? = nil
+    var geofenceAlert: GeofenceApproachAlert? = nil
+    var roughSurfaceAhead = false
+    var showParkAndLockSheet = false
+    var showRadarSheet = false
+    var showMaintenanceSheet = false
     struct RouteEnergyProfile: Sendable {
         let plannedRouteWh: Double?
         let segmentProfile: [(endMeters: Double, wh: Double)]
@@ -216,6 +228,31 @@ extension CockpitRide {
         } catch {
             historyError = "Couldn’t save this ride. Check available iPhone storage."
             return
+        }
+        let replaySamples: [RideReplaySample] = tracker.samples.enumerated().map { idx, s in
+            RideReplaySample(
+                index: idx,
+                timestamp: s.timestamp,
+                elapsedSeconds: max(0, s.timestamp.timeIntervalSince(start)),
+                latitude: s.coordinate.latitude,
+                longitude: s.coordinate.longitude,
+                speedMPH: s.speedMPH.value ?? 0,
+                powerWatts: s.powerWatts.value ?? 0,
+                voltageVolts: s.batteryVoltage.value ?? 0,
+                gradePercent: 0,
+                batteryPercent: s.socPercent.value
+            )
+        }
+        TripReplayCodec.saveSamples(replaySamples, for: record.id)
+        if let roughness = motionMonitor.consumeSegmentRoughness(), !record.hashedSegmentIDs.isEmpty {
+            let store = SegmentPerformanceStore(modelContext: context)
+            for hash in Set(record.hashedSegmentIDs) {
+                store.observeRoughness(segmentHash: hash, at: date, timeZone: .current, score: roughness)
+            }
+            try? context.save()
+        }
+        if arrivedAtFinalStop || stop != nil {
+            showParkAndLockSheet = true
         }
         pendingRideSummary = RideSummary(
             id: record.id,

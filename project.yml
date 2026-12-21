@@ -28,8 +28,8 @@ targets:
       properties:
         CFBundleDisplayName: "Segway +"
         CFBundleName: "Segway +"
-        CFBundleShortVersionString: "1.5.0"
-        CFBundleVersion: "17"
+        CFBundleShortVersionString: "1.5.3"
+        CFBundleVersion: "18"
         GoogleMapsAPIKey: $(GOOGLE_MAPS_API_KEY)
         CFBundleURLTypes:
           - CFBundleURLName: com.e3cockpit.app.url
@@ -51,6 +51,9 @@ targets:
         NSLocationWhenInUseUsageDescription: Segway + uses your location for routing and parking.
         NSCalendarsFullAccessUsageDescription: Copilot reads timed events and locations to check today's class route.
         NSRemindersFullAccessUsageDescription: Copilot reads incomplete reminders and locations to plan errands due this week.
+        NSMotionUsageDescription: Segway + uses motion sensors during rides to detect road roughness and hard impacts for safety check-ins.
+        NSMicrophoneUsageDescription: Segway + uses the microphone when you tap Voice Copilot.
+        NSSpeechRecognitionUsageDescription: Segway + transcribes your voice commands in Copilot.
     settings:
       base:
         TARGETED_DEVICE_FAMILY: "1"

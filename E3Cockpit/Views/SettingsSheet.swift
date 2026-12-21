@@ -25,6 +25,7 @@ struct SettingsSheet: View {
         ("copilot", "Copilot", "waveform"),
         ("maps", "Maps", "map"),
         ("voice", "Voice", "speaker.wave.2"),
+        ("safety", "Safety", "shield"),
         ("riding", "Riding", "speedometer"),
         ("data", "Data", "externaldrive")
     ]
@@ -42,6 +43,7 @@ struct SettingsSheet: View {
                             appState.ride.speechCoordinator.previewVoice()
                         }
                         .id("voice")
+                        SettingsSafetyCard(appState: appState).id("safety")
                         riding.id("riding")
                         SettingsBackupCard {
                             appState.ride.refreshEnergyProfile(in: context)

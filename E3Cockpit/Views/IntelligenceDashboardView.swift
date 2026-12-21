@@ -13,6 +13,7 @@ struct IntelligenceDashboardView: View {
     @Query(sort: \SegmentStat.segmentHash) private var segments: [SegmentStat]
     @State private var editing: LearnedRoutine?
     @State private var reset: IntelligenceResetOption?
+    @State private var selectedReplay: TripRecord?
     @State private var failed = false
 
     private let routineEngine = RoutineAndContextEngine()
@@ -34,6 +35,13 @@ struct IntelligenceDashboardView: View {
             } else {
                 Label("Stored on this iPhone", systemImage: "iphone").drawerNote().drawerRows()
                 if !records.isEmpty {
+                    let roi = CommuteROILedger.summarize(records: records)
+                    Section("Commute ROI & Efficiency Ledger") {
+                        LabeledContent("Time saved vs. walking", value: "\(Int(roi.timeSavedMinutesVsWalk.rounded())) min")
+                        LabeledContent("Wall energy used", value: String(format: "%.2f kWh", roi.totalKWh))
+                        LabeledContent("Estimated charging cost", value: String(format: "$%.2f ($%.2f/full charge)", roi.chargingCostUSD, roi.costPerFullChargeUSD))
+                        LabeledContent("Savings vs. rideshare", value: String(format: "$%.0f", roi.estimatedSavingsVsUberUSD))
+                    }.drawerRows()
                     IntelligenceAccuracySummarySection(records: records)
                     AccuracyChartsSection(rides: comparisons)
                 }
@@ -69,9 +77,25 @@ struct IntelligenceDashboardView: View {
                             subtitle: "Completed rides of 50 m or more appear here."
                         )
                     }
-                    ForEach(comparisons) { RideHistoryRow(ride: $0) }
+                    ForEach(comparisons) { comp in
+                        Button {
+                            selectedReplay = records.first(where: { $0.id == comp.id })
+                        } label: {
+                            RideHistoryRow(ride: comp)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }.drawerRows()
             }
+        }
+        .sheet(item: $selectedReplay) { record in
+            RideReplaySheet(
+                tripID: record.id,
+                title: record.rideStartedAt.formatted(date: .abbreviated, time: .shortened),
+                startedAt: record.rideStartedAt,
+                distanceMiles: record.distanceMiles?.value,
+                energyWh: record.actual.energyWh.value
+            )
         }
         .sheet(item: $editing) { routine in
             RoutineEditor(ride: ride, routine: routine) { updated in

@@ -1,6 +1,14 @@
 # E3Cockpit project state
 
-**Updated 2026-12-18 · Segway + 1.5.0 (17)**
+**Updated 2026-12-21 · Segway + 1.5.3 (18)**
+
+## Commuter, Safety & Telemetry Suite (1.5.3)
+- **AppIntents & Action Button Combos**: `LockScooterIntent`, `WakeScooterIntent`, `CheckRangeIntent`, `WhereDidIParkIntent`, `NavigateNextClassIntent`, `WakeAndUnlockComboIntent`, and `LockAndParkComboIntent`.
+- **BLE Find My Scooter Radar**: `ScooterRadarService` + `ScooterRadarSheet` hot/cold RSSI ring, accelerating Geiger haptics, and stationary-guarded rear light flash (30s cooldown).
+- **Maintenance & Tire PSI Tracker**: `MaintenanceTracker` + `MaintenanceSheet` tracking 14d/100mi tire checks, 300mi brake/stem-bolt checks, and before/after Wh/mi efficiency deltas.
+- **Weather, Rain Window & Night-Glare HUD**: `CommuteWeatherAdvisor` parses Open-Meteo/Google precipitation + civil twilight for Home rain-window nudges, Cockpit wet-pavement caution, dusk HUD contrast dimming, and stationary after-sunset headlight nudges.
+- **Anti-Theft & Safety**: `AntiTheftWatchService` (locked motion watch + unexpected BLE tether alarm with lock-screen `UNUserNotificationCenter` alerts), `RideMotionMonitor` (CoreMotion road-roughness auto-mapper feeding `SegmentPerformanceStore` + Fall/Hard-Impact 15s stillness / 30s countdown / HTTPS SOS webhook), and `HapticNavigationEngine` (CoreHaptics pocket turn & arrival cues).
+- **Telemetry, ROI, Geofences, Voice & Clock Sync**: `PowerWatchdog` (live voltage-sag & cold-pack/ESC thermal stress HUD), `CommuteROILedger`, `RideReplaySheet` + `TripReplayCodec` (interactive chart scrubber, GPX export, ImageRenderer Ride Card), `CampusGeofenceStore` + `GeofenceManagerSheet` (dismount/construction routing avoidance & approach alerts), `VoiceCopilotEngine` (`SFSpeechRecognizer` + `AVSpeechSynthesizer`), `ParkAndLockSheet` (one-tap lock + pin + photo + tonight charge reminder), and quiet BLE/BMS clock sync (`0x21:0x26` / `0x07:0x10`).
 
 ## Release
 - One iOS 26 app, com.e3cockpit.app, Swift 6, existing Keychain services and SwiftData schema.

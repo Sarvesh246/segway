@@ -76,7 +76,11 @@ struct RootView: View {
                     controlMessage: appState.controlMessage,
                     controlMessageIsError: appState.controlMessageIsError,
                     busy: appState.controlBusy,
-                    navigating: ride.guidanceID != nil
+                    navigating: ride.guidanceID != nil,
+                    rainWindowNudge: ride.weatherAdvice.rainWindowNudge,
+                    openRadar: { ride.showRadarSheet = true },
+                    openMaintenance: { ride.showMaintenanceSheet = true },
+                    openParkAndLock: { ride.showParkAndLockSheet = true }
                 )
                 .modifier(ScooterPicker(appState: appState, inLab: false))
                 .sheet(isPresented: $appState.isCopilotPresented) {
@@ -125,6 +129,24 @@ struct RootView: View {
                     set: { ride.pendingRideSummary = $0 }
                 )) { summary in
                     RideSummarySheet(summary: summary)
+                }
+                .sheet(isPresented: Binding(
+                    get: { !ride.data.moving && ride.showRadarSheet },
+                    set: { ride.showRadarSheet = $0 }
+                )) {
+                    ScooterRadarSheet(appState: appState)
+                }
+                .sheet(isPresented: Binding(
+                    get: { !ride.data.moving && ride.showParkAndLockSheet },
+                    set: { ride.showParkAndLockSheet = $0 }
+                )) {
+                    ParkAndLockSheet(appState: appState)
+                }
+                .sheet(isPresented: Binding(
+                    get: { !ride.data.moving && ride.showMaintenanceSheet },
+                    set: { ride.showMaintenanceSheet = $0 }
+                )) {
+                    MaintenanceSheet(odometerMiles: ride.data.telemetry.odometerMiles.value)
                 }
             }
         }
@@ -183,8 +205,15 @@ struct RootView: View {
                 provider?.connect()
             }
         }
+        .overlay(alignment: .bottom) {
+            ImpactCheckInBanner(phase: ride.motionMonitor.impactPhase) {
+                ride.motionMonitor.cancelCheckIn()
+            }
+            .padding(.bottom, DesignSystem.Spacing.xl)
+        }
         .task {
             await appState.autoConnectIfReady()
+            await appState.refreshCommuteWeatherAdvice()
         }
         .onChange(of: ride.guidanceID) { _, id in
             if id != nil {

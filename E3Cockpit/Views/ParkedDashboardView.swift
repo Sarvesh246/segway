@@ -23,6 +23,10 @@ struct ParkedDashboardView: View {
     var controlMessageIsError = false
     var busy = false
     var navigating = false
+    var rainWindowNudge: String? = nil
+    var openRadar: (() -> Void)? = nil
+    var openMaintenance: (() -> Void)? = nil
+    var openParkAndLock: (() -> Void)? = nil
     @AppStorage("home.left") private var swipeCockpit = true
     @AppStorage("home.right") private var swipeMaps = true
     @AppStorage("home.motion") private var motion = true
@@ -64,6 +68,50 @@ struct ParkedDashboardView: View {
                         .transition(.opacity)
                 }
                 destinations
+                if let rain = rainWindowNudge {
+                    HStack(spacing: S.sm) {
+                        Image(systemName: "cloud.rain.fill")
+                            .foregroundStyle(P.caution)
+                        Text(rain)
+                            .font(F.pill)
+                            .foregroundStyle(P.textPrimary)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(S.md)
+                    .background(P.surface1, in: RoundedRectangle(cornerRadius: M.cardRadius))
+                    .overlay(RoundedRectangle(cornerRadius: M.cardRadius).strokeBorder(P.caution.opacity(0.45), lineWidth: M.hairlineWidth))
+                }
+                if !data.moving, (openRadar != nil || openMaintenance != nil || openParkAndLock != nil) {
+                    HStack(spacing: S.sm) {
+                        if let openRadar {
+                            Button(action: openRadar) {
+                                Label("Find", systemImage: "dot.radiowaves.left.and.right")
+                                    .font(F.pill)
+                                    .frame(maxWidth: .infinity, minHeight: 40)
+                                    .background(P.surface1, in: M.capsule)
+                                    .overlay(M.capsule.strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
+                            }
+                        }
+                        if let openMaintenance {
+                            Button(action: openMaintenance) {
+                                Label("Tires", systemImage: "wrench.and.screwdriver")
+                                    .font(F.pill)
+                                    .frame(maxWidth: .infinity, minHeight: 40)
+                                    .background(P.surface1, in: M.capsule)
+                                    .overlay(M.capsule.strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
+                            }
+                        }
+                        if let openParkAndLock {
+                            Button(action: openParkAndLock) {
+                                Label("Park & Lock", systemImage: "lock.fill")
+                                    .font(F.pill)
+                                    .frame(maxWidth: .infinity, minHeight: 40)
+                                    .background(P.surface1, in: M.capsule)
+                                    .overlay(M.capsule.strokeBorder(P.hairline, lineWidth: M.hairlineWidth))
+                            }
+                        }
+                    }
+                }
                 ForEach(data.cards, id: \.self) {
                     ParkedContextualCard(card: $0, data: data, send: send, openDrawer: openDrawer)
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))

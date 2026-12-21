@@ -177,8 +177,8 @@ actor WeatherContextClient: WeatherProviding {
         comps.queryItems = [
             URLQueryItem(name: "latitude", value: lat),
             URLQueryItem(name: "longitude", value: lon),
-            URLQueryItem(name: "current", value: "temperature_2m,wind_speed_10m,wind_direction_10m"),
-            URLQueryItem(name: "hourly", value: "temperature_2m,wind_speed_10m,wind_direction_10m"),
+            URLQueryItem(name: "current", value: "temperature_2m,wind_speed_10m,wind_direction_10m,precipitation,precipitation_probability"),
+            URLQueryItem(name: "hourly", value: "temperature_2m,wind_speed_10m,wind_direction_10m,precipitation,precipitation_probability"),
             URLQueryItem(name: "temperature_unit", value: "fahrenheit"),
             URLQueryItem(name: "wind_speed_unit", value: "mph"),
             URLQueryItem(name: "forecast_hours", value: "48"),

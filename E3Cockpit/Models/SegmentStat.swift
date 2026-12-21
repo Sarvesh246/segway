@@ -33,6 +33,7 @@ final class SegmentStat {
     var speedVariance: ProvenancedValue<Double>
     var whPerMileVariance: ProvenancedValue<Double>
     var preferenceFlags: SegmentPreferenceFlags
+    var roughnessScore: Double? = nil
 
     var weekday: TripWeekday? { TripWeekday(rawValue: weekdayCode) }
     var timeOfDay: SegmentTimeOfDay? { SegmentTimeOfDay(rawValue: timeOfDayCode) }

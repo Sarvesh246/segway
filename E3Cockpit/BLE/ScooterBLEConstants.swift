@@ -7,6 +7,7 @@ enum ScooterBLEConstants {
     static let app: UInt8 = 0x3E
     static let ble: UInt8 = 0x21
     static let controller: UInt8 = 0x20
+    static let bms: UInt8 = 0x07
 
     static let sync0: UInt8 = 0x5A
     static let sync1: UInt8 = 0xA5
@@ -21,6 +22,7 @@ enum Opcode: UInt8, Sendable {
     case readACK = 0x04
     case writeACK = 0x05
     case notification = 0x21
+    case bmsSysTime = 0x2B
     case preComm = 0x5B
     case setPwd = 0x5C
     case auth = 0x5D

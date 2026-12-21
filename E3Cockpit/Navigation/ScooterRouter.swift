@@ -53,6 +53,7 @@ actor ScooterRouter: ScooterRouting {
 
         // Missing conditions cost the energy estimate, never the route itself.
         let weatherWindow = try? await weatherProvider.weather(at: query.origin)
+        let activeZones = CampusGeofenceStore.load()
         var candidates: [(index: Int, access: RouteLeg, walk: RouteLeg?, energy: EnergyReport?,
                           totalSeconds: P3<Double>, totalMeters: P3<Double>, wh: Double?)] = []
 
@@ -72,7 +73,9 @@ actor ScooterRouter: ScooterRouting {
                 )
                 report = energyPredictor.predict(trace, inputs: query.energy, learning: energyLearning)
             }
-            let accessSec = report?.selected.value?.seconds ?? item.leg.seconds
+            let rawAccessSec = report?.selected.value?.seconds ?? item.leg.seconds
+            let geofencePenalty = CampusGeofenceStore.routePenaltySeconds(for: item.leg.points, zones: activeZones)
+            let accessSec = geofencePenalty > 0 ? rawAccessSec.map { $0 + geofencePenalty } : rawAccessSec
             let totalSec = combineSum(accessSec, fastestWalk?.seconds)
             let totalMet = combineSum(item.leg.meters, fastestWalk?.meters)
             let wh: Double? = {
