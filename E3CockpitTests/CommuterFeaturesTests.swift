@@ -2,6 +2,7 @@ import XCTest
 @testable import E3Cockpit
 
 final class CommuterFeaturesTests: XCTestCase {
+    @MainActor
     func testRadarRSSIClassificationBands() {
         let rightHere = ScooterRadarService.classify(rssi: -50)
         XCTAssertEqual(rightHere.band, .rightHere)
@@ -112,6 +113,7 @@ final class CommuterFeaturesTests: XCTestCase {
         XCTAssertEqual(penalty, 240, accuracy: 0.1)
     }
 
+    @MainActor
     func testHapticCueMapping() {
         XCTAssertEqual(HapticNavigationEngine.cue(forInstruction: "Turn right onto Joe Routt Blvd"), .turnRight)
         XCTAssertEqual(HapticNavigationEngine.cue(forInstruction: "Turn left at the quad"), .turnLeft)
