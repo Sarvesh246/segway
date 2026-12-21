@@ -17,16 +17,19 @@ extension ScooterBLEActor {
         force: Bool = false,
         defaults: UserDefaults = .standard
     ) async -> ClockSyncReport? {
-        guard let expectedSession = session, handshake.state == .ready else { return nil }
+        guard let expectedSession = session, handshake.state == .ready, !isPollingPaused else { return nil }
         guard isRiding != true else { return nil }
         let standby = latest.isScooterAwake.live == false
-        if !standby {
-            guard await ensureFreshZeroSpeed(expectedSession: expectedSession) else { return nil }
+        if !standby, latest.speedMPH.live != 0 {
+            return nil
         }
         if !force, let last = defaults.object(forKey: Self.clockSyncKey) as? Date,
            abs(now.timeIntervalSince(last)) < Self.clockSyncIntervalSeconds {
             return nil
         }
+
+        // Claim the sync window immediately so rapid telemetry frames don't queue duplicate writes.
+        defaults.set(now, forKey: Self.clockSyncKey)
 
         let unix = UInt32(max(0, min(Double(UInt32.max), now.timeIntervalSince1970.rounded())))
         let payload = Self.littleEndianBytes(unix)
@@ -55,13 +58,15 @@ extension ScooterBLEActor {
                 index: 0x10,
                 payload: payload
             )
-            if (try? await enqueue(bmsFrame)) != nil {
+            do {
+                try await enqueueWriteNR(bmsFrame)
                 bmsOK = true
+            } catch {
+                bmsOK = false
             }
         }
 
         if bleOK || bmsOK {
-            defaults.set(now, forKey: Self.clockSyncKey)
             let label = (bleOK && bmsOK) ? "BLE + BMS clock synced" : (bleOK ? "BLE clock synced" : "BMS clock synced")
             BLEDiagnosticStore.shared.update {
                 $0.lastCommandCategory = "ClockSync"
