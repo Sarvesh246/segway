@@ -38,7 +38,7 @@ struct GeofenceApproachAlert: Equatable, Sendable {
 @Observable
 final class CampusGeofenceStore {
     static let shared = CampusGeofenceStore()
-    static let storageKey = "campus.geofences.v1"
+    nonisolated static let storageKey = "campus.geofences.v1"
 
     private let defaults: UserDefaults
     private(set) var zones: [CampusGeofenceZone] = []
@@ -85,7 +85,7 @@ final class CampusGeofenceStore {
         guard coordinate.isValid else { return nil }
         var best: GeofenceApproachAlert?
         for zone in zones {
-            let centerDist = GeoMath.distanceMeters(coordinate, zone.coordinate)
+            let centerDist = coordinate.distance(to: zone.coordinate)
             let edgeDist = max(0, centerDist - zone.radiusMeters)
             let inside = centerDist <= zone.radiusMeters
             guard inside || edgeDist <= leadMeters else { continue }
@@ -110,7 +110,7 @@ final class CampusGeofenceStore {
         var penalty = 0.0
         for zone in zones where zone.avoidInRouting {
             let hits = polyline.contains { point in
-                GeoMath.distanceMeters(point, zone.coordinate) <= zone.radiusMeters
+                point.distance(to: zone.coordinate) <= zone.radiusMeters
             }
             if hits {
                 // Construction zones incur a heavy avoidance penalty; dismount zones model walk-speed slowdown.
