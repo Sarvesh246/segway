@@ -89,7 +89,7 @@ struct ScooterRadarSheet: View {
         }
         .onAppear {
             radar.start { [weak appState] in
-                appState?.ride.proximity.smoothedRSSI
+                appState?.ride.proximity.filteredRSSI.live
             }
         }
         .onDisappear {
